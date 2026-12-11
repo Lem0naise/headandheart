@@ -196,12 +196,22 @@ const Icons = {
   ),
   thumbUp: (
     <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-      <path d="M14 9V5a3 3 0 0 0-3-3l-4 9v11h11.28a2 2 0 0 0 2-1.7l1.38-9a2 2 0 0 0-2-2.3zM7 22H4a2 2 0 0 1-2-2v-7a2 2 0 0 1 2-2h3" />
+      <rect x="2.5" y="10" width="4.5" height="10.5" rx="1.8" fill="currentColor" fillOpacity="0.22" />
+      <path
+        d="M7 10.5L10.4 3.8C10.9 2.9 12.1 2.7 12.9 3.3C13.6 3.9 13.8 4.9 13.5 5.8L12.5 9H18.2C19.8 9 20.9 10.5 20.5 12.1L19.1 18.1C18.8 19.5 17.5 20.5 16.1 20.5H7V10.5Z"
+        fill="currentColor"
+        fillOpacity="0.14"
+      />
     </svg>
   ),
   thumbDown: (
     <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-      <path d="M10 15v4a3 3 0 0 0 3 3l4-9V2H5.72a2 2 0 0 0-2 1.7l-1.38 9a2 2 0 0 0 2 2.3zm7-13h2.67A2.31 2.31 0 0 1 22 4v7a2.31 2.31 0 0 1-2.33 2H17" />
+      <rect x="17" y="3.5" width="4.5" height="10.5" rx="1.8" fill="currentColor" fillOpacity="0.22" />
+      <path
+        d="M17 13.5L13.6 20.2C13.1 21.1 11.9 21.3 11.1 20.7C10.4 20.1 10.2 19.1 10.5 18.2L11.5 15H5.8C4.2 15 3.1 13.5 3.5 11.9L4.9 5.9C5.2 4.5 6.5 3.5 7.9 3.5H17V13.5Z"
+        fill="currentColor"
+        fillOpacity="0.14"
+      />
     </svg>
   ),
   star: (
@@ -223,7 +233,7 @@ const RATING_SYSTEM_OPTIONS: {
   value: RatingSystem;
   label: string;
   description: string;
-  preview: string;
+  preview: ReactNode;
 }[] = [
   {
     value: "head_heart",
@@ -247,7 +257,13 @@ const RATING_SYSTEM_OPTIONS: {
     value: "thumbs",
     label: "Thumbs",
     description: "",
-    preview: "👍 / 👎",
+    preview: (
+      <span className="inline-flex items-center gap-1">
+        <span className="thumb-preview-icon">{Icons.thumbUp}</span>
+        <span className="opacity-45">/</span>
+        <span className="thumb-preview-icon">{Icons.thumbDown}</span>
+      </span>
+    ),
   },
   {
     value: "none",
@@ -1039,6 +1055,7 @@ function Content({
   const [sortOption, setSortOption] = useState<SortOption>("dateNewest");
   const [headWeight, setHeadWeight] = useState(50);
   const [editingItem, setEditingItem] = useState<UnifiedMedia | null>(null);
+  const [inspectingItem, setInspectingItem] = useState<UnifiedMedia | null>(null);
   const [completingItem, setCompletingItem] = useState<CurrentlyItem | null>(null);
 
   const counts = useMemo(() => {
@@ -1254,6 +1271,29 @@ function Content({
         />
       )}
 
+      {inspectingItem && (
+        <MediaDetailModal
+          item={inspectingItem}
+          readOnly={readOnly}
+          onClose={() => setInspectingItem(null)}
+          onEdit={() => {
+            const target = inspectingItem;
+            setInspectingItem(null);
+            setEditingItem(target);
+          }}
+          onComplete={
+            inspectingItem.status === "currently"
+              ? () => {
+                  const target = inspectingItem;
+                  setInspectingItem(null);
+                  setCompletingItem(target);
+                }
+              : undefined
+          }
+          onToast={onToast}
+        />
+      )}
+
       {!readOnly && completingItem && (
         <CompleteModal
           item={completingItem}
@@ -1331,7 +1371,7 @@ function Content({
               item={item}
               showStatusBadge={statusFilter === "all"}
               headWeight={isSortingByRating ? headWeight : 50}
-              onEdit={() => setEditingItem(item)}
+              onInspect={() => setInspectingItem(item)}
               onComplete={
                 item.status === "currently" ? () => setCompletingItem(item) : undefined
               }
@@ -1345,11 +1385,91 @@ function Content({
   );
 }
 
+function RatingBadge({
+  entry,
+  headWeight = 50,
+}: {
+  entry: UnifiedMedia & { status: "library" };
+  headWeight?: number;
+}) {
+  const normalizedScore = getNormalizedScore(entry, headWeight);
+  if (normalizedScore === null) return null;
+  const effectiveSystem =
+    entry.ratingSystem ??
+    (entry.headRating != null && entry.heartRating != null ? "head_heart" : undefined);
+
+  if (effectiveSystem === "stars_5" && entry.rating != null) {
+    const filled = Math.round(entry.rating);
+    return (
+      <span
+        className="card-rating card-rating-stars"
+        style={getRatingColorVars(normalizedScore)}
+        title={`${entry.rating} / 5`}
+      >
+        {"★".repeat(filled)}
+        <span className="opacity-30">{"★".repeat(Math.max(0, 5 - filled))}</span>
+      </span>
+    );
+  }
+  if (effectiveSystem === "score_10" && entry.rating != null) {
+    return (
+      <span className="card-rating" style={getRatingColorVars(normalizedScore)}>
+        {entry.rating}
+        <span className="card-rating-denom">/10</span>
+      </span>
+    );
+  }
+  if (effectiveSystem === "thumbs" && entry.rating != null) {
+    const liked = entry.rating === 1;
+    return (
+      <span
+        className={`card-rating card-rating-thumb ${liked ? "thumb-up" : "thumb-down"}`}
+        aria-label={liked ? "Liked" : "Disliked"}
+        title={liked ? "Liked" : "Disliked"}
+      >
+        {liked ? Icons.thumbUp : Icons.thumbDown}
+      </span>
+    );
+  }
+  return (
+    <span className="card-rating" style={getRatingColorVars(normalizedScore)}>
+      {normalizedScore.toFixed(1)}
+    </span>
+  );
+}
+
+function getCurrentlyProgress(currently: (UnifiedMedia & { status: "currently" }) | null) {
+  if (!currently) return { isSeasonEpisodeTracked: false, progressPct: 0, progressLabel: "" };
+  const isSeasonEpisodeTracked = Boolean(
+    currently.type === "tvshow" &&
+      (currently.currentSeason != null || currently.currentEpisode != null)
+  );
+  const isBookTracked = Boolean(
+    currently.type === "book" && currently.totalPages != null && currently.totalPages > 0
+  );
+  const isTVTracked = Boolean(
+    currently.type === "tvshow" && currently.totalEpisodes != null && currently.totalEpisodes > 0
+  );
+  const progressPct = isBookTracked
+    ? Math.min(100, Math.round((currently.progress / (currently.totalPages || 1)) * 100))
+    : isTVTracked
+    ? Math.min(100, Math.round((currently.progress / (currently.totalEpisodes || 1)) * 100))
+    : currently.progress;
+  const progressLabel = isBookTracked
+    ? `p. ${currently.progress} / ${currently.totalPages}`
+    : isSeasonEpisodeTracked
+    ? `S${currently.currentSeason ?? 1} E${currently.currentEpisode ?? currently.progress}`
+    : isTVTracked
+    ? `Ep ${currently.progress} / ${currently.totalEpisodes}`
+    : `${currently.progress}%`;
+  return { isSeasonEpisodeTracked, progressPct, progressLabel };
+}
+
 function MediaCard({
   item,
   showStatusBadge,
   headWeight = 50,
-  onEdit,
+  onInspect,
   onComplete,
   onToast,
   readOnly,
@@ -1357,86 +1477,26 @@ function MediaCard({
   item: UnifiedMedia;
   showStatusBadge: boolean;
   headWeight?: number;
-  onEdit: () => void;
+  onInspect: () => void;
   onComplete?: () => void;
   onToast?: (message: string) => void;
   readOnly?: boolean;
 }) {
-  const deleteEntry = useMutation(api.mediaEntries.deleteMediaEntry);
-  const deleteWishlistItem = useMutation(api.wishlist.deleteWishlistItem);
-  const deleteCurrentlyItem = useMutation(api.currently.deleteCurrentlyItem);
   const promoteToCurrently = useMutation(api.currently.promoteToCurrently);
-  const getGlobalRating = useAction(api.lookup.getGlobalRating);
 
-  const [showConfirm, setShowConfirm] = useState(false);
   const [busy, setBusy] = useState(false);
-  const [expanded, setExpanded] = useState(false);
-  const [globalRating, setGlobalRating] = useState<{
-    rating: number | null;
-    votes: number | null;
-    source: string;
-  } | null>(null);
 
   const entry = item.status === "library" ? item : null;
   const wishlist = item.status === "wishlist" ? item : null;
   const currently = item.status === "currently" ? item : null;
   const typeInfo = MEDIA_TYPES.find((t) => t.value === item.type);
 
-  const normalizedScore = entry ? getNormalizedScore(entry, headWeight) : null;
   const effectiveSystem = entry
     ? entry.ratingSystem ??
       (entry.headRating != null && entry.heartRating != null ? "head_heart" : undefined)
     : undefined;
 
-  // Progress computation for In Progress items
-  const isSeasonEpisodeTracked = Boolean(
-    currently &&
-      currently.type === "tvshow" &&
-      (currently.currentSeason != null || currently.currentEpisode != null)
-  );
-  const isBookTracked = Boolean(
-    currently &&
-      currently.type === "book" &&
-      currently.totalPages != null &&
-      currently.totalPages > 0
-  );
-  const isTVTracked = Boolean(
-    currently &&
-      currently.type === "tvshow" &&
-      currently.totalEpisodes != null &&
-      currently.totalEpisodes > 0
-  );
-  const progressPct = currently
-    ? isBookTracked
-      ? Math.min(100, Math.round((currently.progress / (currently.totalPages || 1)) * 100))
-      : isTVTracked
-      ? Math.min(100, Math.round((currently.progress / (currently.totalEpisodes || 1)) * 100))
-      : currently.progress
-    : 0;
-  const progressLabel = currently
-    ? isBookTracked
-      ? `p. ${currently.progress} / ${currently.totalPages}`
-      : isSeasonEpisodeTracked
-      ? `S${currently.currentSeason ?? 1} E${currently.currentEpisode ?? currently.progress}`
-      : isTVTracked
-      ? `Ep ${currently.progress} / ${currently.totalEpisodes}`
-      : `${currently.progress}%`
-    : "";
-
-  const handleDelete = async () => {
-    setBusy(true);
-    try {
-      if (entry) await deleteEntry({ id: entry._id });
-      else if (wishlist) await deleteWishlistItem({ id: wishlist._id });
-      else if (currently) await deleteCurrentlyItem({ id: currently._id });
-      setShowConfirm(false);
-      onToast?.("Deleted.");
-    } catch (error) {
-      console.error("Failed to delete item:", error);
-    } finally {
-      setBusy(false);
-    }
-  };
+  const { isSeasonEpisodeTracked, progressPct, progressLabel } = getCurrentlyProgress(currently);
 
   const handleStart = async () => {
     if (!wishlist) return;
@@ -1451,58 +1511,12 @@ function MediaCard({
     }
   };
 
-  const toggleExpanded = () => {
-    const next = !expanded;
-    setExpanded(next);
-    if (
-      next &&
-      entry &&
-      normalizedScore !== null &&
-      !globalRating &&
-      ["movie", "tvshow", "book"].includes(entry.type)
-    ) {
-      getGlobalRating({ title: entry.title, type: entry.type })
-        .then((r) => setGlobalRating({ rating: r.globalRating, votes: r.globalVotes, source: r.source }))
-        .catch(() => setGlobalRating(null));
-    }
-  };
-
-  const renderRatingBadge = () => {
-    if (!entry || normalizedScore === null) return null;
-    if (effectiveSystem === "stars_5" && entry.rating != null) {
-      const filled = Math.round(entry.rating);
-      return (
-        <span className="card-rating card-rating-stars" style={getRatingColorVars(normalizedScore)} title={`${entry.rating} / 5`}>
-          {"★".repeat(filled)}
-          <span className="opacity-30">{"★".repeat(Math.max(0, 5 - filled))}</span>
-        </span>
-      );
-    }
-    if (effectiveSystem === "score_10" && entry.rating != null) {
-      return (
-        <span className="card-rating" style={getRatingColorVars(normalizedScore)}>
-          {entry.rating}<span className="card-rating-denom">/10</span>
-        </span>
-      );
-    }
-    if (effectiveSystem === "thumbs" && entry.rating != null) {
-      return (
-        <span className="card-rating card-rating-thumb" style={getRatingColorVars(normalizedScore)}>
-          {entry.rating === 1 ? "👍" : "👎"}
-        </span>
-      );
-    }
-    return (
-      <span className="card-rating" style={getRatingColorVars(normalizedScore)}>
-        {normalizedScore.toFixed(1)}
-      </span>
-    );
-  };
+  const hasQuickTransition = !readOnly && (Boolean(wishlist) || Boolean(currently && onComplete));
 
   return (
     <article
-      className={`journal-entry type-${item.type} ${expanded ? "is-expanded" : ""}`}
-      onClick={toggleExpanded}
+      className={`journal-entry type-${item.type}`}
+      onClick={onInspect}
     >
       <div className="entry-layout">
         {item.posterUrl && (
@@ -1516,20 +1530,22 @@ function MediaCard({
         )}
 
         <div className="entry-body">
-          {/* Row 1: Big Title (wraps cleanly) + Top-right Status/Rating & Actions */}
-          <div className="entry-top">
+          {/* Row 1: Big Title (+ rating badge if rated) */}
+          <div className="entry-title-row">
             <h3 className="entry-title">{item.title}</h3>
-            <div className="entry-top-right">
-              <div className="entry-badges">
-                {showStatusBadge && (
-                  <span className={`status-tag status-tag-${item.status}`}>
-                    {statusLabel(item.status)}
-                  </span>
-                )}
-                {renderRatingBadge()}
-              </div>
-              {!readOnly && (
-                <div className="entry-actions-bar" onClick={(e) => e.stopPropagation()}>
+            {entry && <RatingBadge entry={entry} headWeight={headWeight} />}
+          </div>
+
+          {/* Status tag & 1-click transition: top-right on desktop, below card content on mobile */}
+          {(showStatusBadge || hasQuickTransition) && (
+            <div className="entry-controls" onClick={(e) => e.stopPropagation()}>
+              {showStatusBadge && (
+                <span className={`status-tag status-tag-${item.status}`}>
+                  {statusLabel(item.status)}
+                </span>
+              )}
+              {hasQuickTransition && (
+                <div className="entry-actions-bar">
                   {wishlist && (
                     <button
                       type="button"
@@ -1551,28 +1567,10 @@ function MediaCard({
                       <span>Finish</span>
                     </button>
                   )}
-                  <button
-                    type="button"
-                    className="action-btn"
-                    onClick={onEdit}
-                    aria-label={`Edit ${item.title}`}
-                    title="Edit"
-                  >
-                    {Icons.edit}
-                  </button>
-                  <button
-                    type="button"
-                    className="action-btn action-btn-danger"
-                    onClick={() => setShowConfirm(true)}
-                    aria-label={`Delete ${item.title}`}
-                    title="Delete"
-                  >
-                    {Icons.trash}
-                  </button>
                 </div>
               )}
             </div>
-          </div>
+          )}
 
           {/* Row 2: Media Type · Creator (if set) · Date (+ Head/Heart breakdown if applicable) */}
           <div className="entry-meta">
@@ -1617,9 +1615,199 @@ function MediaCard({
           {item.notes && (
             <p className="entry-note">{item.notes}</p>
           )}
+        </div>
+      </div>
+    </article>
+  );
+}
 
-          {/* Expandable world rating comparison (for rated Done items) */}
-          {entry && normalizedScore !== null && expanded && (
+/** Detail modal opened when clicking a card — preserves list scroll position on close. */
+function MediaDetailModal({
+  item,
+  readOnly,
+  onClose,
+  onEdit,
+  onComplete,
+  onToast,
+}: {
+  item: UnifiedMedia;
+  readOnly?: boolean;
+  onClose: () => void;
+  onEdit: () => void;
+  onComplete?: () => void;
+  onToast?: (message: string) => void;
+}) {
+  const deleteEntry = useMutation(api.mediaEntries.deleteMediaEntry);
+  const deleteWishlistItem = useMutation(api.wishlist.deleteWishlistItem);
+  const deleteCurrentlyItem = useMutation(api.currently.deleteCurrentlyItem);
+  const promoteToCurrently = useMutation(api.currently.promoteToCurrently);
+  const getGlobalRating = useAction(api.lookup.getGlobalRating);
+
+  const [busy, setBusy] = useState(false);
+  const [closing, setClosing] = useState(false);
+  const [confirmDelete, setConfirmDelete] = useState(false);
+  const [globalRating, setGlobalRating] = useState<{
+    rating: number | null;
+    votes: number | null;
+    source: string;
+  } | null>(null);
+  const [loadingGlobal, setLoadingGlobal] = useState(false);
+  const closeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  const requestClose = useCallback(() => {
+    if (closing) return;
+    setClosing(true);
+    closeTimerRef.current = setTimeout(() => {
+      onClose();
+    }, 110);
+  }, [closing, onClose]);
+
+  useEffect(() => {
+    return () => {
+      if (closeTimerRef.current) clearTimeout(closeTimerRef.current);
+    };
+  }, []);
+
+  const entry = item.status === "library" ? item : null;
+  const wishlist = item.status === "wishlist" ? item : null;
+  const currently = item.status === "currently" ? item : null;
+  const typeInfo = MEDIA_TYPES.find((t) => t.value === item.type);
+  const normalizedScore = entry ? getNormalizedScore(entry) : null;
+  const effectiveSystem = entry
+    ? entry.ratingSystem ??
+      (entry.headRating != null && entry.heartRating != null ? "head_heart" : undefined)
+    : undefined;
+  const { isSeasonEpisodeTracked, progressPct, progressLabel } = getCurrentlyProgress(currently);
+
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") requestClose();
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [requestClose]);
+
+  useEffect(() => {
+    if (!entry || normalizedScore === null || !["movie", "tvshow", "book"].includes(entry.type)) {
+      return;
+    }
+    let cancelled = false;
+    setLoadingGlobal(true);
+    getGlobalRating({ title: entry.title, type: entry.type })
+      .then((r) => {
+        if (!cancelled) {
+          setGlobalRating({ rating: r.globalRating, votes: r.globalVotes, source: r.source });
+        }
+      })
+      .catch(() => {
+        if (!cancelled) setGlobalRating(null);
+      })
+      .finally(() => {
+        if (!cancelled) setLoadingGlobal(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [entry, normalizedScore, getGlobalRating]);
+
+  const handleStart = async () => {
+    if (!wishlist || busy) return;
+    setBusy(true);
+    try {
+      await promoteToCurrently({ wishlistItemId: wishlist._id });
+      onToast?.("Moved to In Progress.");
+      onClose();
+    } catch (error) {
+      console.error("Failed to start item:", error);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleDelete = async () => {
+    if (busy) return;
+    setBusy(true);
+    try {
+      if (entry) await deleteEntry({ id: entry._id });
+      else if (wishlist) await deleteWishlistItem({ id: wishlist._id });
+      else if (currently) await deleteCurrentlyItem({ id: currently._id });
+      onToast?.("Deleted.");
+      onClose();
+    } catch (error) {
+      console.error("Failed to delete item:", error);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <div className={`modal-overlay ${closing ? "is-closing" : ""}`} onClick={requestClose}>
+      <div className="modal-content detail-modal-content" onClick={(e) => e.stopPropagation()}>
+        <div className="modal-header">
+          <div className="flex items-center gap-2 min-w-0">
+            <span className={`status-tag status-tag-${item.status}`}>
+              {statusLabel(item.status)}
+            </span>
+            {entry && <RatingBadge entry={entry} />}
+          </div>
+          <button type="button" className="icon-close-btn" onClick={requestClose} aria-label="Close">
+            {Icons.close}
+          </button>
+        </div>
+
+        <div className="detail-body" onClick={requestClose}>
+          <div className="detail-head">
+            {item.posterUrl && (
+              <img src={item.posterUrl} alt="" className="detail-poster" />
+            )}
+            <div className="min-w-0 flex-1">
+              <h2 className="detail-title">{item.title}</h2>
+              <div className={`entry-meta type-${item.type}`}>
+                <span className="meta-type">
+                  {typeInfo?.icon}
+                  <span>{typeInfo?.label}</span>
+                </span>
+                {item.creator && (
+                  <>
+                    <span className="meta-dot" aria-hidden="true">·</span>
+                    <span className="meta-creator">{item.creator}</span>
+                  </>
+                )}
+              </div>
+              <div className="detail-dates">
+                <span>
+                  {item.status === "library"
+                    ? "Finished"
+                    : item.status === "currently"
+                    ? "Started"
+                    : "Added"}{" "}
+                  {formatShortDate(item.activityDate)} ({formatRelativeDate(item.activityDate)})
+                </span>
+                {entry && effectiveSystem === "head_heart" && entry.headRating != null && entry.heartRating != null && (
+                  <span>Head {entry.headRating}/5 · Heart {entry.heartRating}/5</span>
+                )}
+              </div>
+            </div>
+          </div>
+
+          {currently && (
+            <div className="entry-progress mt-3">
+              {!isSeasonEpisodeTracked && (
+                <div className="progress-bar">
+                  <div className="progress-fill" style={{ width: `${progressPct}%` }} />
+                </div>
+              )}
+              <span className="progress-text">{progressLabel}</span>
+            </div>
+          )}
+
+          {item.notes ? (
+            <p className={`detail-note type-${item.type}`}>{item.notes}</p>
+          ) : (
+            <p className="text-sm opacity-50 mt-3 mb-0">No notes yet.</p>
+          )}
+
+          {entry && normalizedScore !== null && ["movie", "tvshow", "book"].includes(entry.type) && (
             <div className="entry-expanded-meta">
               {globalRating?.rating != null ? (
                 <div className="world-compare">
@@ -1635,33 +1823,80 @@ function MediaCard({
                     {(normalizedScore - globalRating.rating).toFixed(1)} vs world
                   </span>
                 </div>
-              ) : ["movie", "tvshow", "book"].includes(entry.type) ? (
+              ) : loadingGlobal ? (
                 <div className="text-xs opacity-50">Checking global rating…</div>
               ) : null}
             </div>
           )}
         </div>
-      </div>
 
-      {!readOnly && showConfirm && (
-        <div className="confirm-overlay" onClick={(e) => e.stopPropagation()}>
-          <p className="confirm-text">Delete “{item.title}”?</p>
-          <div className="flex gap-2">
-            <button type="button" className="btn btn-ghost btn-sm" onClick={() => setShowConfirm(false)}>
-              Cancel
-            </button>
-            <button
-              type="button"
-              className="btn btn-danger btn-sm"
-              onClick={() => void handleDelete()}
-              disabled={busy}
-            >
-              {busy ? "…" : "Delete"}
+        <div className="flex items-center justify-between gap-2 mt-4 pt-3 border-t flex-wrap" style={{ borderColor: "var(--app-rule)" }}>
+          {!readOnly ? (
+            confirmDelete ? (
+              <div className="flex items-center gap-2">
+                <span className="text-sm opacity-75">Delete?</span>
+                <button
+                  type="button"
+                  className="btn btn-danger btn-sm"
+                  onClick={() => void handleDelete()}
+                  disabled={busy}
+                >
+                  {busy ? "…" : "Confirm"}
+                </button>
+                <button
+                  type="button"
+                  className="btn btn-ghost btn-sm"
+                  onClick={() => setConfirmDelete(false)}
+                >
+                  Cancel
+                </button>
+              </div>
+            ) : (
+              <button
+                type="button"
+                className="btn btn-ghost btn-sm"
+                onClick={() => setConfirmDelete(true)}
+                aria-label={`Delete ${item.title}`}
+              >
+                {Icons.trash}
+                <span>Delete</span>
+              </button>
+            )
+          ) : (
+            <span />
+          )}
+
+          <div className="flex items-center gap-2">
+            {!readOnly && wishlist && (
+              <button
+                type="button"
+                className="btn btn-accent btn-sm"
+                onClick={() => void handleStart()}
+                disabled={busy}
+              >
+                {Icons.play}
+                <span>Start</span>
+              </button>
+            )}
+            {!readOnly && currently && onComplete && (
+              <button type="button" className="btn btn-accent btn-sm" onClick={onComplete}>
+                {Icons.check}
+                <span>Finish</span>
+              </button>
+            )}
+            {!readOnly && (
+              <button type="button" className="btn btn-ghost btn-sm" onClick={onEdit}>
+                {Icons.edit}
+                <span>Edit</span>
+              </button>
+            )}
+            <button type="button" className="btn btn-primary btn-sm" onClick={requestClose}>
+              Close
             </button>
           </div>
         </div>
-      )}
-    </article>
+      </div>
+    </div>
   );
 }
 
@@ -2844,6 +3079,8 @@ type ImportedRow =
       title: string;
       type: MediaType;
       date: number;
+      wishlistedAt?: number;
+      startedAt?: number;
       creator?: string;
       notes?: string;
       posterUrl?: string;
@@ -2852,12 +3089,13 @@ type ImportedRow =
       rating?: number;
       ratingSystem?: RatingSystem;
     }
-  | { status: "wishlist"; title: string; type: MediaType; date: number; creator?: string; notes?: string; posterUrl?: string }
+  | { status: "wishlist"; title: string; type: MediaType; date: number; startedAt?: number; creator?: string; notes?: string; posterUrl?: string }
   | {
       status: "currently";
       title: string;
       type: MediaType;
       date: number;
+      wishlistedAt?: number;
       creator?: string;
       notes?: string;
       posterUrl?: string;
@@ -2885,6 +3123,8 @@ const csvHeaders = [
   "rating",
   "ratingSystem",
   "creator",
+  "wishlistedAt",
+  "startedAt",
 ] as const;
 const requiredCsvHeaders = csvHeaders.slice(0, 11);
 
@@ -2938,6 +3178,12 @@ function parseCanonicalCsv(text: string): ImportedRow[] {
     if (!title || !["library", "wishlist", "currently"].includes(status) || !MEDIA_TYPES.some((item) => item.value === type)) {
       return [];
     }
+    const parseOptDate = (name: "wishlistedAt" | "startedAt") => {
+      const raw = cell(row, name);
+      if (!raw) return undefined;
+      const t = new Date(raw).getTime();
+      return Number.isFinite(t) ? t : undefined;
+    };
     const common = {
       title,
       type,
@@ -2958,7 +3204,16 @@ function parseCanonicalCsv(text: string): ImportedRow[] {
         rsRaw && ["head_heart", "stars_5", "score_10", "thumbs", "none"].includes(rsRaw)
           ? rsRaw
           : undefined;
-      return [{ status, ...common, headRating, heartRating, rating, ratingSystem }];
+      return [{
+        status,
+        ...common,
+        wishlistedAt: parseOptDate("wishlistedAt"),
+        startedAt: parseOptDate("startedAt"),
+        headRating,
+        heartRating,
+        rating,
+        ratingSystem,
+      }];
     }
     if (status === "currently") {
       const number = (name: "progress" | "totalPages" | "totalEpisodes" | "currentSeason" | "currentEpisode") => {
@@ -2971,6 +3226,7 @@ function parseCanonicalCsv(text: string): ImportedRow[] {
         {
           status,
           ...common,
+          wishlistedAt: parseOptDate("wishlistedAt"),
           progress: number("progress") ?? 0,
           totalPages: number("totalPages"),
           totalEpisodes: number("totalEpisodes"),
@@ -2979,7 +3235,7 @@ function parseCanonicalCsv(text: string): ImportedRow[] {
         },
       ];
     }
-    return [{ status: "wishlist", ...common }];
+    return [{ status: "wishlist", ...common, startedAt: parseOptDate("startedAt") }];
   });
 }
 

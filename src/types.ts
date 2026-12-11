@@ -17,6 +17,8 @@ export interface MediaEntry {
   rating?: number;
   ratingSystem?: RatingSystem;
   dateWatched: number;
+  wishlistedAt?: number;
+  startedAt?: number;
   creator?: string;
   notes?: string;
   posterUrl?: string;
@@ -27,6 +29,7 @@ export interface WishlistItem {
   title: string;
   type: MediaType;
   dateAdded: number;
+  startedAt?: number;
   creator?: string;
   notes?: string;
   posterUrl?: string;
@@ -37,6 +40,7 @@ export interface CurrentlyItem {
   title: string;
   type: MediaType;
   dateStarted: number;
+  wishlistedAt?: number;
   progress: number;
   creator?: string;
   notes?: string;

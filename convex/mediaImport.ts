@@ -15,6 +15,8 @@ const commonFields = {
   title: v.string(),
   type: mediaTypeValidator,
   date: v.number(),
+  wishlistedAt: v.optional(v.number()),
+  startedAt: v.optional(v.number()),
   creator: v.optional(v.string()),
   notes: v.optional(v.string()),
   posterUrl: v.optional(v.string()),
@@ -82,6 +84,8 @@ export const importMediaRows = mutation({
           title: row.title,
           type: row.type,
           dateWatched: row.date,
+          wishlistedAt: row.wishlistedAt,
+          startedAt: row.startedAt,
           headRating: row.headRating,
           heartRating: row.heartRating,
           rating: row.rating,
@@ -93,11 +97,13 @@ export const importMediaRows = mutation({
       } else if (row.status === "wishlist") {
         await ctx.db.insert("wishlistItems", {
           userId, title: row.title, type: row.type, dateAdded: row.date,
+          startedAt: row.startedAt,
           creator: row.creator, notes: row.notes, posterUrl: row.posterUrl,
         });
       } else {
         await ctx.db.insert("currentlyItems", {
           userId, title: row.title, type: row.type, dateStarted: row.date,
+          wishlistedAt: row.wishlistedAt,
           progress: row.progress, totalPages: row.totalPages,
           totalEpisodes: row.totalEpisodes, currentSeason: row.currentSeason,
           currentEpisode: row.currentEpisode, creator: row.creator, notes: row.notes, posterUrl: row.posterUrl,

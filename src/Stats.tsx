@@ -122,6 +122,66 @@ export default function StatsView({ entries, onBack }: StatsProps) {
                         </Section>
                     )}
 
+                    {stats.journey.hasAny && (
+                        <Section title="Journey &amp; Pace">
+                            <div className="stats-grid">
+                                {stats.journey.avgFinishMs !== null && (
+                                    <StatCard
+                                        label="Avg to finish"
+                                        value={formatDuration(stats.journey.avgFinishMs)}
+                                        detail={`across ${stats.journey.finishCount} tracked`}
+                                    />
+                                )}
+                                {stats.journey.avgWishlistMs !== null && (
+                                    <StatCard
+                                        label="Avg wishlist wait"
+                                        value={formatDuration(stats.journey.avgWishlistMs)}
+                                        detail={`across ${stats.journey.wishlistCount} tracked`}
+                                    />
+                                )}
+                                {stats.journey.fastestFinish && (
+                                    <StatCard
+                                        label="Fastest finish"
+                                        value={formatDuration(stats.journey.fastestFinish.ms)}
+                                        detail={stats.journey.fastestFinish.title}
+                                    />
+                                )}
+                                {stats.journey.longestWishlist && (
+                                    <StatCard
+                                        label="Longest wishlist → done"
+                                        value={formatDuration(stats.journey.longestWishlist.ms)}
+                                        detail={stats.journey.longestWishlist.title}
+                                    />
+                                )}
+                            </div>
+                            {stats.journey.byType.length > 0 && (
+                                <div className="mt-5">
+                                    <p className="margin-note mb-2">Mean time to finish by media type</p>
+                                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                                        {stats.journey.byType.map((row) => (
+                                            <div
+                                                key={row.type}
+                                                className="flex items-baseline justify-between gap-2 py-1.5 border-b"
+                                                style={{ borderColor: "var(--app-rule)" }}
+                                            >
+                                                <span className="capitalize text-sm">{friendlyType(row.type)}</span>
+                                                <span className="text-sm opacity-80">
+                                                    <strong>{formatDuration(row.avgMs)}</strong>{" "}
+                                                    <span className="opacity-60 text-xs">({row.count})</span>
+                                                </span>
+                                            </div>
+                                        ))}
+                                    </div>
+                                </div>
+                            )}
+                            {stats.journey.longestInProgress && (
+                                <p className="margin-note mt-4">
+                                    Longest in progress: <strong>{stats.journey.longestInProgress.title}</strong> ({formatDuration(stats.journey.longestInProgress.ms)})
+                                </p>
+                            )}
+                        </Section>
+                    )}
+
                     <Section title="Monthly Activity">
                         <p className="margin-note mb-4">The months when your journal grew the most.</p>
                         <div className="monthly-activity-grid">
@@ -224,6 +284,29 @@ function RatingDistribution({ title, counts, color }: { title: string; counts: n
 
 function friendlyType(type: string) {
     return type === "tvshow" ? "TV shows" : type === "videogame" ? "video games" : type === "boardgame" ? "board games" : `${type}s`;
+}
+
+function formatDuration(ms: number): string {
+    const hours = ms / 3_600_000;
+    if (hours < 24) {
+        const roundedHours = Math.max(1, Math.round(hours));
+        return hours < 1 ? "same day" : `${roundedHours}h`;
+    }
+    const days = ms / 86_400_000;
+    if (days < 14) {
+        const d = Math.round(days);
+        return `${d} ${d === 1 ? "day" : "days"}`;
+    }
+    if (days < 60) {
+        const w = (days / 7).toFixed(1).replace(/\.0$/, "");
+        return `${w} wks`;
+    }
+    if (days < 365) {
+        const m = (days / 30).toFixed(1).replace(/\.0$/, "");
+        return `${m} mos`;
+    }
+    const y = (days / 365).toFixed(1).replace(/\.0$/, "");
+    return `${y} yrs`;
 }
 
 function TasteGalaxy({ entries }: { entries: HeadHeartEntry[] }) {
@@ -466,6 +549,17 @@ function useStats(entries: MediaEntry[]) {
                 monthlyActivity: [] as { key: string; label: string; count: number }[],
                 maxMonthlyCount: 1,
                 prolificMonth: { label: "—", count: 0 },
+                journey: {
+                    hasAny: false,
+                    avgFinishMs: null as number | null,
+                    finishCount: 0,
+                    avgWishlistMs: null as number | null,
+                    wishlistCount: 0,
+                    fastestFinish: null as { title: string; ms: number } | null,
+                    longestInProgress: null as { title: string; ms: number } | null,
+                    longestWishlist: null as { title: string; ms: number } | null,
+                    byType: [] as { type: string; avgMs: number; count: number }[],
+                },
             };
         }
 
@@ -563,6 +657,56 @@ function useStats(entries: MediaEntry[]) {
                 ? "Head and Heart averages match."
                 : `${Math.abs(difference).toFixed(1)} point${Math.abs(difference) >= 1 ? "s" : ""} toward ${difference > 0 ? "Heart" : "Head"}.`;
 
+        // Journey & pace metrics from preserved lifecycle timestamps
+        const finishDurations = entries
+            .filter((e): e is MediaEntry & { startedAt: number } => e.startedAt != null && e.dateWatched >= e.startedAt)
+            .map((e) => ({ title: e.title, type: e.type, ms: e.dateWatched - e.startedAt }));
+
+        const wishlistToFinish = entries
+            .filter((e): e is MediaEntry & { wishlistedAt: number } => e.wishlistedAt != null && e.dateWatched >= e.wishlistedAt)
+            .map((e) => ({ title: e.title, type: e.type, ms: e.dateWatched - e.wishlistedAt }));
+
+        const wishlistWait = entries
+            .filter((e): e is MediaEntry & { wishlistedAt: number } => e.wishlistedAt != null && (e.startedAt ?? e.dateWatched) >= e.wishlistedAt)
+            .map((e) => ({ title: e.title, ms: (e.startedAt ?? e.dateWatched) - e.wishlistedAt }));
+
+        const avgFinishMs = finishDurations.length
+            ? finishDurations.reduce((sum, x) => sum + x.ms, 0) / finishDurations.length
+            : null;
+        const avgWishlistMs = wishlistWait.length
+            ? wishlistWait.reduce((sum, x) => sum + x.ms, 0) / wishlistWait.length
+            : null;
+        const fastestFinish = finishDurations.length
+            ? finishDurations.reduce((a, b) => (a.ms <= b.ms ? a : b))
+            : null;
+        const longestInProgress = finishDurations.length
+            ? finishDurations.reduce((a, b) => (a.ms >= b.ms ? a : b))
+            : null;
+        const longestWishlist = wishlistToFinish.length
+            ? wishlistToFinish.reduce((a, b) => (a.ms >= b.ms ? a : b))
+            : null;
+
+        const finishByTypeMap = new Map<string, { sum: number; count: number }>();
+        finishDurations.forEach((d) => {
+            const cur = finishByTypeMap.get(d.type) ?? { sum: 0, count: 0 };
+            finishByTypeMap.set(d.type, { sum: cur.sum + d.ms, count: cur.count + 1 });
+        });
+        const journeyByType = [...finishByTypeMap.entries()]
+            .map(([t, v]) => ({ type: t, avgMs: v.sum / v.count, count: v.count }))
+            .sort((a, b) => b.count - a.count);
+
+        const journey = {
+            hasAny: finishDurations.length > 0 || wishlistToFinish.length > 0,
+            avgFinishMs,
+            finishCount: finishDurations.length,
+            avgWishlistMs,
+            wishlistCount: wishlistWait.length,
+            fastestFinish,
+            longestInProgress,
+            longestWishlist,
+            byType: journeyByType,
+        };
+
         return {
             hhEntries,
             ratedCount: ratedEntries.length,
@@ -584,6 +728,7 @@ function useStats(entries: MediaEntry[]) {
             monthlyActivity,
             maxMonthlyCount: Math.max(...monthlyActivity.map((m) => m.count), 1),
             prolificMonth,
+            journey,
         };
     }, [entries]);
 }

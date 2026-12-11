@@ -19,11 +19,14 @@ type ExportSource = "all" | "library" | "wishlist" | "currently";
 
 function buildCsv(items: readonly UnifiedMedia[]): string {
   const header =
-    "status,title,type,headRating,heartRating,date,notes,posterUrl,progress,totalPages,totalEpisodes,currentSeason,currentEpisode,rating,ratingSystem,creator";
+    "status,title,type,headRating,heartRating,date,notes,posterUrl,progress,totalPages,totalEpisodes,currentSeason,currentEpisode,rating,ratingSystem,creator,wishlistedAt,startedAt";
   const rows = items.map((item) => {
     const library = item.status === "library" ? (item as MediaEntry) : null;
     const current = item.status === "currently" ? (item as CurrentlyItem) : null;
+    const wishlist = item.status === "wishlist" ? item : null;
     const date = new Date(item.activityDate).toISOString().split("T")[0];
+    const wishlistedAt = library?.wishlistedAt ?? current?.wishlistedAt;
+    const startedAt = library?.startedAt ?? wishlist?.startedAt;
     return [
       item.status,
       escapeCsv(item.title),
@@ -41,6 +44,8 @@ function buildCsv(items: readonly UnifiedMedia[]): string {
       library?.rating ?? "",
       library?.ratingSystem ?? "",
       item.creator ? escapeCsv(item.creator) : "",
+      wishlistedAt ? new Date(wishlistedAt).toISOString().split("T")[0] : "",
+      startedAt ? new Date(startedAt).toISOString().split("T")[0] : "",
     ].join(",");
   });
   return [header, ...rows].join("\n");
