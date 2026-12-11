@@ -47,10 +47,10 @@ export const searchMedia = action({
       v.literal("boardgame")
     )),
   },
-  handler: async (_ctx, args): Promise<{ title: string; year?: string; poster?: string; type: "movie" | "book" | "tvshow" | "videogame" | "boardgame" }[]> => {
+  handler: async (_ctx, args): Promise<{ title: string; year?: string; poster?: string; creator?: string; tmdbId?: number; type: "movie" | "book" | "tvshow" | "videogame" | "boardgame" }[]> => {
     const q = encodeURIComponent(args.query.trim());
     if (!q || q.length < 2) return [];
-    const results: { title: string; year?: string; poster?: string; type: "movie" | "book" | "tvshow" | "videogame" | "boardgame" }[] = [];
+    const results: { title: string; year?: string; poster?: string; creator?: string; tmdbId?: number; type: "movie" | "book" | "tvshow" | "videogame" | "boardgame" }[] = [];
 
     if (!args.type || args.type === "movie") {
       try {
@@ -67,6 +67,7 @@ export const searchMedia = action({
                 title: r.title,
                 year: r.release_date ? r.release_date.slice(0, 4) : undefined,
                 poster: r.poster_path ? `https://image.tmdb.org/t/p/w92${r.poster_path}` : undefined,
+                tmdbId: typeof r.id === "number" ? r.id : undefined,
                 type: "movie",
               });
             }
@@ -89,6 +90,7 @@ export const searchMedia = action({
                 title: r.name,
                 year: r.first_air_date ? r.first_air_date.slice(0, 4) : undefined,
                 poster: r.poster_path ? `https://image.tmdb.org/t/p/w92${r.poster_path}` : undefined,
+                tmdbId: typeof r.id === "number" ? r.id : undefined,
                 type: "tvshow",
               });
             }
@@ -99,7 +101,7 @@ export const searchMedia = action({
     if (!args.type || args.type === "book") {
       try {
         const res = await fetchWithRetry(
-          `${OL_BASE}/search.json?q=${q}&limit=8&fields=title,first_publish_year,cover_i`
+          `${OL_BASE}/search.json?q=${q}&limit=8&fields=title,first_publish_year,cover_i,author_name`
         );
         if (!res.ok) {
           console.error(`OpenLibrary search failed: ${res.status} ${res.statusText}`);
@@ -111,6 +113,7 @@ export const searchMedia = action({
                 title: doc.title,
                 year: doc.first_publish_year?.toString(),
                 poster: doc.cover_i ? `https://covers.openlibrary.org/b/id/${doc.cover_i}-S.jpg` : undefined,
+                creator: Array.isArray(doc.author_name) && doc.author_name[0] ? String(doc.author_name[0]) : undefined,
                 type: "book",
               });
             }
@@ -138,6 +141,49 @@ export const searchMedia = action({
     }
 
     return results;
+  },
+});
+
+// Fetch director (movie) or creator (TV show) from TMDB when a search result is picked
+export const getMediaCreator = action({
+  args: {
+    type: v.union(v.literal("movie"), v.literal("tvshow")),
+    tmdbId: v.number(),
+  },
+  handler: async (_ctx, args): Promise<string | null> => {
+    try {
+      if (args.type === "movie") {
+        const res = await fetchWithRetry(
+          `${TMDB_BASE}/movie/${args.tmdbId}/credits?api_key=${getTmdbKey()}&language=en-US`
+        );
+        if (!res.ok) return null;
+        const data = await res.json();
+        const directors = Array.isArray(data.crew)
+          ? data.crew.filter((c: { job?: string; name?: string }) => c.job === "Director" && c.name)
+          : [];
+        if (directors.length > 0) {
+          return directors.map((d: { name: string }) => d.name).slice(0, 2).join(", ");
+        }
+        return null;
+      } else {
+        const res = await fetchWithRetry(
+          `${TMDB_BASE}/tv/${args.tmdbId}?api_key=${getTmdbKey()}&language=en-US`
+        );
+        if (!res.ok) return null;
+        const data = await res.json();
+        if (Array.isArray(data.created_by) && data.created_by.length > 0) {
+          return data.created_by
+            .map((c: { name?: string }) => c.name)
+            .filter(Boolean)
+            .slice(0, 2)
+            .join(", ");
+        }
+        return null;
+      }
+    } catch (err) {
+      console.error("getMediaCreator error:", err);
+      return null;
+    }
   },
 });
 

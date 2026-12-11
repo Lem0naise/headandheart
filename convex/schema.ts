@@ -2,11 +2,25 @@ import { defineSchema, defineTable } from "convex/server";
 import { v } from "convex/values";
 import { authTables } from "@convex-dev/auth/server";
 
+const ratingSystemValidator = v.union(
+    v.literal("head_heart"),
+    v.literal("stars_5"),
+    v.literal("score_10"),
+    v.literal("thumbs"),
+    v.literal("none")
+);
+
 // The schema is normally optional, but Convex Auth
 // requires indexes defined on `authTables`.
 // The schema provides more precise TypeScript types.
 export default defineSchema({
     ...authTables,
+
+    // User preferences (rating system, etc.)
+    userSettings: defineTable({
+        userId: v.id("users"),
+        ratingSystem: ratingSystemValidator,
+    }).index("by_user", ["userId"]),
 
     // Media entries for rating movies, books, TV shows, video games, board games
     mediaEntries: defineTable({
@@ -19,9 +33,12 @@ export default defineSchema({
             v.literal("videogame"),
             v.literal("boardgame")
         ),
-        headRating: v.number(), // 0-5 intellectual satisfaction
-        heartRating: v.number(), // 0-5 emotional satisfaction
+        headRating: v.optional(v.number()), // 0-5 intellectual satisfaction
+        heartRating: v.optional(v.number()), // 0-5 emotional satisfaction
+        rating: v.optional(v.number()), // single-axis rating (stars_5: 1-5, score_10: 1-10, thumbs: 0|1)
+        ratingSystem: v.optional(ratingSystemValidator), // scale used for this entry
         dateWatched: v.number(), // timestamp
+        creator: v.optional(v.string()), // director, author, creator, etc.
         notes: v.optional(v.string()),
         posterUrl: v.optional(v.string()),
     })
@@ -40,6 +57,7 @@ export default defineSchema({
             v.literal("boardgame")
         ),
         dateAdded: v.number(), // timestamp
+        creator: v.optional(v.string()),
         notes: v.optional(v.string()),
         posterUrl: v.optional(v.string()),
     })
@@ -59,6 +77,7 @@ export default defineSchema({
         ),
         dateStarted: v.number(), // timestamp
         progress: v.number(), // 0-100 percentage, or current page/episode when tracked
+        creator: v.optional(v.string()),
         notes: v.optional(v.string()),
         totalPages: v.optional(v.number()), // for books: total page count
         totalEpisodes: v.optional(v.number()), // for TV shows: total episode count

@@ -1,0 +1,171 @@
+interface AboutPageProps {
+  isAuthenticated: boolean;
+  onNavigate: (path: "/" | "/about") => void;
+  theme: "light" | "dark";
+  onThemeToggle: () => void;
+}
+
+const FAQS = [
+  {
+    q: "What media types can I track?",
+    a: "Movies, books, TV shows, video games, and board games.",
+  },
+  {
+    q: "Do I have to use the 2D Head & Heart rating grid?",
+    a: "Not at all. Pick Head & Heart (6×6), 5 Stars, Out of 10, Thumbs up/down, or Notes only in Settings.",
+  },
+  {
+    q: "Can I export my data?",
+    a: "Yes. You can export your entire journal (or any status or media type) to a CSV, modify it, and re-import it whenever you want.",
+  },
+  {
+    q: "Is my journal public or private?",
+    a: "Completely private to you.",
+  },
+];
+
+export default function AboutPage({
+  isAuthenticated,
+  onNavigate,
+  theme,
+  onThemeToggle,
+}: AboutPageProps) {
+  return (
+    <article className="about-wrap">
+      <div className="about-back">
+        <a
+          href="/"
+          className="btn btn-ghost btn-sm"
+          onClick={(e) => {
+            e.preventDefault();
+            onNavigate("/");
+          }}
+        >
+          ← {isAuthenticated ? "Back to Journal" : "Back to Home"}
+        </a>
+      </div>
+
+      <header className="about-hero">
+        <h1>About Head &amp; Heart</h1>
+       
+      </header>
+
+      <section className="page-sheet about-section">
+        <h2>What if we could rate media in 2D?</h2>
+        <p>
+          Standard 5-star or out-of-ten scales tend to flatten two very different reactions into a single rating.{" "}
+         
+        </p>
+        <ul className="about-list">
+          <li>
+            <strong>Head:</strong> the quality of the media, i.e. how much you respect it and recognise
+            its craftsmanship.
+          </li>
+          <li>
+            <strong>Heart:</strong> how much you personally enjoyed it, regardless of other people&apos;s
+            view on its 'quality'.
+          </li>
+        </ul>
+        <p className="mt-3">
+          Splitting the two freed me from the normal pressure of &ldquo;objective&rdquo; reviews. It let me finally say that I respect something intellectually, but I just couldn't get behind it myself. It also allows me to rate guilty pleasures that I know are terrible but I can't help but love!
+        </p>
+        <p className="mt-3">
+          However, Head &amp; Heart has grown into a personal pocket journal for{" "}
+          <strong>movies, books, TV shows, video games, and board games</strong> all in one place. So, if
+          you&apos;d rather use 5 Stars, Out of 10, Thumbs, or just notes with no rating at all, you
+          can switch anytime in Settings.
+        </p>
+      </section>
+
+
+      <section className="page-sheet about-section">
+        <h2>Owning your data</h2>
+        <p>
+          The point of tracking isn&apos;t just to have a boring list.
+          The Stats view turns your journal into a 6×6 taste heatmap, histograms, monthly
+          activity, a comparison against wider crowd ratings (via TMDB and OpenLibrary), and a
+          scatter plot.</p>
+        <p>
+          And you can import and export to CSV at any time you like!
+        </p>
+      </section>
+
+      <section className="page-sheet about-section maker-card">
+        <h2>Made by Indigo Nolan</h2>
+        <p>
+          Head &amp; Heart is an project by <strong>Indigo Nolan</strong>.
+        </p>
+        <div className="flex flex-wrap gap-2 mt-3">
+          <a
+            href="https://indigo.spot/headandheart"
+            target="_blank"
+            rel="noopener noreferrer"
+            className="btn btn-primary btn-sm"
+          >
+            Read the original blog post →
+          </a>
+          <a
+            href="https://indigo.spot"
+            target="_blank"
+            rel="noopener noreferrer"
+            className="btn btn-ghost btn-sm"
+          >
+            Visit indigo.spot
+          </a>
+        </div>
+      </section>
+
+      <section className="page-sheet about-section">
+        <h2>Frequently asked questions</h2>
+        <div className="faq-list">
+          {FAQS.map((item) => (
+            <div key={item.q} className="faq-item">
+              <h3>{item.q}</h3>
+              <p>{item.a}</p>
+            </div>
+          ))}
+        </div>
+      </section>
+
+      <div className="about-cta">
+        <a
+          href="/"
+          className="btn btn-primary"
+          onClick={(e) => {
+            e.preventDefault();
+            onNavigate("/");
+          }}
+        >
+          {isAuthenticated ? "Open your journal" : "Start your journal — free"}
+        </a>
+      </div>
+
+      <footer className="site-footer">
+        <div className="footer-links">
+          <a
+            href="/"
+            onClick={(e) => {
+              e.preventDefault();
+              onNavigate("/");
+            }}
+          >
+            Home
+          </a>
+          <span aria-hidden="true">·</span>
+          <a href="https://indigo.spot/headandheart" target="_blank" rel="noopener noreferrer">
+            Blog post
+          </a>
+          <span aria-hidden="true">·</span>
+          <a href="https://indigo.spot" target="_blank" rel="noopener noreferrer">
+            indigo.spot
+          </a>
+          <span aria-hidden="true">·</span>
+          <button type="button" className="footer-btn" onClick={onThemeToggle}>
+            {theme === "light" ? "Dark paper" : "Light paper"}
+          </button>
+        </div>
+        <p className="footer-note">Head &amp; Heart — your private pocket media journal.</p>
+      </footer>
+    </article>
+  );
+}
