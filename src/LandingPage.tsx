@@ -95,7 +95,25 @@ function renderDemoRating(entry: DemoEntry, system: RatingSystem) {
     );
   }
   if (system === "thumbs" && entry.thumb != null) {
-    return <span className="card-rating card-rating-thumb">{entry.thumb === 1 ? "👍" : "👎"}</span>;
+    const liked = entry.thumb === 1;
+    return (
+      <span
+        className={`card-rating card-rating-thumb ${liked ? "thumb-up" : "thumb-down"}`}
+        aria-label={liked ? "Liked" : "Disliked"}
+      >
+        {liked ? (
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+            <rect x="2.5" y="10" width="4.5" height="10.5" rx="1.8" fill="currentColor" fillOpacity="0.22" />
+            <path d="M7 10.5L10.4 3.8C10.9 2.9 12.1 2.7 12.9 3.3C13.6 3.9 13.8 4.9 13.5 5.8L12.5 9H18.2C19.8 9 20.9 10.5 20.5 12.1L19.1 18.1C18.8 19.5 17.5 20.5 16.1 20.5H7V10.5Z" fill="currentColor" fillOpacity="0.14" />
+          </svg>
+        ) : (
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+            <rect x="17" y="3.5" width="4.5" height="10.5" rx="1.8" fill="currentColor" fillOpacity="0.22" />
+            <path d="M17 13.5L13.6 20.2C13.1 21.1 11.9 21.3 11.1 20.7C10.4 20.1 10.2 19.1 10.5 18.2L11.5 15H5.8C4.2 15 3.1 13.5 3.5 11.9L4.9 5.9C5.2 4.5 6.5 3.5 7.9 3.5H17V13.5Z" fill="currentColor" fillOpacity="0.14" />
+          </svg>
+        )}
+      </span>
+    );
   }
   return null;
 }

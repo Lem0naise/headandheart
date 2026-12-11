@@ -491,8 +491,32 @@ textarea:focus-visible {
 }
 
 .card-rating-thumb {
-  font-family: var(--font-ui);
-  font-size: 1.15rem;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.card-rating-thumb svg {
+  width: 21px;
+  height: 21px;
+}
+
+.card-rating-thumb.thumb-up {
+  color: var(--accent-videogame);
+}
+
+.card-rating-thumb.thumb-down {
+  color: var(--color-negative);
+}
+
+.thumb-preview-icon {
+  display: inline-flex;
+  align-items: center;
+}
+
+.thumb-preview-icon svg {
+  width: 15px;
+  height: 15px;
 }
 
 .status-tag {
@@ -613,11 +637,57 @@ textarea:focus-visible {
   white-space: pre-wrap;
 }
 
-.journal-entry.is-expanded .entry-note {
-  display: block;
-  line-clamp: unset;
-  -webkit-line-clamp: unset;
-  overflow: visible;
+.detail-modal-content {
+  max-width: 500px;
+}
+
+.detail-body {
+  cursor: pointer;
+}
+
+.detail-head {
+  display: flex;
+  align-items: flex-start;
+  gap: 1rem;
+}
+
+.detail-poster {
+  width: 4.5rem;
+  height: 6.4rem;
+  object-fit: cover;
+  border-radius: 8px;
+  flex-shrink: 0;
+  background: var(--tape);
+  border: 1px solid var(--app-border);
+}
+
+.detail-title {
+  font-family: var(--font-hand);
+  font-size: 1.85rem;
+  line-height: 1.12;
+  margin: 0 0 0.25rem;
+  color: var(--app-text);
+  word-break: break-word;
+}
+
+.detail-dates {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.35rem 0.85rem;
+  margin-top: 0.35rem;
+  font-size: 0.88rem;
+  color: var(--app-muted);
+}
+
+.detail-note {
+  font-family: var(--font-hand);
+  font-size: 1.24rem;
+  line-height: 1.42;
+  color: var(--app-text);
+  margin: 0.9rem 0 0;
+  padding-left: 0.85rem;
+  border-left: 2px solid color-mix(in srgb, var(--type-accent, var(--color-primary)) 45%, transparent);
+  white-space: pre-wrap;
 }
 
 .entry-expanded-meta {
@@ -835,16 +905,52 @@ textarea:focus-visible {
 }
 
 /* Modals */
+@keyframes modal-overlay-in {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+
+@keyframes modal-overlay-out {
+  from { opacity: 1; }
+  to { opacity: 0; }
+}
+
+@keyframes modal-pop-in {
+  from {
+    opacity: 0;
+    transform: translateY(8px) scale(0.97);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+@keyframes modal-pop-out {
+  from {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+  to {
+    opacity: 0;
+    transform: translateY(6px) scale(0.975);
+  }
+}
+
 .modal-overlay {
   position: fixed;
   inset: 0;
   background: var(--app-overlay);
-  backdrop-filter: blur(5px);
   display: flex;
   align-items: center;
   justify-content: center;
   z-index: 300;
   padding: 1rem;
+  animation: modal-overlay-in 0.12s ease-out both;
+}
+
+.modal-overlay.is-closing {
+  animation: modal-overlay-out 0.11s ease-in forwards;
 }
 
 .modal-content {
@@ -857,6 +963,21 @@ textarea:focus-visible {
   max-height: 92dvh;
   overflow-y: auto;
   box-shadow: 0 16px 40px var(--app-shadow);
+  will-change: transform, opacity;
+  animation: modal-pop-in 0.15s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.modal-overlay.is-closing .modal-content {
+  animation: modal-pop-out 0.11s ease-in forwards;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .modal-overlay,
+  .modal-content,
+  .modal-overlay.is-closing,
+  .modal-overlay.is-closing .modal-content {
+    animation: none;
+  }
 }
 
 .modal-header {
