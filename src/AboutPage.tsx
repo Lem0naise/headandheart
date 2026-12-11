@@ -7,24 +7,20 @@ interface AboutPageProps {
 
 const FAQS = [
   {
-    q: "Is Head & Heart free?",
-    a: "Yes — completely free to use, with no ads, no paywalled stats, and no social feeds.",
-  },
-  {
     q: "What media types can I track?",
-    a: "Movies, books, TV shows, video games, and board games — all in one searchable timeline across Done, In Progress, and Wishlist.",
+    a: "Movies, books, TV shows, video games, and board games.",
   },
   {
     q: "Do I have to use the 2D Head & Heart rating grid?",
-    a: "Not at all. Pick Head & Heart (2D), 5 Stars, Out of 10, Thumbs up/down, or Notes only during sign-up or anytime in Settings. Even with a rating system active, rating is always optional.",
+    a: "Not at all. Pick Head & Heart (6×6), 5 Stars, Out of 10, Thumbs up/down, or Notes only in Settings.",
   },
   {
     q: "Can I export my data?",
-    a: "Yes. You can export your entire journal (or any status or media type) to a standard CSV file in one click, and import it back whenever you like.",
+    a: "Yes. You can export your entire journal (or any status or media type) to a CSV, modify it, and re-import it whenever you want.",
   },
   {
     q: "Is my journal public or private?",
-    a: "Completely private. Your entries, ratings, and notes are only visible to you — no follower counts, no algorithms, no performative reviews.",
+    a: "Completely private to you.",
   },
 ];
 
@@ -51,62 +47,70 @@ export default function AboutPage({
 
       <header className="about-hero">
         <h1>About Head &amp; Heart</h1>
-        <p className="about-subtitle">
-          A quiet pocket notebook for everything you watch, read, and play.
-        </p>
+       
       </header>
 
       <section className="page-sheet about-section">
-        <h2>Why it exists</h2>
+        <h2>What if we could rate media in 2D?</h2>
         <p>
-          Most media trackers force you to split your memory across five different apps — one for
-          movies, another for books, another for TV shows, another for video games, and a
-          spreadsheet for board games. Worse, many of them feel like noisy social networks where
-          logging a film or a short story turns into filling out a form for an audience.
+          Standard 5-star or out-of-ten scales tend to flatten two very different reactions into a single rating.{" "}
+         
         </p>
-        <p>
-          <strong>Head &amp; Heart</strong> is built around a simpler idea: when you look back on a
-          year, you remember the mix of stories that shaped it together. You deserve one fast,
-          private place where pressing <code>n</code> lets you jot down a title, a sentence you
-          actually mean, and move on with your day.
+        <ul className="about-list">
+          <li>
+            <strong>Head:</strong> the quality of the media, i.e. how much you respect it and recognise
+            its craftsmanship.
+          </li>
+          <li>
+            <strong>Heart:</strong> how much you personally enjoyed it, regardless of other people&apos;s
+            view on its 'quality'.
+          </li>
+        </ul>
+        <p className="mt-3">
+          Splitting the two freed me from the normal pressure of &ldquo;objective&rdquo; reviews. It let me finally say that I respect something intellectually, but I just couldn't get behind it myself. It also allows me to rate guilty pleasures that I know are terrible but I can't help but love!
+        </p>
+        <p className="mt-3">
+          However, Head &amp; Heart has grown into a personal pocket journal for{" "}
+          <strong>movies, books, TV shows, video games, and board games</strong> all in one place. So, if
+          you&apos;d rather use 5 Stars, Out of 10, Thumbs, or just notes with no rating at all, you
+          can switch anytime in Settings.
         </p>
       </section>
 
+
       <section className="page-sheet about-section">
-        <h2>How it works</h2>
-        <ul className="about-list">
-          <li>
-            <strong>One timeline, three lightweight states:</strong> Filter between{" "}
-            <em>All</em>, <em>Done</em>, <em>In Progress</em> (with page or season/episode
-            tracking), and <em>Wishlist</em>.
-          </li>
-          <li>
-            <strong>Your rating scale, never mandatory:</strong> Choose the signature 2D{" "}
-            <em>Head &amp; Heart</em> grid (intellectual craft vs. emotional impact), 5 Stars, Out
-            of 10, Thumbs, or pure Notes only — and skip rating any entry whenever you want.
-          </li>
-          <li>
-            <strong>Quick lookup, zero lock-in:</strong> Search auto-fills posters, directors, and
-            authors from TMDB and OpenLibrary, and your full journal exports to CSV in one click.
-          </li>
-        </ul>
+        <h2>Owning your data</h2>
+        <p>
+          The point of tracking isn&apos;t just to have a boring list.
+          The Stats view turns your journal into a 6×6 taste heatmap, histograms, monthly
+          activity, a comparison against wider crowd ratings (via TMDB and OpenLibrary), and a
+          scatter plot.</p>
+        <p>
+          And you can import and export to CSV at any time you like!
+        </p>
       </section>
 
       <section className="page-sheet about-section maker-card">
-        <h2>Made by Indigo</h2>
+        <h2>Made by Indigo Nolan</h2>
         <p>
-          Head &amp; Heart is an independent personal project built by <strong>Indigo</strong> —
-          originally made to scratch my own itch for a cozy, no-nonsense media diary that feels
-          like a pocket notebook instead of a social feed.
+          Head &amp; Heart is an project by <strong>Indigo Nolan</strong>.
         </p>
-        <div className="mt-3">
+        <div className="flex flex-wrap gap-2 mt-3">
+          <a
+            href="https://indigo.spot/headandheart"
+            target="_blank"
+            rel="noopener noreferrer"
+            className="btn btn-primary btn-sm"
+          >
+            Read the original blog post →
+          </a>
           <a
             href="https://indigo.spot"
             target="_blank"
             rel="noopener noreferrer"
             className="btn btn-ghost btn-sm"
           >
-            Visit indigo.spot →
+            Visit indigo.spot
           </a>
         </div>
       </section>
@@ -146,6 +150,10 @@ export default function AboutPage({
             }}
           >
             Home
+          </a>
+          <span aria-hidden="true">·</span>
+          <a href="https://indigo.spot/headandheart" target="_blank" rel="noopener noreferrer">
+            Blog post
           </a>
           <span aria-hidden="true">·</span>
           <a href="https://indigo.spot" target="_blank" rel="noopener noreferrer">

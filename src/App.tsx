@@ -228,31 +228,31 @@ const RATING_SYSTEM_OPTIONS: {
   {
     value: "head_heart",
     label: "Head & Heart",
-    description: "2D grid — intellectual vs emotional (0–5)",
+    description: "",
     preview: "4.5",
   },
   {
     value: "stars_5",
     label: "5 Stars",
-    description: "Classic 1 to 5 star rating",
+    description: "",
     preview: "★★★★☆",
   },
   {
     value: "score_10",
     label: "Out of 10",
-    description: "Simple 1–10 numeric score",
+    description: "",
     preview: "8/10",
   },
   {
     value: "thumbs",
     label: "Thumbs",
-    description: "Quick liked or disliked",
+    description: "",
     preview: "👍 / 👎",
   },
   {
     value: "none",
     label: "Notes only",
-    description: "No scores — just track & write notes",
+    description: "",
     preview: "✎",
   },
 ];
