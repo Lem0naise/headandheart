@@ -1,7 +1,7 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { useQuery } from "convex/react";
 import { api } from "../convex/_generated/api";
-import type { MediaType, MediaEntry, WishlistItem, CurrentlyItem } from "./types";
+import type { MediaType, MediaEntry, CurrentlyItem, UnifiedMedia } from "./types";
 
 const TYPE_LABELS: Record<string, string> = {
   movie: "Movies",
@@ -16,16 +16,13 @@ function escapeCsv(value: string): string {
 }
 
 type ExportSource = "all" | "library" | "wishlist" | "currently";
-type UnifiedMedia = (MediaEntry | WishlistItem | CurrentlyItem) & {
-  status: Exclude<ExportSource, "all">;
-  activityDate: number;
-};
 
 function buildCsv(items: readonly UnifiedMedia[]): string {
-  const header = "status,title,type,headRating,heartRating,date,notes,posterUrl,progress,totalPages,totalEpisodes,currentSeason,currentEpisode";
+  const header =
+    "status,title,type,headRating,heartRating,date,notes,posterUrl,progress,totalPages,totalEpisodes,currentSeason,currentEpisode,rating,ratingSystem,creator";
   const rows = items.map((item) => {
-    const library = item.status === "library" ? item as MediaEntry : null;
-    const current = item.status === "currently" ? item as CurrentlyItem : null;
+    const library = item.status === "library" ? (item as MediaEntry) : null;
+    const current = item.status === "currently" ? (item as CurrentlyItem) : null;
     const date = new Date(item.activityDate).toISOString().split("T")[0];
     return [
       item.status,
@@ -41,6 +38,9 @@ function buildCsv(items: readonly UnifiedMedia[]): string {
       current?.totalEpisodes ?? "",
       current?.currentSeason ?? "",
       current?.currentEpisode ?? "",
+      library?.rating ?? "",
+      library?.ratingSystem ?? "",
+      item.creator ? escapeCsv(item.creator) : "",
     ].join(",");
   });
   return [header, ...rows].join("\n");
@@ -50,9 +50,19 @@ export default function ExportModal({ onClose }: { onClose: () => void }) {
   const [source, setSource] = useState<ExportSource>("all");
   const [mediaFilter, setMediaFilter] = useState<MediaType | "all">("all");
   const allMedia = useQuery(api.mediaEntries.getAllMedia) as UnifiedMedia[] | undefined;
-  const filtered = (allMedia ?? []).filter((item) =>
-    (source === "all" || item.status === source) &&
-    (mediaFilter === "all" || item.type === mediaFilter)
+
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") onClose();
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [onClose]);
+
+  const filtered = (allMedia ?? []).filter(
+    (item) =>
+      (source === "all" || item.status === source) &&
+      (mediaFilter === "all" || item.type === mediaFilter)
   );
 
   const handleExport = () => {
@@ -70,33 +80,31 @@ export default function ExportModal({ onClose }: { onClose: () => void }) {
   return (
     <div className="modal-overlay" onClick={onClose}>
       <div className="modal-content" onClick={(e) => e.stopPropagation()}>
-        <h2 className="mb-4 text-center">Export Data</h2>
+        <div className="modal-header">
+          <h2>Export CSV</h2>
+        </div>
 
         <div className="flex flex-col gap-3">
           <div>
-            <label className="text-sm opacity-70">Source</label>
+            <label className="text-xs opacity-70 block mb-1">Status</label>
             <select
               className="select w-full"
               value={source}
-              onChange={(e) =>
-                setSource(e.target.value as ExportSource)
-              }
+              onChange={(e) => setSource(e.target.value as ExportSource)}
             >
               <option value="all">All statuses</option>
-              <option value="library">Library (rated)</option>
+              <option value="library">Done</option>
+              <option value="currently">In Progress</option>
               <option value="wishlist">Wishlist</option>
-              <option value="currently">Currently</option>
             </select>
           </div>
 
           <div>
-            <label className="text-sm opacity-70">Media type</label>
+            <label className="text-xs opacity-70 block mb-1">Media type</label>
             <select
               className="select w-full"
               value={mediaFilter}
-              onChange={(e) =>
-                setMediaFilter(e.target.value as MediaType | "all")
-              }
+              onChange={(e) => setMediaFilter(e.target.value as MediaType | "all")}
             >
               <option value="all">All types</option>
               {Object.entries(TYPE_LABELS).map(([value, label]) => (
@@ -108,14 +116,17 @@ export default function ExportModal({ onClose }: { onClose: () => void }) {
           </div>
 
           <div className="margin-note rounded p-3 text-center" style={{ background: "var(--tape)" }}>
-            {allMedia === undefined ? "Loading your media…" : `${filtered.length} item${filtered.length !== 1 ? "s" : ""} ready to export`}
+            {allMedia === undefined
+              ? "Loading your journal…"
+              : `${filtered.length} item${filtered.length !== 1 ? "s" : ""} ready to export`}
           </div>
 
-          <div className="flex gap-2 justify-end">
-            <button className="btn btn-ghost btn-sm" onClick={onClose}>
+          <div className="flex gap-2 justify-end pt-1">
+            <button type="button" className="btn btn-ghost btn-sm" onClick={onClose}>
               Cancel
             </button>
             <button
+              type="button"
               className="btn btn-primary btn-sm"
               onClick={handleExport}
               disabled={allMedia === undefined || filtered.length === 0}

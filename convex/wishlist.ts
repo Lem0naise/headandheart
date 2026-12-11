@@ -16,6 +16,7 @@ export const addWishlistItem = mutation({
     title: v.string(),
     type: mediaTypeValidator,
     dateAdded: v.number(),
+    creator: v.optional(v.string()),
     notes: v.optional(v.string()),
     posterUrl: v.optional(v.string()),
   },
@@ -30,6 +31,7 @@ export const addWishlistItem = mutation({
       title: args.title,
       type: args.type,
       dateAdded: args.dateAdded,
+      creator: args.creator,
       notes: args.notes,
       posterUrl: args.posterUrl,
     });
@@ -71,6 +73,7 @@ export const updateWishlistItem = mutation({
     title: v.optional(v.string()),
     type: v.optional(mediaTypeValidator),
     dateAdded: v.optional(v.number()),
+    creator: v.optional(v.string()),
     notes: v.optional(v.string()),
     posterUrl: v.optional(v.string()),
   },
@@ -92,7 +95,8 @@ export const updateWishlistItem = mutation({
     if (args.title !== undefined) updates.title = args.title;
     if (args.type !== undefined) updates.type = args.type;
     if (args.dateAdded !== undefined) updates.dateAdded = args.dateAdded;
-    if (args.notes !== undefined) updates.notes = args.notes;
+    if (args.creator !== undefined) updates.creator = args.creator || undefined;
+    if (args.notes !== undefined) updates.notes = args.notes || undefined;
     if (args.posterUrl !== undefined) updates.posterUrl = args.posterUrl;
 
     await ctx.db.patch("wishlistItems", args.id, updates);

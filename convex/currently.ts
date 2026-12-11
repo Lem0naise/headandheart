@@ -1,6 +1,7 @@
 import { v } from "convex/values";
 import { query, mutation } from "./_generated/server";
 import { getAuthUserId } from "@convex-dev/auth/server";
+import { ratingSystemValidator } from "./users";
 
 const mediaTypeValidator = v.union(
   v.literal("movie"),
@@ -16,6 +17,7 @@ export const addCurrentlyItem = mutation({
     type: mediaTypeValidator,
     dateStarted: v.number(),
     progress: v.number(),
+    creator: v.optional(v.string()),
     notes: v.optional(v.string()),
     totalPages: v.optional(v.number()),
     totalEpisodes: v.optional(v.number()),
@@ -32,6 +34,7 @@ export const addCurrentlyItem = mutation({
       type: args.type,
       dateStarted: args.dateStarted,
       progress: args.progress,
+      creator: args.creator,
       notes: args.notes,
       totalPages: args.totalPages,
       totalEpisodes: args.totalEpisodes,
@@ -72,6 +75,7 @@ export const updateCurrentlyItem = mutation({
     type: v.optional(mediaTypeValidator),
     dateStarted: v.optional(v.number()),
     progress: v.optional(v.number()),
+    creator: v.optional(v.string()),
     notes: v.optional(v.string()),
     totalPages: v.optional(v.number()),
     totalEpisodes: v.optional(v.number()),
@@ -90,7 +94,8 @@ export const updateCurrentlyItem = mutation({
     if (args.type !== undefined) updates.type = args.type;
     if (args.dateStarted !== undefined) updates.dateStarted = args.dateStarted;
     if (args.progress !== undefined) updates.progress = args.progress;
-    if (args.notes !== undefined) updates.notes = args.notes;
+    if (args.creator !== undefined) updates.creator = args.creator || undefined;
+    if (args.notes !== undefined) updates.notes = args.notes || undefined;
     if (args.totalPages !== undefined) updates.totalPages = args.totalPages;
     if (args.totalEpisodes !== undefined) updates.totalEpisodes = args.totalEpisodes;
     if (args.currentSeason !== undefined) updates.currentSeason = args.currentSeason;
@@ -126,6 +131,7 @@ export const promoteToCurrently = mutation({
       type: wishlistItem.type,
       dateStarted: Date.now(),
       progress: 0,
+      creator: wishlistItem.creator,
       notes: wishlistItem.notes,
       posterUrl: wishlistItem.posterUrl,
     });
@@ -136,8 +142,10 @@ export const promoteToCurrently = mutation({
 export const completeCurrently = mutation({
   args: {
     currentlyItemId: v.id("currentlyItems"),
-    headRating: v.number(),
-    heartRating: v.number(),
+    headRating: v.optional(v.number()),
+    heartRating: v.optional(v.number()),
+    rating: v.optional(v.number()),
+    ratingSystem: v.optional(ratingSystemValidator),
     dateWatched: v.number(),
     notes: v.optional(v.string()),
   },
@@ -147,15 +155,22 @@ export const completeCurrently = mutation({
     const currentlyItem = await ctx.db.get("currentlyItems", args.currentlyItemId);
     if (!currentlyItem) throw new Error("Item not found");
     if (currentlyItem.userId !== userId) throw new Error("Not authorized");
-    if (!Number.isInteger(args.headRating) || args.headRating < 0 || args.headRating > 5) throw new Error("Head rating must be an integer from 0-5");
-    if (!Number.isInteger(args.heartRating) || args.heartRating < 0 || args.heartRating > 5) throw new Error("Heart rating must be an integer from 0-5");
+    if (args.headRating !== undefined && (!Number.isInteger(args.headRating) || args.headRating < 0 || args.headRating > 5)) {
+      throw new Error("Head rating must be an integer from 0-5");
+    }
+    if (args.heartRating !== undefined && (!Number.isInteger(args.heartRating) || args.heartRating < 0 || args.heartRating > 5)) {
+      throw new Error("Heart rating must be an integer from 0-5");
+    }
     await ctx.db.insert("mediaEntries", {
       userId,
       title: currentlyItem.title,
       type: currentlyItem.type,
       headRating: args.headRating,
       heartRating: args.heartRating,
+      rating: args.rating,
+      ratingSystem: args.ratingSystem,
       dateWatched: args.dateWatched,
+      creator: currentlyItem.creator,
       notes: args.notes ?? currentlyItem.notes,
       posterUrl: currentlyItem.posterUrl,
     });
@@ -176,6 +191,7 @@ export const demoteCurrently = mutation({
       title: currentlyItem.title,
       type: currentlyItem.type,
       dateAdded: Date.now(),
+      creator: currentlyItem.creator,
       notes: currentlyItem.notes,
       posterUrl: currentlyItem.posterUrl,
     });

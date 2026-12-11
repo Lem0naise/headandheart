@@ -8,90 +8,79 @@ import {
 } from "convex/react";
 import { api } from "../convex/_generated/api";
 import { useAuthActions } from "@convex-dev/auth/react";
-import { Component, useState, useMemo, useEffect, useRef, useCallback, useDeferredValue, lazy, Suspense, type JSX, type ReactNode } from "react";
-import type { MediaType, MediaEntry, WishlistItem, CurrentlyItem, LibrarySortOption, WishlistSortOption, CurrentlySortOption, AppMode } from "./types";
+import {
+  Component,
+  useState,
+  useMemo,
+  useEffect,
+  useRef,
+  useCallback,
+  useDeferredValue,
+  lazy,
+  Suspense,
+  type JSX,
+  type ReactNode,
+} from "react";
+import {
+  getNormalizedScore,
+  type MediaType,
+  type CurrentlyItem,
+  type SortOption,
+  type AppMode,
+  type StatusFilter,
+  type RatingSystem,
+  type UnifiedMedia,
+  type WorkspaceData,
+} from "./types";
 
 const StatsView = lazy(() => import("./Stats"));
 const ExportModal = lazy(() => import("./ExportModal"));
 
-const CACHE_KEY = "headandheart_entries_cache_v2";
-const WISHLIST_CACHE_KEY = "headandheart_wishlist_cache_v2";
-const CURRENTLY_CACHE_KEY = "headandheart_currently_cache_v2";
+const WORKSPACE_CACHE_KEY = "headandheart_workspace_v3";
+const PENDING_RATING_SYSTEM_KEY = "headandheart_pending_rating_system";
+const LEGACY_CACHE_KEYS = [
+  "headandheart_entries_cache_v2",
+  "headandheart_wishlist_cache_v2",
+  "headandheart_currently_cache_v2",
+  "headandheart_cache_owner_v1",
+];
 
-interface CacheData<T> {
-  data: T[];
-  timestamp: number;
-  filter?: string;
-}
-
-function getCached<T>(key: string): { data: T[]; filter?: string } | null {
+function getCachedWorkspace(): WorkspaceData | null {
   try {
-    const cached = localStorage.getItem(key);
-    if (!cached) return null;
-    const parsed: CacheData<T> = JSON.parse(cached);
-    if (Date.now() - parsed.timestamp > 60 * 60 * 1000) return null;
-    return { data: parsed.data, filter: parsed.filter };
-  } catch { return null; }
-}
-
-function setCached<T>(key: string, data: T[], filter?: string) {
-  try {
-    localStorage.setItem(key, JSON.stringify({ data, timestamp: Date.now(), filter }));
-  } catch { /* ignore */ }
-}
-
-function invalidateCacheKey(key: string) {
-  try {
-    localStorage.removeItem(key);
-  } catch { /* ignore */ }
-}
-
-const getCachedEntries = () => getCached<MediaEntry>(CACHE_KEY);
-const setCachedEntries = (data: MediaEntry[], filter?: string) => setCached(CACHE_KEY, data, filter);
-const invalidateCache = () => invalidateCacheKey(CACHE_KEY);
-const getCachedWishlistItems = () => getCached<WishlistItem>(WISHLIST_CACHE_KEY);
-const setCachedWishlistItems = (data: WishlistItem[], filter?: string) => setCached(WISHLIST_CACHE_KEY, data, filter);
-const invalidateWishlistCache = () => invalidateCacheKey(WISHLIST_CACHE_KEY);
-const getCachedCurrentlyItems = () => getCached<CurrentlyItem>(CURRENTLY_CACHE_KEY);
-const setCachedCurrentlyItems = (data: CurrentlyItem[], filter?: string) => setCached(CURRENTLY_CACHE_KEY, data, filter);
-const invalidateCurrentlyCache = () => invalidateCacheKey(CURRENTLY_CACHE_KEY);
-
-// Cache ownership — scopes caches to the last authenticated user.
-const CACHE_OWNER_KEY = "headandheart_cache_owner_v1";
-
-function getCacheOwner(): string | null {
-  try {
-    const raw = localStorage.getItem(CACHE_OWNER_KEY);
+    const raw = localStorage.getItem(WORKSPACE_CACHE_KEY);
     if (!raw) return null;
-    return (JSON.parse(raw) as { userId: string }).userId ?? null;
-  } catch { return null; }
+    const parsed = JSON.parse(raw) as WorkspaceData;
+    if (!parsed || !Array.isArray(parsed.library)) return null;
+    return parsed;
+  } catch {
+    return null;
+  }
 }
 
-function setCacheOwner(userId: string) {
+function setCachedWorkspace(data: WorkspaceData) {
   try {
-    localStorage.setItem(CACHE_OWNER_KEY, JSON.stringify({ userId }));
-  } catch { /* ignore */ }
+    localStorage.setItem(WORKSPACE_CACHE_KEY, JSON.stringify(data));
+  } catch {
+    /* ignore storage quota errors */
+  }
 }
 
-/** Clears every media cache and the ownership marker. Call before signing out. */
 function clearAllCaches() {
-  [CACHE_KEY, WISHLIST_CACHE_KEY, CURRENTLY_CACHE_KEY, CACHE_OWNER_KEY].forEach((k) => {
-    try { localStorage.removeItem(k); } catch { /* ignore */ }
+  [WORKSPACE_CACHE_KEY, PENDING_RATING_SYSTEM_KEY, ...LEGACY_CACHE_KEYS].forEach((k) => {
+    try {
+      localStorage.removeItem(k);
+    } catch {
+      /* ignore */
+    }
   });
 }
 
 const Icons = {
-  logo: (
-    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
-      <path d="M12 21C12 21 4 13.5 4 8.5C4 5.5 6.5 3 9.5 3C11.04 3 12.54 3.64 13.64 4.74L12 6.5L10.36 4.74C9.26 3.64 9 3 9.5 3" />
-      <circle cx="16" cy="6" r="3" />
-    </svg>
-  ),
   menu: (
     <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round">
-      <line x1="3" y1="6" x2="21" y2="6" />
-      <line x1="3" y1="12" x2="21" y2="12" />
-      <line x1="3" y1="18" x2="21" y2="18" />
+      <line x1="4" y1="7" x2="20" y2="7" />
+      <line x1="4" y1="12" x2="20" y2="12" />
+      <line x1="4" y1="17" x2="20" y2="17" />
     </svg>
   ),
   chart: (
@@ -99,6 +88,12 @@ const Icons = {
       <line x1="18" y1="20" x2="18" y2="10" />
       <line x1="12" y1="20" x2="12" y2="4" />
       <line x1="6" y1="20" x2="6" y2="14" />
+    </svg>
+  ),
+  settings: (
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+      <circle cx="12" cy="12" r="3" />
+      <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.604.852.997 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z" />
     </svg>
   ),
   close: (
@@ -121,7 +116,7 @@ const Icons = {
     </svg>
   ),
   plus: (
-    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round">
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round">
       <line x1="12" y1="5" x2="12" y2="19" />
       <line x1="5" y1="12" x2="19" y2="12" />
     </svg>
@@ -163,19 +158,6 @@ const Icons = {
       <path d="M19 3H5c-1.1 0-2 .9-2 2v14c0 1.1.9 2 2 2h14c1.1 0 2-.9 2-2V5c0-1.1-.9-2-2-2zM7.5 18c-.83 0-1.5-.67-1.5-1.5S6.67 15 7.5 15s1.5.67 1.5 1.5S8.33 18 7.5 18zm0-9C6.67 9 6 8.33 6 7.5S6.67 6 7.5 6 9 6.67 9 7.5 8.33 9 7.5 9zm4.5 4.5c-.83 0-1.5-.67-1.5-1.5s.67-1.5 1.5-1.5 1.5.67 1.5 1.5-.67 1.5-1.5 1.5zm4.5 4.5c-.83 0-1.5-.67-1.5-1.5s.67-1.5 1.5-1.5 1.5.67 1.5 1.5-.67 1.5-1.5 1.5zm0-9c-.83 0-1.5-.67-1.5-1.5S15.67 6 16.5 6s1.5.67 1.5 1.5S17.33 9 16.5 9z" />
     </svg>
   ),
-  empty: (
-    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5">
-      <rect x="3" y="3" width="18" height="18" rx="2" />
-      <line x1="9" y1="9" x2="15" y2="15" />
-      <line x1="15" y1="9" x2="9" y2="15" />
-    </svg>
-  ),
-  head: (
-    <svg viewBox="0 0 24 24" fill="currentColor">
-      <circle cx="12" cy="8" r="5" />
-      <path d="M12 14c-4 0-8 2-8 5v2h16v-2c0-3-4-5-8-5z" />
-    </svg>
-  ),
   heart: (
     <svg viewBox="0 0 24 24" fill="currentColor">
       <path d="M12 21.35l-1.45-1.32C5.4 15.36 2 12.28 2 8.5 2 5.42 4.42 3 7.5 3c1.74 0 3.41.81 4.5 2.09C13.09 3.81 14.76 3 16.5 3 19.58 3 22 5.42 22 8.5c0 3.78-3.4 6.86-8.55 11.54L12 21.35z" />
@@ -186,12 +168,6 @@ const Icons = {
       <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />
       <polyline points="17,8 12,3 7,8" />
       <line x1="12" y1="3" x2="12" y2="15" />
-    </svg>
-  ),
-  skip: (
-    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round">
-      <polygon points="5,4 15,12 5,20" />
-      <line x1="19" y1="5" x2="19" y2="19" />
     </svg>
   ),
   search: (
@@ -206,14 +182,23 @@ const Icons = {
     </svg>
   ),
   check: (
-    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round">
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round">
       <polyline points="20,6 9,17 4,12" />
     </svg>
   ),
-  undo: (
-    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round">
-      <polyline points="1,4 1,10 7,10" />
-      <path d="M3.51 15a9 9 0 1 0 2.13-9.36L1 10" />
+  thumbUp: (
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+      <path d="M14 9V5a3 3 0 0 0-3-3l-4 9v11h11.28a2 2 0 0 0 2-1.7l1.38-9a2 2 0 0 0-2-2.3zM7 22H4a2 2 0 0 1-2-2v-7a2 2 0 0 1 2-2h3" />
+    </svg>
+  ),
+  thumbDown: (
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+      <path d="M10 15v4a3 3 0 0 0 3 3l4-9V2H5.72a2 2 0 0 0-2 1.7l-1.38 9a2 2 0 0 0 2 2.3zm7-13h2.67A2.31 2.31 0 0 1 22 4v7a2.31 2.31 0 0 1-2.33 2H17" />
+    </svg>
+  ),
+  star: (
+    <svg viewBox="0 0 24 24" fill="currentColor">
+      <path d="M12 2l3.09 6.26L22 9.27l-5 4.87 1.18 6.88L12 17.77l-6.18 3.25L7 14.14 2 9.27l6.91-1.01L12 2z" />
     </svg>
   ),
 };
@@ -226,15 +211,123 @@ const MEDIA_TYPES: { value: MediaType; label: string; icon: JSX.Element }[] = [
   { value: "boardgame", label: "Board", icon: Icons.dice },
 ];
 
+const RATING_SYSTEM_OPTIONS: {
+  value: RatingSystem;
+  label: string;
+  description: string;
+  preview: string;
+}[] = [
+  {
+    value: "head_heart",
+    label: "Head & Heart",
+    description: "2D grid — intellectual vs emotional (0–5)",
+    preview: "4.5",
+  },
+  {
+    value: "stars_5",
+    label: "5 Stars",
+    description: "Classic 1 to 5 star rating",
+    preview: "★★★★☆",
+  },
+  {
+    value: "score_10",
+    label: "Out of 10",
+    description: "Simple 1–10 numeric score",
+    preview: "8/10",
+  },
+  {
+    value: "thumbs",
+    label: "Thumbs",
+    description: "Quick liked or disliked",
+    preview: "👍 / 👎",
+  },
+  {
+    value: "none",
+    label: "Notes only",
+    description: "No scores — just track & write notes",
+    preview: "✎",
+  },
+];
+
+type View = "home" | "stats";
+type Theme = "light" | "dark";
+
+function creatorPlaceholder(type: MediaType): string {
+  if (type === "movie") return "Director (optional)";
+  if (type === "book") return "Author (optional)";
+  if (type === "tvshow") return "Creator / Showrunner (optional)";
+  if (type === "videogame") return "Developer / Studio (optional)";
+  return "Designer (optional)";
+}
+
+function statusLabel(status: StatusFilter): string {
+  if (status === "all") return "All";
+  if (status === "library") return "Done";
+  if (status === "currently") return "In Progress";
+  return "Wishlist";
+}
+
+function formatShortDate(timestamp: number): string {
+  const date = new Date(timestamp);
+  const now = new Date();
+  const sameYear = date.getFullYear() === now.getFullYear();
+  return date.toLocaleDateString("en-GB", {
+    day: "numeric",
+    month: "short",
+    ...(sameYear ? {} : { year: "numeric" }),
+  });
+}
+
+function formatRelativeDate(timestamp: number): string {
+  const days = Math.floor((Date.now() - timestamp) / 86_400_000);
+  if (days <= 0) return "today";
+  if (days === 1) return "yesterday";
+  if (days < 7) return `${days} days ago`;
+  const weeks = Math.floor(days / 7);
+  if (days < 31) return `${weeks} ${weeks === 1 ? "week" : "weeks"} ago`;
+  const months = Math.floor(days / 30);
+  if (days < 365) return `${months} ${months === 1 ? "month" : "months"} ago`;
+  const years = Math.floor(days / 365);
+  return `${years} ${years === 1 ? "year" : "years"} ago`;
+}
+
+function getRatingColorVars(score: number): React.CSSProperties {
+  const clamped = Math.max(0, Math.min(5, score));
+  const hue = (clamped / 5) * 120;
+  const sat = 38 + (clamped / 5) * 24;
+  return { "--score-hue": hue, "--score-sat": `${sat}%` } as React.CSSProperties;
+}
+
+function useTheme() {
+  const [theme, setTheme] = useState<Theme>(() => {
+    const attr = document.documentElement.dataset.theme;
+    if (attr === "light" || attr === "dark") return attr;
+    const saved = localStorage.getItem("headandheart_theme");
+    if (saved === "light" || saved === "dark") return saved;
+    return window.matchMedia("(prefers-color-scheme: light)").matches ? "light" : "dark";
+  });
+
+  useEffect(() => {
+    document.documentElement.dataset.theme = theme;
+    try {
+      localStorage.setItem("headandheart_theme", theme);
+    } catch {
+      /* ignore */
+    }
+  }, [theme]);
+
+  return [theme, () => setTheme((current) => (current === "light" ? "dark" : "light"))] as const;
+}
+
 function LoadingSkeleton() {
   return (
-    <div className="diary-page animate-pulse">
-      {[...Array(6)].map((_, i) => (
-        <div key={i} className="diary-row">
-          <div className="h-4 bg-current opacity-10 rounded w-10"></div>
-          <div className="flex flex-col gap-2">
-            <div className="h-6 bg-current opacity-10 rounded w-3/5"></div>
-            <div className="h-3 bg-current opacity-10 rounded w-2/5"></div>
+    <div className="journal-page loading-list" aria-label="Loading journal" role="status">
+      {[...Array(5)].map((_, i) => (
+        <div key={i} className="loading-item" aria-hidden="true">
+          <div className="loading-copy">
+            <div className="loading-line animate-pulse" style={{ width: `${46 + (i % 3) * 14}%` }} />
+            <div className="loading-line loading-line-short animate-pulse" />
+            <div className="loading-line loading-line-notes animate-pulse" />
           </div>
         </div>
       ))}
@@ -244,54 +337,18 @@ function LoadingSkeleton() {
 
 function StatsLoadingSkeleton() {
   return (
-    <div className="flex flex-col gap-8 pb-12 animate-pulse">
-      <div className="flex items-center gap-4 mb-2">
-        <div className="h-10 bg-current opacity-10 rounded w-24"></div>
-        <div className="h-8 bg-current opacity-10 rounded w-48"></div>
+    <div className="flex flex-col gap-6 pb-12 animate-pulse">
+      <div className="flex items-center gap-4">
+        <div className="h-9 bg-current opacity-10 rounded w-32" />
       </div>
-      {[...Array(3)].map((_, i) => (
+      {[...Array(2)].map((_, i) => (
         <div key={i} className="page-sheet">
-          <div className="h-6 bg-current opacity-10 rounded w-64 mb-4"></div>
-          <div className="h-64 bg-current opacity-10 rounded"></div>
+          <div className="h-6 bg-current opacity-10 rounded w-48 mb-4" />
+          <div className="h-48 bg-current opacity-10 rounded" />
         </div>
       ))}
     </div>
   );
-}
-
-const modeOrder: AppMode[] = ["library", "currently", "wishlist"];
-type View = "home" | "stats";
-type Theme = "light" | "dark";
-type UnifiedMedia = (MediaEntry | WishlistItem | CurrentlyItem) & {
-  status: AppMode;
-  activityDate: number;
-};
-
-function modeLabel(m: AppMode): string {
-  if (m === "library") return "Library";
-  if (m === "currently") return "Currently";
-  return "Wishlist";
-}
-
-function modeActiveClass(m: AppMode): string {
-  if (m === "library") return "active-library";
-  if (m === "currently") return "active-currently";
-  return "active-wishlist";
-}
-
-function useTheme() {
-  const [theme, setTheme] = useState<Theme>(() => {
-    const saved = localStorage.getItem("headandheart_theme");
-    if (saved === "light" || saved === "dark") return saved;
-    return window.matchMedia("(prefers-color-scheme: light)").matches ? "light" : "dark";
-  });
-
-  useEffect(() => {
-    document.documentElement.dataset.theme = theme;
-    localStorage.setItem("headandheart_theme", theme);
-  }, [theme]);
-
-  return [theme, () => setTheme((current) => current === "light" ? "dark" : "light")] as const;
 }
 
 class ViewErrorBoundary extends Component<{ children: ReactNode }, { failed: boolean }> {
@@ -304,9 +361,11 @@ class ViewErrorBoundary extends Component<{ children: ReactNode }, { failed: boo
   render() {
     if (this.state.failed) {
       return (
-        <div className="empty-state card">
-          <p className="text-lg">This view wandered off the page.</p>
-          <button className="btn btn-primary mt-3" onClick={() => this.setState({ failed: false })}>Try again</button>
+        <div className="empty-state page-sheet">
+          <p className="empty-line">This page wandered off.</p>
+          <button className="btn btn-primary mt-3" onClick={() => this.setState({ failed: false })}>
+            Try again
+          </button>
         </div>
       );
     }
@@ -314,310 +373,426 @@ class ViewErrorBoundary extends Component<{ children: ReactNode }, { failed: boo
   }
 }
 
-/** Runs inside the authenticated tree. Reconciles the cache owner with the live userId. */
-function ReconcileUserId() {
-  const userId = useQuery(api.users.getCurrentUserId);
-  useEffect(() => {
-    if (!userId) return;
-    const owner = getCacheOwner();
-    if (owner !== null && owner !== userId) {
-      // Different user logged in — discard stale caches.
-      clearAllCaches();
-    }
-    setCacheOwner(userId);
-  }, [userId]);
-  return null;
-}
-
 export default function App() {
   const { isLoading: authLoading, isAuthenticated } = useConvexAuth();
   const [view, setView] = useState<View>("home");
+  const [statusFilter, setStatusFilter] = useState<StatusFilter>("all");
   const [searchQuery, setSearchQuery] = useState("");
-  const [mode, setMode] = useState<AppMode>("library");
   const [theme, toggleTheme] = useTheme();
   const deferredSearchQuery = useDeferredValue(searchQuery);
-  const [cachedData, setCachedData] = useState<{ data: MediaEntry[]; filter?: string } | null>(() => getCachedEntries());
-  // Snapshot the cache owner at mount time so we know whether to show pre-auth data.
-  const [cacheOwner] = useState(() => getCacheOwner());
-  const shouldLoadAllMedia = Boolean(deferredSearchQuery.trim());
-  const allMedia = useQuery(
-    // @ts-expect-error - Convex "skip" pattern is not included in the hook type.
-    shouldLoadAllMedia ? api.mediaEntries.getAllMedia : "skip",
-    shouldLoadAllMedia ? {} : "skip",
-  ) as UnifiedMedia[] | undefined;
 
-  const handleEntriesUpdate = useCallback((data: MediaEntry[], filter?: string) => {
-    setCachedData({ data, filter });
-  }, []);
+  const [cachedWorkspace, setCachedWorkspaceState] = useState<WorkspaceData | null>(() =>
+    getCachedWorkspace()
+  );
 
-  // While Convex auth is still resolving, show cached data for returning users.
-  const showSnapshot = authLoading && cacheOwner !== null;
-  // Normal authenticated view once Convex confirms identity.
-  const showAuthenticated = !authLoading && isAuthenticated;
-  // Login screen for unauthenticated visitors (or after sign-out).
+  // Global modals lifted to App so they work from any view (Journal or Stats)
+  const [showAddModal, setShowAddModal] = useState(false);
+  const [showSettings, setShowSettings] = useState(false);
+  const [showImport, setShowImport] = useState(false);
+  const [showExport, setShowExport] = useState(false);
+  const [toast, setToast] = useState<string | null>(null);
+
+  const liveWorkspace = useQuery(
+    api.mediaEntries.getWorkspaceData,
+    isAuthenticated ? {} : "skip"
+  ) as WorkspaceData | null | undefined;
+
+  const updateUserSettings = useMutation(api.users.updateUserSettings);
+
+  // Sync live workspace into localStorage (stale-while-revalidate)
+  useEffect(() => {
+    if (liveWorkspace) {
+      setCachedWorkspace(liveWorkspace);
+      // eslint-disable-next-line react-hooks/set-state-in-effect -- hydrate fallback cache from live query
+      setCachedWorkspaceState(liveWorkspace);
+    }
+  }, [liveWorkspace]);
+
+  // Apply pending rating system chosen during sign-up
+  useEffect(() => {
+    if (!isAuthenticated || !liveWorkspace) return;
+    try {
+      const pending = localStorage.getItem(PENDING_RATING_SYSTEM_KEY) as RatingSystem | null;
+      if (
+        pending &&
+        ["head_heart", "stars_5", "score_10", "thumbs", "none"].includes(pending)
+      ) {
+        localStorage.removeItem(PENDING_RATING_SYSTEM_KEY);
+        if (pending !== liveWorkspace.settings.ratingSystem) {
+          void updateUserSettings({ ratingSystem: pending });
+        }
+      }
+    } catch {
+      /* ignore */
+    }
+  }, [isAuthenticated, liveWorkspace, updateUserSettings]);
+
+  // Auto-dismiss toasts
+  useEffect(() => {
+    if (!toast) return;
+    const timeout = window.setTimeout(() => setToast(null), 2600);
+    return () => window.clearTimeout(timeout);
+  }, [toast]);
+
+  const workspace = liveWorkspace ?? cachedWorkspace;
+  const ratingSystem: RatingSystem = workspace?.settings.ratingSystem ?? "head_heart";
+
+  // Show the persistent authenticated shell if signed in OR while auth resolves with a cached snapshot.
+  const hasWorkspaceShell = isAuthenticated || (authLoading && cachedWorkspace !== null);
+  const showFirstTimeLoading = authLoading && cachedWorkspace === null;
   const showWelcome = !authLoading && !isAuthenticated;
+  const isReadOnly = !isAuthenticated;
 
-  const sharedContentProps = {
-    mode,
-    onModeChange: setMode,
-    cachedData,
-    onEntriesUpdate: handleEntriesUpdate,
-    globalResults: allMedia,
-  };
+  const handleOpenAdd = useCallback(() => {
+    if (isReadOnly) return;
+    setView("home");
+    setShowAddModal(true);
+  }, [isReadOnly]);
 
   return (
     <>
       <Header
         currentView={view}
         onViewChange={setView}
-        mode={mode}
-        onModeChange={setMode}
         searchQuery={searchQuery}
         onSearchChange={setSearchQuery}
         theme={theme}
         onThemeToggle={toggleTheme}
-        isEffectivelyAuthenticated={showSnapshot || isAuthenticated}
+        isEffectivelyAuthenticated={hasWorkspaceShell}
+        readOnly={isReadOnly}
+        onAddClick={handleOpenAdd}
+        onOpenSettings={() => setShowSettings(true)}
+        onOpenImport={() => setShowImport(true)}
+        onOpenExport={() => setShowExport(true)}
       />
-      <main className="p-3 md:p-6 max-w-5xl mx-auto">
-        {/* Read-only snapshot rendered while Convex auth resolves (returning users only) */}
-        {showSnapshot && (
-          <Content
-            {...sharedContentProps}
-            searchQuery={deferredSearchQuery}
-            readOnly
-          />
+
+      <main className="app-main">
+        {showFirstTimeLoading && (
+          <div className="collection-content">
+            <LoadingSkeleton />
+          </div>
         )}
 
-        {/* Live authenticated content */}
-        {showAuthenticated && (
-          <>
-            <ReconcileUserId />
-            {view === "home" ? (
-              <Content
-                {...sharedContentProps}
-                searchQuery={deferredSearchQuery}
-              />
-            ) : (
+        {hasWorkspaceShell && (
+          view === "home" ? (
+            <Content
+              workspace={workspace}
+              statusFilter={statusFilter}
+              onStatusFilterChange={setStatusFilter}
+              searchQuery={deferredSearchQuery}
+              onSearchChange={setSearchQuery}
+              ratingSystem={ratingSystem}
+              readOnly={isReadOnly}
+              showAddModal={showAddModal}
+              onOpenAddModal={() => setShowAddModal(true)}
+              onCloseAddModal={() => setShowAddModal(false)}
+              onToast={setToast}
+            />
+          ) : (
+            <div className="collection-content">
               <ViewErrorBoundary>
                 <Suspense fallback={<StatsLoadingSkeleton />}>
-                  <StatsLoader
-                    onBack={() => setView("home")}
-                    cachedData={cachedData}
-                    onEntriesUpdate={handleEntriesUpdate}
-                  />
+                  {workspace ? (
+                    <StatsView
+                      entries={workspace.library}
+                      ratingSystem={ratingSystem}
+                      onBack={() => setView("home")}
+                    />
+                  ) : (
+                    <StatsLoadingSkeleton />
+                  )}
                 </Suspense>
               </ViewErrorBoundary>
-            )}
-          </>
+            </div>
+          )
         )}
 
-        {/* Welcome / sign-in for unauthenticated visitors */}
         {showWelcome && <WelcomeSection />}
       </main>
+
+      {/* Mobile bottom bar sits outside sticky <header> to prevent fixed-positioning glitches */}
+      {hasWorkspaceShell && (
+        <nav className="mobile-bottom-nav md:hidden" aria-label="Primary navigation">
+          <button
+            className={view === "home" ? "active" : ""}
+            onClick={() => setView("home")}
+          >
+            {Icons.home}
+            <span>Journal</span>
+          </button>
+          <button
+            className="mobile-log-btn"
+            onClick={handleOpenAdd}
+            disabled={isReadOnly}
+          >
+            {Icons.plus}
+            <span>Log</span>
+          </button>
+          <button
+            className={view === "stats" ? "active" : ""}
+            onClick={() => setView("stats")}
+          >
+            {Icons.chart}
+            <span>Stats</span>
+          </button>
+          <button
+            onClick={() => setShowSettings(true)}
+            disabled={isReadOnly}
+          >
+            {Icons.settings}
+            <span>Settings</span>
+          </button>
+        </nav>
+      )}
+
+      {!isReadOnly && showSettings && (
+        <SettingsModal
+          ratingSystem={ratingSystem}
+          theme={theme}
+          onThemeToggle={toggleTheme}
+          onOpenImport={() => { setShowSettings(false); setShowImport(true); }}
+          onOpenExport={() => { setShowSettings(false); setShowExport(true); }}
+          onClose={() => setShowSettings(false)}
+          onToast={setToast}
+        />
+      )}
+
+      {!isReadOnly && showImport && (
+        <ImportModal
+          workspace={workspace}
+          onClose={() => setShowImport(false)}
+          onToast={setToast}
+        />
+      )}
+
+      {!isReadOnly && showExport && (
+        <Suspense fallback={null}>
+          <ExportModal onClose={() => setShowExport(false)} />
+        </Suspense>
+      )}
+
+      {toast && (
+        <div className="toast-region" role="status" aria-live="polite">
+          <div className="toast">{toast}</div>
+        </div>
+      )}
     </>
   );
-}
-
-function StatsLoader({
-  onBack,
-  cachedData,
-  onEntriesUpdate
-}: {
-  onBack: () => void;
-  cachedData: { data: MediaEntry[]; filter?: string } | null;
-  onEntriesUpdate: (entries: MediaEntry[], filter?: string) => void;
-}) {
-  const entries = useQuery(api.mediaEntries.getMediaEntries, { typeFilter: undefined });
-
-  useEffect(() => {
-    if (entries) {
-      const typedEntries = entries as MediaEntry[];
-      setCachedEntries(typedEntries);
-      onEntriesUpdate(typedEntries, undefined);
-    }
-  }, [entries, onEntriesUpdate]);
-
-  if (!entries && cachedData && !cachedData.filter) {
-    return <StatsView entries={cachedData.data} onBack={onBack} />;
-  }
-
-  if (!entries) {
-    return <StatsLoadingSkeleton />;
-  }
-
-  return <StatsView entries={entries as MediaEntry[]} onBack={onBack} />;
 }
 
 function Header({
   currentView,
   onViewChange,
-  mode,
-  onModeChange,
   searchQuery,
   onSearchChange,
   theme,
   onThemeToggle,
   isEffectivelyAuthenticated,
+  readOnly,
+  onAddClick,
+  onOpenSettings,
+  onOpenImport,
+  onOpenExport,
 }: {
-  currentView?: View;
-  onViewChange?: (v: View) => void;
-  mode: AppMode;
-  onModeChange: (m: AppMode) => void;
+  currentView: View;
+  onViewChange: (v: View) => void;
   searchQuery: string;
   onSearchChange: (q: string) => void;
   theme: Theme;
   onThemeToggle: () => void;
-  /** Override for pre-auth snapshot: treat user as authenticated for UI display. */
-  isEffectivelyAuthenticated?: boolean;
+  isEffectivelyAuthenticated: boolean;
+  readOnly: boolean;
+  onAddClick: () => void;
+  onOpenSettings: () => void;
+  onOpenImport: () => void;
+  onOpenExport: () => void;
 }) {
-  const { isAuthenticated: convexIsAuth } = useConvexAuth();
-  const isAuthenticated = isEffectivelyAuthenticated ?? convexIsAuth;
   const { signOut } = useAuthActions();
   const [menuOpen, setMenuOpen] = useState(false);
+  const dropdownRef = useRef<HTMLDivElement | null>(null);
+
+  // Close dropdown on outside click or Escape
+  useEffect(() => {
+    if (!menuOpen) return;
+    const handlePointer = (e: MouseEvent) => {
+      if (dropdownRef.current && !dropdownRef.current.contains(e.target as Node)) {
+        setMenuOpen(false);
+      }
+    };
+    const handleKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setMenuOpen(false);
+    };
+    document.addEventListener("mousedown", handlePointer);
+    document.addEventListener("keydown", handleKey);
+    return () => {
+      document.removeEventListener("mousedown", handlePointer);
+      document.removeEventListener("keydown", handleKey);
+    };
+  }, [menuOpen]);
 
   return (
     <header className="header">
-      <div className="flex items-center justify-between w-full md:gap-4">
-        <div className="logo cursor-pointer shrink-0" onClick={() => onViewChange?.("home")}>
+      <div className="header-inner">
+        <button
+          type="button"
+          className="logo"
+          onClick={() => onViewChange("home")}
+        >
           <span className="logo-icon">{Icons.heart}</span>
-          <span className="hidden md:inline">HeadandHeart</span>
-        </div>
+          <span>HeadandHeart</span>
+        </button>
 
-        {/* Desktop search + mode */}
-        {isAuthenticated && currentView === "home" && (
-          <div className="hidden md:flex items-center gap-2 flex-1 justify-center">
-            <div className="max-w-sm w-full">
-              <input
-                type="text"
-                className="input py-1 px-3 w-full h-9 text-sm"
-                placeholder="Search... (f)"
-                value={searchQuery}
-                onChange={(e) => onSearchChange(e.target.value)}
-              />
-            </div>
+        {isEffectivelyAuthenticated && currentView === "home" && (
+          <div className="header-search hidden md:flex">
+            <span className="search-icon" aria-hidden="true">{Icons.search}</span>
+            <input
+              type="text"
+              className="search-input"
+              placeholder="Search titles or notes… (/)"
+              value={searchQuery}
+              onChange={(e) => onSearchChange(e.target.value)}
+            />
+            {searchQuery && (
+              <button
+                type="button"
+                className="search-clear"
+                aria-label="Clear search"
+                onClick={() => onSearchChange("")}
+              >
+                {Icons.close}
+              </button>
+            )}
           </div>
         )}
 
-        {isAuthenticated && (
-          <div className="flex items-center gap-1.5 md:gap-2">
-            {currentView === "home" && (
-              <div className="hidden md:flex items-center gap-1.5">
-                <div className="chapter-tabs">
-                  {modeOrder.map((m) => (
-                    <button
-                      key={m}
-                      className={`chapter-tab ${mode === m ? `active ${modeActiveClass(m)}` : ""}`}
-                      onClick={() => onModeChange(m)}
-                      aria-current={mode === m ? "page" : undefined}
-                    >
-                      {modeLabel(m)}
-                    </button>
-                  ))}
-                </div>
-                <button
-                  className="btn btn-ghost btn-sm"
-                  onClick={() => onViewChange?.("stats")}
-                  title="Taste Stats"
-                >
-                  {Icons.chart}
-                  <span>Stats</span>
-                </button>
-              </div>
+        {isEffectivelyAuthenticated && (
+          <div className="header-actions">
+            {!readOnly && (
+              <button
+                type="button"
+                className="btn btn-primary btn-sm hidden md:inline-flex"
+                onClick={onAddClick}
+                title="Log something new (n)"
+              >
+                {Icons.plus}
+                <span>Log</span>
+              </button>
             )}
 
-            <div className="dropdown">
-              <button className="menu-btn" onClick={() => setMenuOpen(!menuOpen)}>
+            <div className="dropdown" ref={dropdownRef}>
+              <button
+                type="button"
+                className="menu-btn"
+                aria-label="Menu"
+                aria-expanded={menuOpen}
+                onClick={() => setMenuOpen((o) => !o)}
+              >
                 {menuOpen ? Icons.close : Icons.menu}
               </button>
 
-            {menuOpen && (
-              <div className="dropdown-menu">
-                <button
-                  className="dropdown-item"
-                  onClick={() => { onViewChange?.("home"); setMenuOpen(false); }}
-                >
-                  {Icons.home}
-                  <span>Home</span>
-                </button>
-                <button
-                  className="dropdown-item md:hidden"
-                  onClick={() => { onViewChange?.("stats"); setMenuOpen(false); }}
-                >
-                  {Icons.chart}
-                  <span>Stats</span>
-                </button>
-                <button
-                  className="dropdown-item"
-                  onClick={() => { onThemeToggle(); setMenuOpen(false); }}
-                >
-                  <span aria-hidden="true">{theme === "light" ? "☾" : "☀"}</span>
-                  <span>{theme === "light" ? "Dark mode" : "Light mode"}</span>
-                </button>
-                <a
-                  href="https://indigo.spot"
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="dropdown-item"
-                  onClick={() => setMenuOpen(false)}
-                >
-                  {Icons.home}
-                  <span>Indigo's Site</span>
-                </a>
-                <button
-                  className="dropdown-item"
-                  onClick={() => {
-                    setMenuOpen(false);
-                    window.dispatchEvent(new CustomEvent("openImportModal"));
-                  }}
-                >
-                  {Icons.upload}
-                  <span>Import</span>
-                </button>
-                <button
-                  className="dropdown-item"
-                  onClick={() => {
-                    setMenuOpen(false);
-                    window.dispatchEvent(new CustomEvent("openExportModal"));
-                  }}
-                >
-                  <span style={{ transform: 'rotate(180deg)', display: 'inline-block' }}>{Icons.upload}</span>
-                  <span>Export</span>
-                </button>
-                <div className="dropdown-divider" />
-                <button
-                  className="dropdown-item"
-                  onClick={() => { clearAllCaches(); void signOut(); setMenuOpen(false); }}
-                >
-                  {Icons.signOut}
-                  <span>Sign Out</span>
-                </button>
-              </div>
-            )}
+              {menuOpen && (
+                <div className="dropdown-menu" role="menu">
+                  <button
+                    type="button"
+                    className="dropdown-item"
+                    onClick={() => { onViewChange("home"); setMenuOpen(false); }}
+                  >
+                    {Icons.home}
+                    <span>Journal</span>
+                  </button>
+                  <button
+                    type="button"
+                    className="dropdown-item"
+                    onClick={() => { onViewChange("stats"); setMenuOpen(false); }}
+                  >
+                    {Icons.chart}
+                    <span>Stats</span>
+                  </button>
+                  {!readOnly && (
+                    <button
+                      type="button"
+                      className="dropdown-item"
+                      onClick={() => { onOpenSettings(); setMenuOpen(false); }}
+                    >
+                      {Icons.settings}
+                      <span>Settings</span>
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    className="dropdown-item"
+                    onClick={() => { onThemeToggle(); setMenuOpen(false); }}
+                  >
+                    <span className="dropdown-glyph" aria-hidden="true">
+                      {theme === "light" ? "☾" : "☀"}
+                    </span>
+                    <span>{theme === "light" ? "Dark mode" : "Light mode"}</span>
+                  </button>
+                  {!readOnly && (
+                    <>
+                      <div className="dropdown-divider" />
+                      <button
+                        type="button"
+                        className="dropdown-item"
+                        onClick={() => { onOpenImport(); setMenuOpen(false); }}
+                      >
+                        {Icons.upload}
+                        <span>Import CSV</span>
+                      </button>
+                      <button
+                        type="button"
+                        className="dropdown-item"
+                        onClick={() => { onOpenExport(); setMenuOpen(false); }}
+                      >
+                        <span style={{ transform: "rotate(180deg)", display: "inline-flex" }}>
+                          {Icons.upload}
+                        </span>
+                        <span>Export CSV</span>
+                      </button>
+                    </>
+                  )}
+                  <div className="dropdown-divider" />
+                  <button
+                    type="button"
+                    className="dropdown-item"
+                    onClick={() => {
+                      clearAllCaches();
+                      void signOut();
+                      setMenuOpen(false);
+                    }}
+                  >
+                    {Icons.signOut}
+                    <span>Sign Out</span>
+                  </button>
+                </div>
+              )}
+            </div>
           </div>
-        </div>
-      )}
-
+        )}
       </div>
 
       {/* Mobile Search Bar */}
-      {isAuthenticated && currentView === "home" && (
-        <div className="flex md:hidden w-full mt-2">
+      {isEffectivelyAuthenticated && currentView === "home" && (
+        <div className="header-search header-search-mobile flex md:hidden">
+          <span className="search-icon" aria-hidden="true">{Icons.search}</span>
           <input
             type="text"
-            className="input w-full py-1 px-3 h-8 text-sm"
-            placeholder="Search..."
+            className="search-input"
+            placeholder="Search titles or notes…"
             value={searchQuery}
             onChange={(e) => onSearchChange(e.target.value)}
           />
+          {searchQuery && (
+            <button
+              type="button"
+              className="search-clear"
+              aria-label="Clear search"
+              onClick={() => onSearchChange("")}
+            >
+              {Icons.close}
+            </button>
+          )}
         </div>
-      )}
-      {isAuthenticated && (
-        <nav className="mobile-bottom-nav md:hidden" aria-label="Primary navigation">
-          <button className={currentView === "home" && mode === "library" ? "active-library" : ""} onClick={() => { onViewChange?.("home"); onModeChange("library"); }}>Library</button>
-          <button className={currentView === "home" && mode === "currently" ? "active-currently" : ""} onClick={() => { onViewChange?.("home"); onModeChange("currently"); }}>Current</button>
-          <button className={currentView === "home" && mode === "wishlist" ? "active-wishlist" : ""} onClick={() => { onViewChange?.("home"); onModeChange("wishlist"); }}>Wishlist</button>
-          <button className={currentView === "stats" ? "active-stats" : ""} onClick={() => onViewChange?.("stats")}>Stats</button>
-        </nav>
       )}
     </header>
   );
@@ -625,11 +800,11 @@ function Header({
 
 function WelcomeSection() {
   return (
-    <div className="flex flex-col items-center justify-center min-h-[70vh] gap-7 px-4">
+    <div className="welcome-wrap">
       <div className="text-center max-w-md">
-        <h1 className="text-5xl mb-3">HeadandHeart</h1>
+        <h1 className="welcome-title">HeadandHeart</h1>
         <p className="margin-note text-lg">
-          Rate what you watch, read, and play — Head and Heart.
+          A pocket journal for what you watch, read, and play.
         </p>
       </div>
       <SignInForm />
@@ -640,25 +815,33 @@ function WelcomeSection() {
 function SignInForm() {
   const { signIn } = useAuthActions();
   const [flow, setFlow] = useState<"signIn" | "signUp">("signIn");
+  const [selectedSystem, setSelectedSystem] = useState<RatingSystem>("head_heart");
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
 
   return (
     <div className="page-sheet w-full max-w-sm">
-      <h3 className="text-2xl mb-3 text-center">
-        {flow === "signIn" ? "Sign in" : "Sign up"}
-      </h3>
+      <h2 className="text-2xl mb-4 text-center">
+        {flow === "signIn" ? "Sign in" : "Create your journal"}
+      </h2>
       <form
         className="flex flex-col gap-3"
         onSubmit={(e) => {
           e.preventDefault();
           setLoading(true);
           setError(null);
+          if (flow === "signUp") {
+            try {
+              localStorage.setItem(PENDING_RATING_SYSTEM_KEY, selectedSystem);
+            } catch {
+              /* ignore */
+            }
+          }
           const formData = new FormData(e.target as HTMLFormElement);
           formData.set("flow", flow);
           void signIn("password", formData)
-            .catch((error: Error) => {
-              const msg = error.message;
+            .catch((err: Error) => {
+              const msg = err.message;
               if (msg === "InvalidAccountId" || msg.includes("Invalid credentials")) {
                 setError("No account found with that email.");
               } else if (msg === "InvalidSecret") {
@@ -674,23 +857,53 @@ function SignInForm() {
       >
         <input className="input" type="email" name="email" placeholder="Email" required />
         <input className="input" type="password" name="password" placeholder="Password" required />
-        <button className="btn btn-primary" type="submit" disabled={loading}>
-          {loading ? "..." : flow === "signIn" ? "Sign in" : "Sign up"}
+
+        {flow === "signUp" && (
+          <div className="mt-1">
+            <label className="block text-xs opacity-70 mb-2">
+              How do you want to rate things? (Change anytime)
+            </label>
+            <div className="rating-system-grid">
+              {RATING_SYSTEM_OPTIONS.map((opt) => (
+                <button
+                  key={opt.value}
+                  type="button"
+                  className={`rating-system-option ${selectedSystem === opt.value ? "selected" : ""}`}
+                  onClick={() => setSelectedSystem(opt.value)}
+                >
+                  <span className="rso-preview">{opt.preview}</span>
+                  <span className="rso-text">
+                    <strong>{opt.label}</strong>
+                    <small>{opt.description}</small>
+                  </span>
+                </button>
+              ))}
+            </div>
+          </div>
+        )}
+
+        <button className="btn btn-primary mt-1" type="submit" disabled={loading}>
+          {loading ? "..." : flow === "signIn" ? "Sign in" : "Start journal"}
         </button>
-        <div className="text-center text-sm">
-          <span className="opacity-60">
-            {flow === "signIn" ? "No account? " : "Have account? "}
+
+        <div className="text-center text-sm mt-1">
+          <span className="opacity-65">
+            {flow === "signIn" ? "No account? " : "Already have one? "}
           </span>
           <button
             type="button"
-            className="underline"
-            onClick={() => setFlow(flow === "signIn" ? "signUp" : "signIn")}
+            className="underline cursor-pointer bg-transparent border-0 text-inherit"
+            onClick={() => {
+              setFlow(flow === "signIn" ? "signUp" : "signIn");
+              setError(null);
+            }}
           >
             {flow === "signIn" ? "Sign up" : "Sign in"}
           </button>
         </div>
+
         {error && (
-          <div className="text-sm p-2 rounded" style={{ color: "var(--color-negative)", border: "var(--stitch)", borderColor: "var(--color-negative)" }}>{error}</div>
+          <div className="error-banner">{error}</div>
         )}
       </form>
     </div>
@@ -698,234 +911,140 @@ function SignInForm() {
 }
 
 function Content({
-  mode,
-  onModeChange,
+  workspace,
+  statusFilter,
+  onStatusFilterChange,
   searchQuery,
-  cachedData,
-  onEntriesUpdate,
-  globalResults,
+  onSearchChange,
+  ratingSystem,
   readOnly,
+  showAddModal,
+  onOpenAddModal,
+  onCloseAddModal,
+  onToast,
 }: {
-  mode: AppMode;
-  onModeChange: (m: AppMode) => void;
-  searchQuery?: string;
-  cachedData: { data: MediaEntry[]; filter?: string } | null;
-  onEntriesUpdate: (entries: MediaEntry[], filter?: string) => void;
-  globalResults: UnifiedMedia[] | undefined;
-  /** When true, renders cached data read-only (no mutations, no modals). Used during pre-auth snapshot. */
-  readOnly?: boolean;
+  workspace: WorkspaceData | null;
+  statusFilter: StatusFilter;
+  onStatusFilterChange: (f: StatusFilter) => void;
+  searchQuery: string;
+  onSearchChange: (q: string) => void;
+  ratingSystem: RatingSystem;
+  readOnly: boolean;
+  showAddModal: boolean;
+  onOpenAddModal: () => void;
+  onCloseAddModal: () => void;
+  onToast: (msg: string) => void;
 }) {
-  const isLibrary = mode === "library";
-  const isCurrently = mode === "currently";
-  const isWishlist = mode === "wishlist";
-
-  const [showAddForm, setShowAddForm] = useState(false);
-  const [showImport, setShowImport] = useState(false);
-  const [showExport, setShowExport] = useState(false);
-  const [editingEntry, setEditingEntry] = useState<MediaEntry | null>(null);
-  const [editingWishlist, setEditingWishlist] = useState<WishlistItem | null>(null);
-  const [editingCurrently, setEditingCurrently] = useState<CurrentlyItem | null>(null);
-  const [completingItem, setCompletingItem] = useState<CurrentlyItem | null>(null);
-  const [toast, setToast] = useState<string | null>(null);
   const [typeFilter, setTypeFilter] = useState<MediaType | "all">("all");
-  const [librarySortOption, setLibrarySortOption] = useState<LibrarySortOption>("dateNewest");
-  const [wishlistSortOption, setWishlistSortOption] = useState<WishlistSortOption>("dateNewest");
-  const [currentlySortOption, setCurrentlySortOption] = useState<CurrentlySortOption>("dateNewest");
+  const [sortOption, setSortOption] = useState<SortOption>("dateNewest");
   const [headWeight, setHeadWeight] = useState(50);
-  const [cachedWishlistData, setCachedWishlistData] = useState<{ data: WishlistItem[]; filter?: string } | null>(() => getCachedWishlistItems());
-  const [cachedCurrentlyData, setCachedCurrentlyData] = useState<{ data: CurrentlyItem[]; filter?: string } | null>(() => getCachedCurrentlyItems());
+  const [editingItem, setEditingItem] = useState<UnifiedMedia | null>(null);
+  const [completingItem, setCompletingItem] = useState<CurrentlyItem | null>(null);
 
-  useEffect(() => {
-    if (!toast) return;
-    const timeout = window.setTimeout(() => setToast(null), 2800);
-    return () => window.clearTimeout(timeout);
-  }, [toast]);
-
-  const tf = typeFilter === "all" ? undefined : typeFilter;
-
-  const entries = useQuery(
-    // @ts-expect-error - Convex "skip" pattern not in TS types
-    mode === "library" ? api.mediaEntries.getMediaEntries : "skip",
-    mode === "library" ? { typeFilter: tf } : "skip"
-  );
-  const wishlistItems = useQuery(
-    // @ts-expect-error - Convex "skip" pattern not in TS types
-    mode === "wishlist" ? api.wishlist.getWishlistItems : "skip",
-    mode === "wishlist" ? { typeFilter: tf } : "skip"
-  );
-  const currentlyItemsQuery = useQuery(
-    // @ts-expect-error - Convex "skip" pattern not in TS types
-    mode === "currently" ? api.currently.getCurrentlyItems : "skip",
-    mode === "currently" ? { typeFilter: tf } : "skip"
-  );
-
-  useEffect(() => {
-    if (entries) {
-      const typed = entries as MediaEntry[];
-      const filter = typeFilter === "all" ? undefined : typeFilter;
-      setCachedEntries(typed, filter);
-      onEntriesUpdate(typed, filter);
-    }
-  }, [entries, onEntriesUpdate, typeFilter]);
-
-  /* eslint-disable react-hooks/set-state-in-effect */
-  useEffect(() => {
-    setShowAddForm(false);
-    setShowImport(false);
-    setShowExport(false);
-    setEditingEntry(null);
-    setEditingWishlist(null);
-    setEditingCurrently(null);
-    setCompletingItem(null);
-  }, [mode]);
-  /* eslint-enable react-hooks/set-state-in-effect */
-
-  useEffect(() => {
-    const handler = () => {
-      setShowImport(true);
+  const counts = useMemo(() => {
+    const matchesType = (t: MediaType) => typeFilter === "all" || t === typeFilter;
+    const library = (workspace?.library ?? []).filter((i) => matchesType(i.type)).length;
+    const currently = (workspace?.currently ?? []).filter((i) => matchesType(i.type)).length;
+    const wishlist = (workspace?.wishlist ?? []).filter((i) => matchesType(i.type)).length;
+    return {
+      all: library + currently + wishlist,
+      library,
+      currently,
+      wishlist,
     };
-    window.addEventListener("openImportModal", handler as EventListener);
-    return () => window.removeEventListener("openImportModal", handler as EventListener);
-  }, []);
+  }, [workspace, typeFilter]);
 
-  useEffect(() => {
-    const handler = () => setShowExport(true);
-    window.addEventListener("openExportModal", handler as EventListener);
-    return () => window.removeEventListener("openExportModal", handler as EventListener);
-  }, []);
+  const allUnified = useMemo<UnifiedMedia[]>(() => {
+    if (!workspace) return [];
+    return [
+      ...workspace.library.map((item) => ({
+        ...item,
+        status: "library" as const,
+        activityDate: item.dateWatched,
+      })),
+      ...workspace.currently.map((item) => ({
+        ...item,
+        status: "currently" as const,
+        activityDate: item.dateStarted,
+      })),
+      ...workspace.wishlist.map((item) => ({
+        ...item,
+        status: "wishlist" as const,
+        activityDate: item.dateAdded,
+      })),
+    ];
+  }, [workspace]);
 
-  useEffect(() => {
-    if (wishlistItems) {
-      const typed = wishlistItems as WishlistItem[];
-      const filter = typeFilter === "all" ? undefined : typeFilter;
-      setCachedWishlistItems(typed, filter);
-      // eslint-disable-next-line react-hooks/set-state-in-effect -- syncing query data to cache state
-      setCachedWishlistData({ data: typed, filter });
+  const hasHeadHeartEntries = useMemo(
+    () => (workspace?.library ?? []).some((e) => e.headRating != null && e.heartRating != null),
+    [workspace]
+  );
+
+  const filteredItems = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+    let list = allUnified;
+
+    if (statusFilter !== "all") {
+      list = list.filter((item) => item.status === statusFilter);
     }
-  }, [wishlistItems, typeFilter]);
-
-  useEffect(() => {
-    if (currentlyItemsQuery) {
-      const typed = currentlyItemsQuery as CurrentlyItem[];
-      const filter = typeFilter === "all" ? undefined : typeFilter;
-      setCachedCurrentlyItems(typed, filter);
-      // eslint-disable-next-line react-hooks/set-state-in-effect -- syncing query data to cache state
-      setCachedCurrentlyData({ data: typed, filter });
+    if (typeFilter !== "all") {
+      list = list.filter((item) => item.type === typeFilter);
     }
-  }, [currentlyItemsQuery, typeFilter]);
-
-  const currentFilter = typeFilter === "all" ? undefined : typeFilter;
-  const libraryDisplayEntries = entries ?? (cachedData && cachedData.filter === currentFilter ? cachedData.data : null);
-  const wishlistDisplayItems = wishlistItems ?? (cachedWishlistData && cachedWishlistData.filter === currentFilter ? cachedWishlistData.data : null);
-  const currentlyDisplayItems = currentlyItemsQuery ?? (cachedCurrentlyData && cachedCurrentlyData.filter === currentFilter ? cachedCurrentlyData.data : null);
-
-  const sortedLibraryEntries = useMemo(() => {
-    if (!libraryDisplayEntries) return [];
-    let processed = [...libraryDisplayEntries];
-    if (searchQuery) {
-      const q = searchQuery.toLowerCase();
-      processed = processed.filter(e => {
-        const typeInfo = MEDIA_TYPES.find(t => t.value === e.type);
-        return e.title.toLowerCase().includes(q) || e.notes?.toLowerCase().includes(q) || typeInfo?.label.toLowerCase().includes(q);
+    if (q) {
+      list = list.filter((item) => {
+        const typeInfo = MEDIA_TYPES.find((t) => t.value === item.type);
+        return (
+          item.title.toLowerCase().includes(q) ||
+          item.creator?.toLowerCase().includes(q) ||
+          item.notes?.toLowerCase().includes(q) ||
+          typeInfo?.label.toLowerCase().includes(q)
+        );
       });
     }
-    switch (librarySortOption) {
-      case "dateNewest": processed.sort((a, b) => b.dateWatched - a.dateWatched); break;
-      case "dateOldest": processed.sort((a, b) => a.dateWatched - b.dateWatched); break;
-      case "alphaAZ": processed.sort((a, b) => a.title.localeCompare(b.title)); break;
-      case "alphaZA": processed.sort((a, b) => b.title.localeCompare(a.title)); break;
-      case "rating": {
-        const hW = headWeight / 100;
-        const hrW = 1 - hW;
-        processed.sort((a, b) => (b.headRating * hW + b.heartRating * hrW) - (a.headRating * hW + a.heartRating * hrW));
+
+    const sorted = [...list];
+    switch (sortOption) {
+      case "dateNewest":
+        sorted.sort((a, b) => b.activityDate - a.activityDate);
         break;
-      }
+      case "dateOldest":
+        sorted.sort((a, b) => a.activityDate - b.activityDate);
+        break;
+      case "alphaAZ":
+        sorted.sort((a, b) => a.title.localeCompare(b.title));
+        break;
+      case "alphaZA":
+        sorted.sort((a, b) => b.title.localeCompare(a.title));
+        break;
+      case "rating":
       case "ratingAscending": {
-        const hW = headWeight / 100;
-        const hrW = 1 - hW;
-        processed.sort((a, b) => (a.headRating * hW + a.heartRating * hrW) - (b.headRating * hW + b.heartRating * hrW));
+        const dir = sortOption === "rating" ? -1 : 1;
+        sorted.sort((a, b) => {
+          const scoreA = a.status === "library" ? getNormalizedScore(a, headWeight) : null;
+          const scoreB = b.status === "library" ? getNormalizedScore(b, headWeight) : null;
+          if (scoreA === null && scoreB === null) return b.activityDate - a.activityDate;
+          if (scoreA === null) return 1;
+          if (scoreB === null) return -1;
+          return (scoreA - scoreB) * dir;
+        });
         break;
       }
     }
-    return processed;
-  }, [libraryDisplayEntries, librarySortOption, headWeight, searchQuery]);
+    return sorted;
+  }, [allUnified, statusFilter, typeFilter, searchQuery, sortOption, headWeight]);
 
-  const sortedWishlistItems = useMemo(() => {
-    const source = wishlistDisplayItems ?? [];
-    let processed = [...source];
-    if (searchQuery) {
-      const q = searchQuery.toLowerCase();
-      processed = processed.filter(e => {
-        const typeInfo = MEDIA_TYPES.find(t => t.value === e.type);
-        return e.title.toLowerCase().includes(q) || e.notes?.toLowerCase().includes(q) || typeInfo?.label.toLowerCase().includes(q);
-      });
-    }
-    switch (wishlistSortOption) {
-      case "dateNewest": processed.sort((a, b) => b.dateAdded - a.dateAdded); break;
-      case "dateOldest": processed.sort((a, b) => a.dateAdded - b.dateAdded); break;
-      case "alphaAZ": processed.sort((a, b) => a.title.localeCompare(b.title)); break;
-      case "alphaZA": processed.sort((a, b) => b.title.localeCompare(a.title)); break;
-    }
-    return processed;
-  }, [wishlistDisplayItems, wishlistSortOption, searchQuery]);
-
-  const sortedCurrentlyItems = useMemo(() => {
-    const source = currentlyDisplayItems ?? [];
-    let processed = [...source];
-    if (searchQuery) {
-      const q = searchQuery.toLowerCase();
-      processed = processed.filter(e => {
-        const typeInfo = MEDIA_TYPES.find(t => t.value === e.type);
-        return e.title.toLowerCase().includes(q) || e.notes?.toLowerCase().includes(q) || typeInfo?.label.toLowerCase().includes(q);
-      });
-    }
-    switch (currentlySortOption) {
-      case "dateNewest": processed.sort((a, b) => b.dateStarted - a.dateStarted); break;
-      case "dateOldest": processed.sort((a, b) => a.dateStarted - b.dateStarted); break;
-      case "alphaAZ": processed.sort((a, b) => a.title.localeCompare(b.title)); break;
-      case "alphaZA": processed.sort((a, b) => b.title.localeCompare(a.title)); break;
-    }
-    return processed;
-  }, [currentlyDisplayItems, currentlySortOption, searchQuery]);
-
-  const crossStatusResults = useMemo(() => {
-    const q = searchQuery?.trim().toLowerCase();
-    if (!q || !globalResults) return [];
-    return globalResults
-      .filter((item) => {
-        const typeInfo = MEDIA_TYPES.find((type) => type.value === item.type);
-        return item.title.toLowerCase().includes(q)
-          || item.notes?.toLowerCase().includes(q)
-          || typeInfo?.label.toLowerCase().includes(q);
-      })
-      .filter((item) => typeFilter === "all" || item.type === typeFilter)
-      .sort((a, b) => b.activityDate - a.activityDate);
-  }, [globalResults, searchQuery, typeFilter]);
-
-  const sortOption = isLibrary ? librarySortOption : isWishlist ? wishlistSortOption : currentlySortOption;
-
-  const isLoading = isLibrary
-    ? entries === undefined && !libraryDisplayEntries
-    : isWishlist
-    ? wishlistItems === undefined && !wishlistDisplayItems
-    : currentlyItemsQuery === undefined && !currentlyDisplayItems;
-
-  const isCrossStatusSearch = Boolean(searchQuery?.trim());
-  const displayCount = isCrossStatusSearch
-    ? crossStatusResults.length
-    : isLibrary ? sortedLibraryEntries.length : isWishlist ? sortedWishlistItems.length : sortedCurrentlyItems.length;
-
+  // Global keyboard shortcuts: '/' or 'f' focuses search, 'n' opens quick log
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
-      const tag = (document.activeElement as HTMLElement).tagName;
-      const isInput = ['INPUT', 'TEXTAREA', 'SELECT'].includes(tag);
-      const modalOpen = document.querySelector('.modal-overlay');
+      const active = document.activeElement as HTMLElement | null;
+      const tag = active?.tagName ?? "";
+      const isInput = ["INPUT", "TEXTAREA", "SELECT"].includes(tag);
+      const modalOpen = Boolean(document.querySelector(".modal-overlay"));
       const key = e.key.toLowerCase();
 
-      // 'f' to focus search bar (works even in inputs, but not modals)
-      if (key === 'f' && !modalOpen && !e.ctrlKey && !e.metaKey && !e.altKey) {
-        const searchInput = document.querySelector<HTMLInputElement>('header input[type="text"]');
-        if (searchInput && tag !== 'INPUT') {
+      if ((key === "/" || key === "f") && !modalOpen && !isInput && !e.ctrlKey && !e.metaKey && !e.altKey) {
+        const searchInput = document.querySelector<HTMLInputElement>("header .search-input");
+        if (searchInput) {
           e.preventDefault();
           searchInput.focus();
           searchInput.select();
@@ -935,69 +1054,72 @@ function Content({
 
       if (modalOpen || isInput) return;
 
-      // 'n' or 't' to add new item (disabled in read-only snapshot)
-      if ((key === 'n' || key === 't') && !readOnly) {
+      if (key === "n" && !readOnly && !e.ctrlKey && !e.metaKey && !e.altKey) {
         e.preventDefault();
-        setShowAddForm(true);
-        return;
+        onOpenAddModal();
       }
-
     };
-    window.addEventListener('keydown', handleKeyDown);
-    return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [onModeChange, readOnly]);
+    window.addEventListener("keydown", handleKeyDown);
+    return () => window.removeEventListener("keydown", handleKeyDown);
+  }, [readOnly, onOpenAddModal]);
+
+  const showRatingSort =
+    (statusFilter === "all" || statusFilter === "library") && ratingSystem !== "none";
+  const isSortingByRating = sortOption === "rating" || sortOption === "ratingAscending";
+
+  const defaultAddStatus: AppMode = statusFilter === "all" ? "library" : statusFilter;
 
   return (
-    <div className="flex flex-col gap-4">
-      <div className="diary-toolbar">
-        {!readOnly && (
-          <button className="btn btn-primary toolbar-add" onClick={() => setShowAddForm(true)} title="Keyboard shortcut: n or t">
-            {Icons.plus}
-            <span>Add</span>
-          </button>
-        )}
-
-        <div className="filter-scroll" role="tablist" aria-label="Filter by type">
-          <button
-            className={`filter-pill ${typeFilter === "all" ? "active" : ""}`}
-            onClick={() => setTypeFilter("all")}
-          >
-            All
-          </button>
-          {MEDIA_TYPES.map((t) => (
+    <div className="collection-content flex flex-col gap-3">
+      {/* Status filter pills + controls */}
+      <div className="journal-controls">
+        <div className="status-pills" role="tablist" aria-label="Filter by status">
+          {(["all", "library", "currently", "wishlist"] as StatusFilter[]).map((s) => (
             <button
-              key={t.value}
-              className={`filter-pill type-${t.value} ${typeFilter === t.value ? "active" : ""}`}
-              onClick={() => setTypeFilter(t.value)}
+              key={s}
+              type="button"
+              role="tab"
+              aria-selected={statusFilter === s}
+              className={`status-pill status-pill-${s} ${statusFilter === s ? "active" : ""}`}
+              onClick={() => onStatusFilterChange(s)}
             >
-              {t.icon}
-              <span className="hidden sm:inline">{t.label}</span>
+              <span>{statusLabel(s)}</span>
+              <span className="pill-count">{counts[s]}</span>
             </button>
           ))}
         </div>
 
-        <select
-          className="select text-xs py-1 diary-sort"
-          aria-label="Sort entries"
-          value={sortOption}
-          onChange={(e) => {
-            const val = e.target.value;
-            if (isLibrary) setLibrarySortOption(val as LibrarySortOption);
-            else if (isWishlist) setWishlistSortOption(val as WishlistSortOption);
-            else setCurrentlySortOption(val as CurrentlySortOption);
-          }}
-        >
-          <option value="dateNewest">Newest</option>
-          <option value="dateOldest">Oldest</option>
-          <option value="alphaAZ">A-Z</option>
-          <option value="alphaZA">Z-A</option>
-          {isLibrary && <option value="rating">Highest rated</option>}
-          {isLibrary && <option value="ratingAscending">Lowest rated</option>}
-        </select>
+        <div className="control-selects">
+          <select
+            className="select select-compact"
+            aria-label="Filter by media type"
+            value={typeFilter}
+            onChange={(e) => setTypeFilter(e.target.value as MediaType | "all")}
+          >
+            <option value="all">All media</option>
+            {MEDIA_TYPES.map((t) => (
+              <option key={t.value} value={t.value}>{t.label}</option>
+            ))}
+          </select>
 
-        {isLibrary && (librarySortOption === "rating" || librarySortOption === "ratingAscending") && (
+          <select
+            className="select select-compact"
+            aria-label="Sort entries"
+            value={sortOption}
+            onChange={(e) => setSortOption(e.target.value as SortOption)}
+          >
+            <option value="dateNewest">Newest</option>
+            <option value="dateOldest">Oldest</option>
+            <option value="alphaAZ">A–Z</option>
+            <option value="alphaZA">Z–A</option>
+            {showRatingSort && <option value="rating">Highest rated</option>}
+            {showRatingSort && <option value="ratingAscending">Lowest rated</option>}
+          </select>
+        </div>
+
+        {isSortingByRating && hasHeadHeartEntries && (
           <div className="weight-slider w-full justify-center">
-            <span style={{ color: 'var(--color-secondary)' }}>Head {headWeight}%</span>
+            <span style={{ color: "var(--color-secondary)" }}>Head {headWeight}%</span>
             <input
               type="range"
               min="0"
@@ -1007,144 +1129,450 @@ function Content({
               className="slider"
               aria-label="Head versus heart weighting"
             />
-            <span style={{ color: 'var(--color-primary)' }}>{100 - headWeight}% Heart</span>
+            <span style={{ color: "var(--color-primary)" }}>{100 - headWeight}% Heart</span>
           </div>
         )}
       </div>
 
-      {!readOnly && showAddForm && isLibrary && <EntryModal initialType={typeFilter === "all" ? undefined : typeFilter} onClose={() => setShowAddForm(false)} onSuccess={setToast} />}
-      {!readOnly && showAddForm && isCurrently && <CurrentlyModal initialType={typeFilter === "all" ? undefined : typeFilter} onClose={() => setShowAddForm(false)} onSuccess={setToast} />}
-      {!readOnly && showAddForm && isWishlist && <WishlistModal initialType={typeFilter === "all" ? undefined : typeFilter} onClose={() => setShowAddForm(false)} onSuccess={setToast} />}
-      {!readOnly && showImport && <ImportModal onClose={() => setShowImport(false)} />}
-      {!readOnly && editingEntry && <EntryModal entry={editingEntry} onClose={() => setEditingEntry(null)} onSuccess={setToast} />}
-      {!readOnly && editingWishlist && <WishlistModal item={editingWishlist} onClose={() => setEditingWishlist(null)} onSuccess={setToast} />}
-      {!readOnly && editingCurrently && <CurrentlyModal item={editingCurrently} onClose={() => setEditingCurrently(null)} onSuccess={setToast} />}
-      {!readOnly && completingItem && <CompleteModal item={completingItem} onClose={() => setCompletingItem(null)} onSuccess={setToast} />}
-      {!readOnly && showExport && (
-        <Suspense fallback={null}>
-          <ExportModal onClose={() => setShowExport(false)} />
-        </Suspense>
+      {/* Unified Add / Edit / Complete modals */}
+      {!readOnly && showAddModal && (
+        <MediaModal
+          initialStatus={defaultAddStatus}
+          initialType={typeFilter === "all" ? undefined : typeFilter}
+          ratingSystem={ratingSystem}
+          onClose={onCloseAddModal}
+          onSuccess={onToast}
+        />
       )}
 
-      {isCrossStatusSearch ? (
-        <GlobalSearchResults
-          results={crossStatusResults}
-          isLoading={globalResults === undefined}
-          onEditEntry={setEditingEntry}
-          onEditWishlist={setEditingWishlist}
-          onEditCurrently={setEditingCurrently}
-          onComplete={setCompletingItem}
-          onToast={setToast}
-          readOnly={readOnly}
+      {!readOnly && editingItem && (
+        <MediaModal
+          existing={editingItem}
+          ratingSystem={ratingSystem}
+          onClose={() => setEditingItem(null)}
+          onSuccess={onToast}
         />
-      ) : !isLoading && displayCount === 0 ? (
+      )}
+
+      {!readOnly && completingItem && (
+        <CompleteModal
+          item={completingItem}
+          ratingSystem={ratingSystem}
+          onClose={() => setCompletingItem(null)}
+          onSuccess={onToast}
+        />
+      )}
+
+      {/* Journal list */}
+      {!workspace ? (
+        <LoadingSkeleton />
+      ) : filteredItems.length === 0 ? (
         <div className="empty-state">
           <p className="empty-line">
-            {searchQuery
-              ? "No matches."
-              : isLibrary
-              ? "No entries yet."
-              : isCurrently
+            {searchQuery.trim()
+              ? "No matches in this view."
+              : statusFilter === "all"
+              ? "Your journal is empty."
+              : statusFilter === "library"
+              ? "Nothing finished yet."
+              : statusFilter === "currently"
               ? "Nothing in progress."
-              : "Wishlist is empty."}
+              : "Your wishlist is empty."}
           </p>
           <p className="empty-sub">
-            {searchQuery
-              ? "Try another title."
-              : isLibrary
-              ? "Add something you finished."
-              : isCurrently
-              ? "Start something."
-              : "Add something you want."}
+            {searchQuery.trim()
+              ? statusFilter !== "all"
+                ? "Try searching across All statuses."
+                : "Try a different title or clear the filter."
+              : typeFilter !== "all"
+              ? "Try another media type or clear the filter."
+              : "Jot down something you watched, read, or played."}
           </p>
+          <div className="flex items-center justify-center gap-2 flex-wrap">
+            {searchQuery.trim() && statusFilter !== "all" && (
+              <button
+                type="button"
+                className="btn btn-ghost btn-sm"
+                onClick={() => onStatusFilterChange("all")}
+              >
+                Search All
+              </button>
+            )}
+            {searchQuery.trim() && (
+              <button
+                type="button"
+                className="btn btn-ghost btn-sm"
+                onClick={() => onSearchChange("")}
+              >
+                Clear search
+              </button>
+            )}
+            {typeFilter !== "all" && (
+              <button
+                type="button"
+                className="btn btn-ghost btn-sm"
+                onClick={() => setTypeFilter("all")}
+              >
+                All media
+              </button>
+            )}
+            {!readOnly && !searchQuery.trim() && typeFilter === "all" && (
+              <button type="button" className="btn btn-primary btn-sm" onClick={onOpenAddModal}>
+                {Icons.plus} Log something
+              </button>
+            )}
+          </div>
         </div>
-      ) : isLoading ? (
-        <LoadingSkeleton />
       ) : (
-        <div className={`diary-page ${isWishlist ? "wishlist-page" : isCurrently ? "currently-page" : ""}`}>
-          {isLibrary && sortedLibraryEntries.map((entry, i) => (
-            <MediaEntryCard
-              key={entry._id}
-              entry={entry}
-              headWeight={librarySortOption === "rating" || librarySortOption === "ratingAscending" ? headWeight : 50}
-              onEdit={() => setEditingEntry(entry)}
-              index={i}
-              onToast={setToast}
-              readOnly={readOnly}
-            />
-          ))}
-          {isWishlist && sortedWishlistItems.map((item, i) => (
-            <WishlistCard
-              key={item._id}
+        <div className="journal-page">
+          {filteredItems.map((item) => (
+            <MediaCard
+              key={`${item.status}-${item._id}`}
               item={item}
-              onEdit={() => setEditingWishlist(item)}
-              index={i}
-              onToast={setToast}
-              readOnly={readOnly}
-            />
-          ))}
-          {isCurrently && sortedCurrentlyItems.map((item, i) => (
-            <CurrentlyCard
-              key={item._id}
-              item={item}
-              onEdit={() => setEditingCurrently(item)}
-              onComplete={() => setCompletingItem(item)}
-              index={i}
-              onToast={setToast}
+              showStatusBadge={statusFilter === "all"}
+              headWeight={isSortingByRating ? headWeight : 50}
+              onEdit={() => setEditingItem(item)}
+              onComplete={
+                item.status === "currently" ? () => setCompletingItem(item) : undefined
+              }
+              onToast={onToast}
               readOnly={readOnly}
             />
           ))}
         </div>
       )}
-      {toast && <div className="toast-region" role="status"><div className="toast">{toast}</div></div>}
     </div>
   );
 }
 
-function GlobalSearchResults({
-  results,
-  isLoading,
-  onEditEntry,
-  onEditWishlist,
-  onEditCurrently,
+function MediaCard({
+  item,
+  showStatusBadge,
+  headWeight = 50,
+  onEdit,
   onComplete,
   onToast,
   readOnly,
 }: {
-  results: UnifiedMedia[];
-  isLoading: boolean;
-  onEditEntry: (entry: MediaEntry) => void;
-  onEditWishlist: (item: WishlistItem) => void;
-  onEditCurrently: (item: CurrentlyItem) => void;
-  onComplete: (item: CurrentlyItem) => void;
-  onToast: (message: string) => void;
+  item: UnifiedMedia;
+  showStatusBadge: boolean;
+  headWeight?: number;
+  onEdit: () => void;
+  onComplete?: () => void;
+  onToast?: (message: string) => void;
   readOnly?: boolean;
 }) {
-  if (isLoading) return <LoadingSkeleton />;
-  if (results.length === 0) {
+  const deleteEntry = useMutation(api.mediaEntries.deleteMediaEntry);
+  const deleteWishlistItem = useMutation(api.wishlist.deleteWishlistItem);
+  const deleteCurrentlyItem = useMutation(api.currently.deleteCurrentlyItem);
+  const promoteToCurrently = useMutation(api.currently.promoteToCurrently);
+  const getGlobalRating = useAction(api.lookup.getGlobalRating);
+
+  const [showConfirm, setShowConfirm] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [expanded, setExpanded] = useState(false);
+  const [globalRating, setGlobalRating] = useState<{
+    rating: number | null;
+    votes: number | null;
+    source: string;
+  } | null>(null);
+
+  const entry = item.status === "library" ? item : null;
+  const wishlist = item.status === "wishlist" ? item : null;
+  const currently = item.status === "currently" ? item : null;
+  const typeInfo = MEDIA_TYPES.find((t) => t.value === item.type);
+
+  const normalizedScore = entry ? getNormalizedScore(entry, headWeight) : null;
+  const effectiveSystem = entry
+    ? entry.ratingSystem ??
+      (entry.headRating != null && entry.heartRating != null ? "head_heart" : undefined)
+    : undefined;
+
+  // Progress computation for In Progress items
+  const isSeasonEpisodeTracked = Boolean(
+    currently &&
+      currently.type === "tvshow" &&
+      (currently.currentSeason != null || currently.currentEpisode != null)
+  );
+  const isBookTracked = Boolean(
+    currently &&
+      currently.type === "book" &&
+      currently.totalPages != null &&
+      currently.totalPages > 0
+  );
+  const isTVTracked = Boolean(
+    currently &&
+      currently.type === "tvshow" &&
+      currently.totalEpisodes != null &&
+      currently.totalEpisodes > 0
+  );
+  const progressPct = currently
+    ? isBookTracked
+      ? Math.min(100, Math.round((currently.progress / (currently.totalPages || 1)) * 100))
+      : isTVTracked
+      ? Math.min(100, Math.round((currently.progress / (currently.totalEpisodes || 1)) * 100))
+      : currently.progress
+    : 0;
+  const progressLabel = currently
+    ? isBookTracked
+      ? `p. ${currently.progress} / ${currently.totalPages}`
+      : isSeasonEpisodeTracked
+      ? `S${currently.currentSeason ?? 1} E${currently.currentEpisode ?? currently.progress}`
+      : isTVTracked
+      ? `Ep ${currently.progress} / ${currently.totalEpisodes}`
+      : `${currently.progress}%`
+    : "";
+
+  const handleDelete = async () => {
+    setBusy(true);
+    try {
+      if (entry) await deleteEntry({ id: entry._id });
+      else if (wishlist) await deleteWishlistItem({ id: wishlist._id });
+      else if (currently) await deleteCurrentlyItem({ id: currently._id });
+      setShowConfirm(false);
+      onToast?.("Deleted.");
+    } catch (error) {
+      console.error("Failed to delete item:", error);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleStart = async () => {
+    if (!wishlist) return;
+    setBusy(true);
+    try {
+      await promoteToCurrently({ wishlistItemId: wishlist._id });
+      onToast?.("Moved to In Progress.");
+    } catch (error) {
+      console.error("Failed to start item:", error);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const toggleExpanded = () => {
+    const next = !expanded;
+    setExpanded(next);
+    if (
+      next &&
+      entry &&
+      normalizedScore !== null &&
+      !globalRating &&
+      ["movie", "tvshow", "book"].includes(entry.type)
+    ) {
+      getGlobalRating({ title: entry.title, type: entry.type })
+        .then((r) => setGlobalRating({ rating: r.globalRating, votes: r.globalVotes, source: r.source }))
+        .catch(() => setGlobalRating(null));
+    }
+  };
+
+  const renderRatingBadge = () => {
+    if (!entry || normalizedScore === null) return null;
+    if (effectiveSystem === "stars_5" && entry.rating != null) {
+      const filled = Math.round(entry.rating);
+      return (
+        <span className="card-rating card-rating-stars" style={getRatingColorVars(normalizedScore)} title={`${entry.rating} / 5`}>
+          {"★".repeat(filled)}
+          <span className="opacity-30">{"★".repeat(Math.max(0, 5 - filled))}</span>
+        </span>
+      );
+    }
+    if (effectiveSystem === "score_10" && entry.rating != null) {
+      return (
+        <span className="card-rating" style={getRatingColorVars(normalizedScore)}>
+          {entry.rating}<span className="card-rating-denom">/10</span>
+        </span>
+      );
+    }
+    if (effectiveSystem === "thumbs" && entry.rating != null) {
+      return (
+        <span className="card-rating card-rating-thumb" style={getRatingColorVars(normalizedScore)}>
+          {entry.rating === 1 ? "👍" : "👎"}
+        </span>
+      );
+    }
     return (
-      <div className="empty-state">
-        <p className="empty-line">No matches.</p>
-        <p className="empty-sub">Try another title.</p>
-      </div>
+      <span className="card-rating" style={getRatingColorVars(normalizedScore)}>
+        {normalizedScore.toFixed(1)}
+      </span>
     );
-  }
+  };
 
   return (
-    <section aria-label="Search results" className="diary-page">
-      <p className="margin-note mb-2">
-        {results.length} match{results.length === 1 ? "" : "es"}
-      </p>
-      {results.map((item, index) => item.status === "library" ? (
-        <MediaEntryCard key={`library-${item._id}`} entry={item as MediaEntry} headWeight={50} onEdit={() => onEditEntry(item as MediaEntry)} index={index} onToast={onToast} readOnly={readOnly} />
-      ) : item.status === "wishlist" ? (
-        <WishlistCard key={`wishlist-${item._id}`} item={item as WishlistItem} onEdit={() => onEditWishlist(item as WishlistItem)} index={index} onToast={onToast} readOnly={readOnly} />
-      ) : (
-        <CurrentlyCard key={`currently-${item._id}`} item={item as CurrentlyItem} onEdit={() => onEditCurrently(item as CurrentlyItem)} onComplete={() => onComplete(item as CurrentlyItem)} index={index} onToast={onToast} readOnly={readOnly} />
-      ))}
-    </section>
+    <article
+      className={`journal-entry type-${item.type} ${expanded ? "is-expanded" : ""}`}
+      onClick={toggleExpanded}
+    >
+      <div className="entry-layout">
+        {item.posterUrl && (
+          <img
+            src={item.posterUrl}
+            alt=""
+            className="entry-poster"
+            loading="lazy"
+            decoding="async"
+          />
+        )}
+
+        <div className="entry-body">
+          {/* Row 1: Big Title (wraps cleanly) + Top-right Status/Rating & Actions */}
+          <div className="entry-top">
+            <h3 className="entry-title">{item.title}</h3>
+            <div className="entry-top-right">
+              <div className="entry-badges">
+                {showStatusBadge && (
+                  <span className={`status-tag status-tag-${item.status}`}>
+                    {statusLabel(item.status)}
+                  </span>
+                )}
+                {renderRatingBadge()}
+              </div>
+              {!readOnly && (
+                <div className="entry-actions-bar" onClick={(e) => e.stopPropagation()}>
+                  {wishlist && (
+                    <button
+                      type="button"
+                      className="action-btn action-btn-accent"
+                      onClick={() => void handleStart()}
+                      disabled={busy}
+                    >
+                      {Icons.play}
+                      <span>Start</span>
+                    </button>
+                  )}
+                  {currently && onComplete && (
+                    <button
+                      type="button"
+                      className="action-btn action-btn-accent"
+                      onClick={onComplete}
+                    >
+                      {Icons.check}
+                      <span>Finish</span>
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    className="action-btn"
+                    onClick={onEdit}
+                    aria-label={`Edit ${item.title}`}
+                    title="Edit"
+                  >
+                    {Icons.edit}
+                  </button>
+                  <button
+                    type="button"
+                    className="action-btn action-btn-danger"
+                    onClick={() => setShowConfirm(true)}
+                    aria-label={`Delete ${item.title}`}
+                    title="Delete"
+                  >
+                    {Icons.trash}
+                  </button>
+                </div>
+              )}
+            </div>
+          </div>
+
+          {/* Row 2: Media Type · Creator (if set) · Date (+ Head/Heart breakdown if applicable) */}
+          <div className="entry-meta">
+            <span className="meta-type">
+              {typeInfo?.icon}
+              <span>{typeInfo?.label}</span>
+            </span>
+            {item.creator && (
+              <>
+                <span className="meta-dot" aria-hidden="true">·</span>
+                <span className="meta-creator">{item.creator}</span>
+              </>
+            )}
+            <span className="meta-dot" aria-hidden="true">·</span>
+            <span className="meta-date" title={formatRelativeDate(item.activityDate)}>
+              {formatShortDate(item.activityDate)}
+            </span>
+            <span className="meta-rel">({formatRelativeDate(item.activityDate)})</span>
+            {entry && effectiveSystem === "head_heart" && entry.headRating != null && entry.heartRating != null && (
+              <>
+                <span className="meta-dot" aria-hidden="true">·</span>
+                <span className="meta-hh">
+                  Head {entry.headRating} · Heart {entry.heartRating}
+                </span>
+              </>
+            )}
+          </div>
+
+          {/* In Progress bar */}
+          {currently && (
+            <div className="entry-progress">
+              {!isSeasonEpisodeTracked && (
+                <div className="progress-bar">
+                  <div className="progress-fill" style={{ width: `${progressPct}%` }} />
+                </div>
+              )}
+              <span className="progress-text">{progressLabel}</span>
+            </div>
+          )}
+
+          {/* Review / Note */}
+          {item.notes && (
+            <p className="entry-note">{item.notes}</p>
+          )}
+
+          {/* Expandable world rating comparison (for rated Done items) */}
+          {entry && normalizedScore !== null && expanded && (
+            <div className="entry-expanded-meta">
+              {globalRating?.rating != null ? (
+                <div className="world-compare">
+                  <span className="opacity-65">{globalRating.source}:</span>
+                  <strong>{globalRating.rating}/5</strong>
+                  {globalRating.votes != null && (
+                    <span className="opacity-45 text-xs">
+                      ({globalRating.votes.toLocaleString()})
+                    </span>
+                  )}
+                  <span className="ml-auto opacity-75">
+                    {normalizedScore - globalRating.rating > 0 ? "+" : ""}
+                    {(normalizedScore - globalRating.rating).toFixed(1)} vs world
+                  </span>
+                </div>
+              ) : ["movie", "tvshow", "book"].includes(entry.type) ? (
+                <div className="text-xs opacity-50">Checking global rating…</div>
+              ) : null}
+            </div>
+          )}
+        </div>
+      </div>
+
+      {!readOnly && showConfirm && (
+        <div className="confirm-overlay" onClick={(e) => e.stopPropagation()}>
+          <p className="confirm-text">Delete “{item.title}”?</p>
+          <div className="flex gap-2">
+            <button type="button" className="btn btn-ghost btn-sm" onClick={() => setShowConfirm(false)}>
+              Cancel
+            </button>
+            <button
+              type="button"
+              className="btn btn-danger btn-sm"
+              onClick={() => void handleDelete()}
+              disabled={busy}
+            >
+              {busy ? "…" : "Delete"}
+            </button>
+          </div>
+        </div>
+      )}
+    </article>
   );
 }
+
+type SearchPickResult = {
+  title: string;
+  year?: string;
+  poster?: string;
+  creator?: string;
+  tmdbId?: number;
+  type: MediaType;
+};
 
 function MediaSearchAutocomplete({
   value,
@@ -1156,11 +1584,11 @@ function MediaSearchAutocomplete({
   value: string;
   type: MediaType;
   onChange: (title: string) => void;
-  onPick?: (result: { title: string; year?: string; poster?: string; type: MediaType }) => void;
+  onPick?: (result: SearchPickResult) => void;
   autoFocus?: boolean;
 }) {
   const searchMedia = useAction(api.lookup.searchMedia);
-  const [results, setResults] = useState<{ title: string; year?: string; poster?: string; type: MediaType }[]>([]);
+  const [results, setResults] = useState<SearchPickResult[]>([]);
   const [open, setOpen] = useState(false);
   const [loading, setLoading] = useState(false);
   const [searched, setSearched] = useState(false);
@@ -1181,15 +1609,31 @@ function MediaSearchAutocomplete({
     };
   }, []);
 
-  const doSearch = useCallback((q: string, searchType = type) => {
-    if (q.length < 2) { setResults([]); setOpen(false); setSearched(false); return; }
-    setLoading(true);
-    setSearched(false);
-    searchMedia({ query: q, type: searchType })
-      .then((r) => { setResults(r); setSearched(true); setOpen(r.length > 0); })
-      .catch(() => { setResults([]); setSearched(true); setOpen(false); })
-      .finally(() => setLoading(false));
-  }, [searchMedia, type]);
+  const doSearch = useCallback(
+    (q: string, searchType = type) => {
+      if (q.length < 2) {
+        setResults([]);
+        setOpen(false);
+        setSearched(false);
+        return;
+      }
+      setLoading(true);
+      setSearched(false);
+      searchMedia({ query: q, type: searchType })
+        .then((r) => {
+          setResults(r);
+          setSearched(true);
+          setOpen(r.length > 0);
+        })
+        .catch(() => {
+          setResults([]);
+          setSearched(true);
+          setOpen(false);
+        })
+        .finally(() => setLoading(false));
+    },
+    [searchMedia, type]
+  );
 
   useEffect(() => {
     if (previousTypeRef.current === type) return;
@@ -1202,7 +1646,7 @@ function MediaSearchAutocomplete({
   const handleInputChange = (q: string) => {
     onChange(q);
     if (debounceRef.current) clearTimeout(debounceRef.current);
-    debounceRef.current = setTimeout(() => doSearch(q), 400);
+    debounceRef.current = setTimeout(() => doSearch(q), 380);
   };
 
   return (
@@ -1212,12 +1656,12 @@ function MediaSearchAutocomplete({
         type="text"
         value={value}
         onChange={(e) => handleInputChange(e.target.value)}
-        placeholder={`Search ${MEDIA_TYPES.find((item) => item.value === type)?.label.toLowerCase() ?? "titles"}…`}
+        placeholder={`Title of ${MEDIA_TYPES.find((item) => item.value === type)?.label.toLowerCase() ?? "title"}…`}
         autoFocus={autoFocus}
       />
-      {loading && <div className="text-xs opacity-50 mt-1">Searching...</div>}
+      {loading && <div className="text-xs opacity-50 mt-1">Searching…</div>}
       {searched && !loading && results.length === 0 && value.length >= 2 && (
-        <div className="text-xs opacity-50 mt-1">No results found</div>
+        <div className="text-xs opacity-50 mt-1">No lookup matches — you can still save it as typed.</div>
       )}
       {open && results.length > 0 && (
         <div className="autocomplete-dropdown">
@@ -1232,13 +1676,22 @@ function MediaSearchAutocomplete({
                 setSearched(false);
               }}
             >
-              <div className="flex items-center gap-2 min-w-0">
+              <div className="flex items-center gap-2.5 min-w-0">
                 {r.poster && (
-                  <img src={r.poster} alt="" className="w-8 h-12 rounded object-cover shrink-0" style={{ background: "var(--tape)" }} />
+                  <img
+                    src={r.poster}
+                    alt=""
+                    className="w-7 h-10 rounded object-cover shrink-0"
+                    style={{ background: "var(--tape)" }}
+                  />
                 )}
                 <div className="min-w-0">
-                  <div className="truncate">{r.title}</div>
-                  <div className="text-xs opacity-50">{r.year ? `${r.year} · ` : ""}{MEDIA_TYPES.find((mediaType) => mediaType.value === r.type)?.label}</div>
+                  <div className="truncate font-medium">{r.title}</div>
+                  <div className="text-xs opacity-55 truncate">
+                    {r.creator ? `${r.creator} · ` : ""}
+                    {r.year ? `${r.year} · ` : ""}
+                    {MEDIA_TYPES.find((m) => m.value === r.type)?.label}
+                  </div>
                 </div>
               </div>
             </div>
@@ -1249,210 +1702,310 @@ function MediaSearchAutocomplete({
   );
 }
 
-function EntryModal({ entry, initialType, onClose, onSuccess }: { entry?: MediaEntry; initialType?: MediaType; onClose: () => void; onSuccess?: (message: string) => void }) {
+/** Unified Add / Edit modal supporting all three statuses and any rating system (optional). */
+function MediaModal({
+  existing,
+  initialStatus = "library",
+  initialType,
+  ratingSystem,
+  onClose,
+  onSuccess,
+}: {
+  existing?: UnifiedMedia;
+  initialStatus?: AppMode;
+  initialType?: MediaType;
+  ratingSystem: RatingSystem;
+  onClose: () => void;
+  onSuccess?: (message: string) => void;
+}) {
   const addEntry = useMutation(api.mediaEntries.addMediaEntry);
   const updateEntry = useMutation(api.mediaEntries.updateMediaEntry);
+  const addCurrently = useMutation(api.currently.addCurrentlyItem);
+  const updateCurrently = useMutation(api.currently.updateCurrentlyItem);
+  const bulkAddCurrently = useMutation(api.currently.bulkAddCurrentlyItems);
+  const addWishlist = useMutation(api.wishlist.addWishlistItem);
+  const updateWishlist = useMutation(api.wishlist.updateWishlistItem);
+  const bulkAddWishlist = useMutation(api.wishlist.bulkAddWishlistItems);
+  const moveItemStatus = useMutation(api.mediaEntries.moveItemStatus);
+  const getMediaCreator = useAction(api.lookup.getMediaCreator);
 
-  const [title, setTitle] = useState(entry?.title ?? "");
-  const [type, setType] = useState<MediaType>(() => {
-    const remembered = localStorage.getItem("headandheart_last_media_type") as MediaType | null;
-    return entry?.type ?? initialType ?? remembered ?? "movie";
-  });
-  const [headRating, setHeadRating] = useState(entry?.headRating ?? 3);
-  const [heartRating, setHeartRating] = useState(entry?.heartRating ?? 3);
-  const [dateWatched, setDateWatched] = useState(
-    entry ? new Date(entry.dateWatched).toISOString().split("T")[0] : new Date().toISOString().split("T")[0]
-  );
-  const [notes, setNotes] = useState(entry?.notes ?? "");
-  const [posterUrl, setPosterUrl] = useState(entry?.posterUrl);
-  const [loading, setLoading] = useState(false);
+  const isEditing = Boolean(existing);
+  const existingEntry = existing?.status === "library" ? existing : undefined;
+  const existingCurrently = existing?.status === "currently" ? existing : undefined;
 
-  const isEditing = !!entry;
-  const titleRef = useRef(title);
-  const typeRef = useRef(type);
-  const dateWatchedRef = useRef(dateWatched);
-  const notesRef = useRef(notes);
-  const headRatingRef = useRef(headRating);
-  const heartRatingRef = useRef(heartRating);
-  const posterUrlRef = useRef(posterUrl);
-  const loadingRef = useRef(loading);
-  const isEditingRef = useRef(isEditing);
-
-  useEffect(() => { titleRef.current = title; }, [title]);
-  useEffect(() => { typeRef.current = type; }, [type]);
-  useEffect(() => { dateWatchedRef.current = dateWatched; }, [dateWatched]);
-  useEffect(() => { notesRef.current = notes; }, [notes]);
-  useEffect(() => { headRatingRef.current = headRating; }, [headRating]);
-  useEffect(() => { heartRatingRef.current = heartRating; }, [heartRating]);
-  useEffect(() => { posterUrlRef.current = posterUrl; }, [posterUrl]);
-  useEffect(() => { loadingRef.current = loading; }, [loading]);
-  useEffect(() => { isEditingRef.current = isEditing; }, [isEditing]);
-
-  const handleSubmit = useCallback(async (e?: React.FormEvent) => {
-    if (e) e.preventDefault();
-    const t = titleRef.current.trim();
-    if (!t || loadingRef.current) return;
-    setLoading(true);
+  const [status, setStatus] = useState<AppMode>(() => {
+    if (existing) return existing.status;
     try {
-      if (isEditingRef.current && entry) {
-        await updateEntry({
-          id: entry._id,
-          title: t,
-          type: typeRef.current,
-          headRating: headRatingRef.current,
-          heartRating: heartRatingRef.current,
-          dateWatched: new Date(dateWatchedRef.current).getTime(),
-          notes: notesRef.current.trim() || undefined,
-          posterUrl: posterUrlRef.current,
-        });
-      } else {
-        await addEntry({
-          title: t,
-          type: typeRef.current,
-          headRating: headRatingRef.current,
-          heartRating: heartRatingRef.current,
-          dateWatched: new Date(dateWatchedRef.current).getTime(),
-          notes: notesRef.current.trim() || undefined,
-          posterUrl: posterUrlRef.current,
-        });
-      }
-      invalidateCache();
-      localStorage.setItem("headandheart_last_media_type", typeRef.current);
-      onSuccess?.(isEditingRef.current ? "Saved." : "Added.");
-      onClose();
-    } catch (error) {
-      console.error("Failed to save:", error);
-    } finally {
-      setLoading(false);
+      const remembered = localStorage.getItem("headandheart_last_status") as AppMode | null;
+      if (remembered && ["library", "currently", "wishlist"].includes(remembered)) return remembered;
+    } catch {
+      /* ignore */
     }
-  }, [entry, addEntry, updateEntry, onClose, onSuccess]);
+    return initialStatus;
+  });
+  const [title, setTitle] = useState(existing?.title ?? "");
+  const [creator, setCreator] = useState(existing?.creator ?? "");
+  const [loadingCreator, setLoadingCreator] = useState(false);
+  const [type, setType] = useState<MediaType>(() => {
+    if (existing) return existing.type;
+    try {
+      const remembered = localStorage.getItem("headandheart_last_media_type") as MediaType | null;
+      if (remembered && MEDIA_TYPES.some((m) => m.value === remembered)) return remembered;
+    } catch {
+      /* ignore */
+    }
+    return initialType ?? "movie";
+  });
+  const [dateStr, setDateStr] = useState(() => {
+    const ts = existing?.activityDate ?? Date.now();
+    return new Date(ts).toISOString().split("T")[0];
+  });
+  const [notes, setNotes] = useState(existing?.notes ?? "");
+  const [posterUrl, setPosterUrl] = useState(existing?.posterUrl);
 
-  useEffect(() => {
-    const handleKeyDown = (e: KeyboardEvent) => {
-      const tagName = (document.activeElement as HTMLElement).tagName;
-      if (e.key === 'Enter' && !e.shiftKey && tagName !== 'TEXTAREA' && tagName !== 'BUTTON') {
-        e.preventDefault();
-        void handleSubmit();
-        return;
-      }
-      if (['INPUT', 'TEXTAREA', 'SELECT'].includes(tagName)) return;
-      if (e.key === 'ArrowUp') { e.preventDefault(); setHeadRating(h => Math.min(5, h + 1)); }
-      else if (e.key === 'ArrowDown') { e.preventDefault(); setHeadRating(h => Math.max(0, h - 1)); }
-      else if (e.key === 'ArrowLeft') { e.preventDefault(); setHeartRating(h => Math.max(0, h - 1)); }
-      else if (e.key === 'ArrowRight') { e.preventDefault(); setHeartRating(h => Math.min(5, h + 1)); }
-    };
-    window.addEventListener('keydown', handleKeyDown);
-    return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [handleSubmit]);
+  // Rating state — optional on every entry
+  const activeRatingSystem: RatingSystem =
+    existingEntry?.ratingSystem ??
+    (existingEntry && existingEntry.headRating != null && existingEntry.heartRating != null
+      ? "head_heart"
+      : ratingSystem);
 
-  return (
-    <div className="modal-overlay" onClick={onClose}>
-      <div className="modal-content" onClick={(e) => e.stopPropagation()}>
-        <h2 className="mb-4 text-center">{isEditing ? "Edit Entry" : "Add Entry"}</h2>
-        <form onSubmit={(e) => { void handleSubmit(e); }} className="flex flex-col gap-3">
-          <div className="flex gap-2">
-            <select className="select flex-1" value={type} onChange={(e) => setType(e.target.value as MediaType)}>
-              {MEDIA_TYPES.map((t) => (
-                <option key={t.value} value={t.value}>{t.label}</option>
-              ))}
-            </select>
-            <input
-              className="input flex-1"
-              type="date"
-              value={dateWatched}
-              onChange={(e) => setDateWatched(e.target.value)}
-            />
-          </div>
-          <MediaSearchAutocomplete
-            value={title}
-            type={type}
-            autoFocus={!isEditing}
-            onChange={setTitle}
-            onPick={(result) => { setPosterUrl(result.poster); setType(result.type); }}
-          />
-          <div className="quick-picks" aria-label="Date shortcuts">
-            <button type="button" onClick={() => setDateWatched(new Date().toISOString().split("T")[0])}>Today</button>
-            <button type="button" onClick={() => setDateWatched(new Date(Date.now() - 86_400_000).toISOString().split("T")[0])}>Yesterday</button>
-            <button type="button" onClick={() => setDateWatched(new Date(Date.now() - 7 * 86_400_000).toISOString().split("T")[0])}>Last week</button>
-          </div>
-          <RatingGrid
-            headRating={headRating}
-            heartRating={heartRating}
-            onSelect={(head, heart) => { setHeadRating(head); setHeartRating(heart); }}
-          />
-          <textarea
-            className="input w-full resize-none"
-            rows={2}
-            value={notes}
-            onChange={(e) => setNotes(e.target.value)}
-            placeholder="Review (optional)"
-          />
-          <div className="flex gap-2 justify-end">
-            <button type="button" className="btn btn-ghost btn-sm" onClick={onClose}>Cancel</button>
-            <button type="submit" className="btn btn-primary btn-sm" disabled={loading || !title.trim()}>
-              {loading ? "..." : isEditing ? "Save" : "Add"}
-            </button>
-          </div>
-        </form>
-      </div>
-    </div>
+  const [hasRating, setHasRating] = useState<boolean>(() => {
+    if (!existingEntry) return false;
+    return (
+      (existingEntry.headRating != null && existingEntry.heartRating != null) ||
+      existingEntry.rating != null
+    );
+  });
+  const [headRating, setHeadRating] = useState<number>(existingEntry?.headRating ?? 3);
+  const [heartRating, setHeartRating] = useState<number>(existingEntry?.heartRating ?? 3);
+  const [simpleRating, setSimpleRating] = useState<number>(
+    existingEntry?.rating ?? (activeRatingSystem === "score_10" ? 7 : activeRatingSystem === "thumbs" ? 1 : 4)
   );
-}
 
-function WishlistModal({ item, initialType, onClose, onSuccess }: { item?: WishlistItem; initialType?: MediaType; onClose: () => void; onSuccess?: (message: string) => void }) {
-  const addItem = useMutation(api.wishlist.addWishlistItem);
-  const updateItem = useMutation(api.wishlist.updateWishlistItem);
-  const bulkAdd = useMutation(api.wishlist.bulkAddWishlistItems);
+  // Progress state for In Progress
+  const [progress, setProgress] = useState(existingCurrently?.progress ?? 0);
+  const [totalPages, setTotalPages] = useState(existingCurrently?.totalPages ?? 0);
+  const [totalEpisodes, setTotalEpisodes] = useState(existingCurrently?.totalEpisodes ?? 0);
+  const [currentSeason, setCurrentSeason] = useState(existingCurrently?.currentSeason ?? 0);
+  const [currentEpisode, setCurrentEpisode] = useState(existingCurrently?.currentEpisode ?? 0);
+  const [useSeasonEpisode, setUseSeasonEpisode] = useState(() => {
+    if (existingCurrently) {
+      return existingCurrently.currentSeason != null || existingCurrently.currentEpisode != null;
+    }
+    try {
+      return localStorage.getItem("headandheart_last_tv_season_ep") === "1";
+    } catch {
+      return false;
+    }
+  });
 
-  const [title, setTitle] = useState(item?.title ?? "");
-  const [type, setType] = useState<MediaType>(item?.type ?? initialType ?? "movie");
-  const [dateAdded, setDateAdded] = useState(
-    item ? new Date(item.dateAdded).toISOString().split("T")[0] : new Date().toISOString().split("T")[0]
-  );
-  const [notes, setNotes] = useState(item?.notes ?? "");
-  const [posterUrl, setPosterUrl] = useState(item?.posterUrl);
-  const [loading, setLoading] = useState(false);
   const [bulkMode, setBulkMode] = useState(false);
   const [bulkText, setBulkText] = useState("");
+  const [loading, setLoading] = useState(false);
 
-  const isEditing = !!item;
+  // Escape to close
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") onClose();
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [onClose]);
+
+  const buildRatingPayload = () => {
+    if (!hasRating || activeRatingSystem === "none") {
+      return {
+        headRating: undefined,
+        heartRating: undefined,
+        rating: undefined,
+        ratingSystem: undefined,
+        clearRating: true,
+      };
+    }
+    if (activeRatingSystem === "head_heart") {
+      return {
+        headRating,
+        heartRating,
+        rating: undefined,
+        ratingSystem: "head_heart" as const,
+        clearRating: false,
+      };
+    }
+    return {
+      headRating: undefined,
+      heartRating: undefined,
+      rating: simpleRating,
+      ratingSystem: activeRatingSystem,
+      clearRating: false,
+    };
+  };
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!title.trim()) return;
+    const trimmedTitle = title.trim();
+    if (!trimmedTitle || loading) return;
     setLoading(true);
+    const timestamp = new Date(dateStr).getTime();
+    const trimmedCreator = creator.trim() || undefined;
+    const trimmedNotes = notes.trim() || undefined;
+
     try {
-      const payload = { title: title.trim(), type, dateAdded: new Date(dateAdded).getTime(), notes: notes.trim() || undefined, posterUrl };
-      if (isEditing) {
-        await updateItem({ id: item._id, ...payload });
+      if (isEditing && existing) {
+        if (existing.status !== status) {
+          const r = buildRatingPayload();
+          await moveItemStatus({
+            fromStatus: existing.status,
+            toStatus: status,
+            libraryId: existing.status === "library" ? existing._id : undefined,
+            currentlyId: existing.status === "currently" ? existing._id : undefined,
+            wishlistId: existing.status === "wishlist" ? existing._id : undefined,
+            title: trimmedTitle,
+            type,
+            date: timestamp,
+            creator: trimmedCreator,
+            notes: trimmedNotes,
+            posterUrl,
+            headRating: r.headRating,
+            heartRating: r.heartRating,
+            rating: r.rating,
+            ratingSystem: r.ratingSystem,
+            progress,
+            totalPages: type === "book" && totalPages > 0 ? totalPages : undefined,
+            totalEpisodes: type === "tvshow" && totalEpisodes > 0 ? totalEpisodes : undefined,
+            currentSeason: type === "tvshow" && useSeasonEpisode && currentSeason > 0 ? currentSeason : undefined,
+            currentEpisode: type === "tvshow" && useSeasonEpisode && currentEpisode > 0 ? currentEpisode : undefined,
+          });
+          onSuccess?.(`Moved to ${statusLabel(status)}.`);
+        } else if (existing.status === "library") {
+          const r = buildRatingPayload();
+          await updateEntry({
+            id: existing._id,
+            title: trimmedTitle,
+            type,
+            dateWatched: timestamp,
+            creator: trimmedCreator ?? "",
+            notes: trimmedNotes ?? "",
+            posterUrl,
+            headRating: r.headRating,
+            heartRating: r.heartRating,
+            rating: r.rating,
+            ratingSystem: r.ratingSystem,
+            clearRating: r.clearRating,
+          });
+          onSuccess?.("Saved.");
+        } else if (existing.status === "currently") {
+          await updateCurrently({
+            id: existing._id,
+            title: trimmedTitle,
+            type,
+            dateStarted: timestamp,
+            progress,
+            creator: trimmedCreator ?? "",
+            notes: trimmedNotes ?? "",
+            posterUrl,
+            totalPages: type === "book" && totalPages > 0 ? totalPages : undefined,
+            totalEpisodes: type === "tvshow" && totalEpisodes > 0 ? totalEpisodes : undefined,
+            currentSeason: type === "tvshow" && useSeasonEpisode && currentSeason > 0 ? currentSeason : undefined,
+            currentEpisode: type === "tvshow" && useSeasonEpisode && currentEpisode > 0 ? currentEpisode : undefined,
+          });
+          onSuccess?.("Saved.");
+        } else {
+          await updateWishlist({
+            id: existing._id,
+            title: trimmedTitle,
+            type,
+            dateAdded: timestamp,
+            creator: trimmedCreator ?? "",
+            notes: trimmedNotes ?? "",
+            posterUrl,
+          });
+          onSuccess?.("Saved.");
+        }
       } else {
-        await addItem(payload);
+        if (status === "library") {
+          const r = buildRatingPayload();
+          await addEntry({
+            title: trimmedTitle,
+            type,
+            dateWatched: timestamp,
+            creator: trimmedCreator,
+            notes: trimmedNotes,
+            posterUrl,
+            headRating: r.headRating,
+            heartRating: r.heartRating,
+            rating: r.rating,
+            ratingSystem: r.ratingSystem,
+          });
+        } else if (status === "currently") {
+          await addCurrently({
+            title: trimmedTitle,
+            type,
+            dateStarted: timestamp,
+            progress,
+            creator: trimmedCreator,
+            notes: trimmedNotes,
+            posterUrl,
+            totalPages: type === "book" && totalPages > 0 ? totalPages : undefined,
+            totalEpisodes: type === "tvshow" && totalEpisodes > 0 ? totalEpisodes : undefined,
+            currentSeason: type === "tvshow" && useSeasonEpisode && currentSeason > 0 ? currentSeason : undefined,
+            currentEpisode: type === "tvshow" && useSeasonEpisode && currentEpisode > 0 ? currentEpisode : undefined,
+          });
+        } else {
+          await addWishlist({
+            title: trimmedTitle,
+            type,
+            dateAdded: timestamp,
+            creator: trimmedCreator,
+            notes: trimmedNotes,
+            posterUrl,
+          });
+        }
+        onSuccess?.("Added.");
       }
-      invalidateWishlistCache();
-      localStorage.setItem("headandheart_last_media_type", type);
-      onSuccess?.(isEditing ? "Saved." : "Added.");
+
+      try {
+        localStorage.setItem("headandheart_last_status", status);
+        localStorage.setItem("headandheart_last_media_type", type);
+        if (type === "tvshow" && status === "currently") {
+          localStorage.setItem("headandheart_last_tv_season_ep", useSeasonEpisode ? "1" : "0");
+        }
+      } catch {
+        /* ignore */
+      }
       onClose();
     } catch (error) {
-      console.error("Failed to save wishlist item:", error);
+      console.error("Failed to save item:", error);
     } finally {
       setLoading(false);
     }
   };
 
   const handleBulkAdd = async () => {
-    const lines = bulkText.split('\n').map(l => l.trim()).filter(l => l.length > 0);
-    if (lines.length === 0) return;
+    const lines = bulkText
+      .split("\n")
+      .map((l) => l.trim())
+      .filter((l) => l.length > 0);
+    if (lines.length === 0 || loading) return;
     setLoading(true);
+    const timestamp = new Date(dateStr).getTime();
     try {
-      await bulkAdd({
-        items: lines.map(title => ({
-          title,
-          type,
-          dateAdded: new Date(dateAdded).getTime(),
-          notes: notes.trim() || undefined,
-        })),
-      });
-      invalidateWishlistCache();
+      if (status === "wishlist") {
+        await bulkAddWishlist({
+          items: lines.map((t) => ({ title: t, type, dateAdded: timestamp })),
+        });
+      } else if (status === "currently") {
+        await bulkAddCurrently({
+          items: lines.map((t) => ({ title: t, type, dateStarted: timestamp, progress: 0 })),
+        });
+      }
+      try {
+        localStorage.setItem("headandheart_last_status", status);
+        localStorage.setItem("headandheart_last_media_type", type);
+      } catch {
+        /* ignore */
+      }
+      onSuccess?.(`Added ${lines.length} items.`);
       onClose();
     } catch (error) {
       console.error("Failed bulk add:", error);
@@ -1461,80 +2014,214 @@ function WishlistModal({ item, initialType, onClose, onSuccess }: { item?: Wishl
     }
   };
 
+  const canBulk = !isEditing && (status === "wishlist" || status === "currently");
+
   return (
     <div className="modal-overlay" onClick={onClose}>
       <div className="modal-content" onClick={(e) => e.stopPropagation()}>
-        <h2 className="mb-4 text-center">{isEditing ? "Edit Wishlist" : "Add Wishlist"}</h2>
-        {!isEditing && (
-          <div className="flex justify-end mb-2">
-            <button
-              type="button"
-              className={`btn btn-ghost btn-sm text-xs ${bulkMode ? 'active' : ''}`}
-              onClick={() => { setBulkMode(!bulkMode); setBulkText(""); }}
-            >
-              {bulkMode ? 'Single' : 'Add Multiple'}
+        <div className="modal-header">
+          <h2>{isEditing ? "Edit entry" : "Log media"}</h2>
+          <div className="flex items-center gap-2">
+            {canBulk && (
+              <button
+                type="button"
+                className="btn btn-ghost btn-sm text-xs"
+                onClick={() => { setBulkMode((b) => !b); setBulkText(""); }}
+              >
+                {bulkMode ? "Single" : "Bulk add"}
+              </button>
+            )}
+            <button type="button" className="icon-close-btn" onClick={onClose} aria-label="Close">
+              {Icons.close}
             </button>
           </div>
-        )}
-        {bulkMode && !isEditing ? (
+        </div>
+
+        {/* Status segmented picker */}
+        <div className="segmented-control mb-3" role="radiogroup" aria-label="Status">
+          {(["library", "currently", "wishlist"] as AppMode[]).map((s) => (
+            <button
+              key={s}
+              type="button"
+              role="radio"
+              aria-checked={status === s}
+              className={`segment-btn ${status === s ? `active segment-${s}` : ""}`}
+              onClick={() => {
+                setStatus(s);
+                if (s === "library") setBulkMode(false);
+              }}
+            >
+              {statusLabel(s)}
+            </button>
+          ))}
+        </div>
+
+        {bulkMode && canBulk ? (
           <div className="flex flex-col gap-3">
-            <div className="flex gap-2">
-              <select className="select flex-1" value={type} onChange={(e) => setType(e.target.value as MediaType)}>
-                {MEDIA_TYPES.map((t) => (
-                  <option key={t.value} value={t.value}>{t.label}</option>
-                ))}
-              </select>
-              <input
-                className="input flex-1"
-                type="date"
-                value={dateAdded}
-                onChange={(e) => setDateAdded(e.target.value)}
-              />
+            <div className="type-chips">
+              {MEDIA_TYPES.map((t) => (
+                <button
+                  key={t.value}
+                  type="button"
+                  className={`type-chip ${type === t.value ? "active" : ""}`}
+                  onClick={() => setType(t.value)}
+                >
+                  {t.icon}
+                  <span>{t.label}</span>
+                </button>
+              ))}
             </div>
             <textarea
               className="input w-full resize-none"
-              rows={8}
+              rows={7}
               value={bulkText}
               onChange={(e) => setBulkText(e.target.value)}
-              placeholder={`One per line...\nDune\nFoundation\nNeuromancer`}
+              placeholder={"One title per line…\nDune\nFoundation\nNeuromancer"}
+              autoFocus
             />
-            {bulkText.trim() && (
-              <div className="text-xs opacity-50">{bulkText.split('\n').filter(l => l.trim()).length} items</div>
-            )}
             <div className="flex gap-2 justify-end">
               <button type="button" className="btn btn-ghost btn-sm" onClick={onClose}>Cancel</button>
-              <button className="btn btn-primary btn-sm" onClick={() => { void handleBulkAdd(); }} disabled={loading || !bulkText.trim()}>
-                {loading ? "..." : `Add ${bulkText.split('\n').filter(l => l.trim()).length || 0}`}
+              <button
+                type="button"
+                className="btn btn-primary btn-sm"
+                onClick={() => void handleBulkAdd()}
+                disabled={loading || !bulkText.trim()}
+              >
+                {loading ? "…" : `Add ${bulkText.split("\n").filter((l) => l.trim()).length || 0}`}
               </button>
             </div>
           </div>
         ) : (
-          <form onSubmit={(e) => { void handleSubmit(e); }} className="flex flex-col gap-3">
-            <div className="flex gap-2">
-              <select className="select flex-1" value={type} onChange={(e) => setType(e.target.value as MediaType)}>
-                {MEDIA_TYPES.map((t) => (
-                  <option key={t.value} value={t.value}>{t.label}</option>
-                ))}
-              </select>
-              <input
-                className="input flex-1"
-                type="date"
-                value={dateAdded}
-                onChange={(e) => setDateAdded(e.target.value)}
-              />
+          <form onSubmit={(e) => void handleSubmit(e)} className="flex flex-col gap-3">
+            {/* Media type quick chips */}
+            <div className="type-chips" role="radiogroup" aria-label="Media type">
+              {MEDIA_TYPES.map((t) => (
+                <button
+                  key={t.value}
+                  type="button"
+                  role="radio"
+                  aria-checked={type === t.value}
+                  className={`type-chip ${type === t.value ? "active" : ""}`}
+                  onClick={() => setType(t.value)}
+                >
+                  {t.icon}
+                  <span>{t.label}</span>
+                </button>
+              ))}
             </div>
-            <MediaSearchAutocomplete value={title} type={type} autoFocus={!isEditing} onChange={setTitle} onPick={(result) => { setPosterUrl(result.poster); setType(result.type); }} />
+
+            {/* Title autocomplete */}
+            <MediaSearchAutocomplete
+              value={title}
+              type={type}
+              autoFocus={!isEditing}
+              onChange={setTitle}
+              onPick={(result) => {
+                setPosterUrl(result.poster);
+                setType(result.type);
+                if (result.creator) {
+                  setCreator(result.creator);
+                } else if (result.tmdbId && (result.type === "movie" || result.type === "tvshow")) {
+                  setLoadingCreator(true);
+                  void getMediaCreator({ type: result.type, tmdbId: result.tmdbId })
+                    .then((found) => {
+                      if (found) setCreator(found);
+                    })
+                    .catch(() => {})
+                    .finally(() => setLoadingCreator(false));
+                }
+              }}
+            />
+
+            {/* Optional Creator (Director / Author / Developer / Designer) */}
+            <input
+              className="input w-full"
+              type="text"
+              value={creator}
+              onChange={(e) => setCreator(e.target.value)}
+              placeholder={loadingCreator ? "Looking up creator…" : creatorPlaceholder(type)}
+            />
+
+            {/* Date + quick shortcuts */}
+            <div className="flex items-center gap-2 flex-wrap">
+              <input
+                className="input flex-1 min-w-[140px]"
+                type="date"
+                value={dateStr}
+                onChange={(e) => setDateStr(e.target.value)}
+              />
+              <div className="quick-picks">
+                <button type="button" onClick={() => setDateStr(new Date().toISOString().split("T")[0])}>
+                  Today
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setDateStr(new Date(Date.now() - 86_400_000).toISOString().split("T")[0])}
+                >
+                  Yesterday
+                </button>
+              </div>
+            </div>
+
+            {/* Optional Rating section for Done items */}
+            {status === "library" && activeRatingSystem !== "none" && (
+              <FlexibleRatingPicker
+                system={activeRatingSystem}
+                hasRating={hasRating}
+                headRating={headRating}
+                heartRating={heartRating}
+                simpleRating={simpleRating}
+                onChangeHeadHeart={(h, hr) => {
+                  setHeadRating(h);
+                  setHeartRating(hr);
+                  setHasRating(true);
+                }}
+                onChangeSimple={(val) => {
+                  setSimpleRating(val);
+                  setHasRating(true);
+                }}
+                onClear={() => setHasRating(false)}
+              />
+            )}
+
+            {/* Progress section for In Progress items */}
+            {status === "currently" && (
+              <ProgressInputs
+                type={type}
+                progress={progress}
+                totalPages={totalPages}
+                totalEpisodes={totalEpisodes}
+                currentSeason={currentSeason}
+                currentEpisode={currentEpisode}
+                useSeasonEpisode={useSeasonEpisode}
+                onProgressChange={setProgress}
+                onTotalPagesChange={setTotalPages}
+                onTotalEpisodesChange={setTotalEpisodes}
+                onSeasonChange={setCurrentSeason}
+                onEpisodeChange={setCurrentEpisode}
+                onUseSeasonEpisodeChange={setUseSeasonEpisode}
+              />
+            )}
+
+            {/* Notes / Review */}
             <textarea
-              className="input w-full resize-none"
+              className="input input-note w-full resize-none"
               rows={3}
               value={notes}
               onChange={(e) => setNotes(e.target.value)}
-              placeholder="Notes (optional)"
+              placeholder={status === "library" ? "Jot a short review or thought (optional)…" : "Notes (optional)…"}
             />
-            <div className="flex gap-2 justify-end">
-              <button type="button" className="btn btn-ghost btn-sm" onClick={onClose}>Cancel</button>
-              <button type="submit" className="btn btn-primary btn-sm" disabled={loading || !title.trim()}>
-                {loading ? "..." : isEditing ? "Save" : "Add"}
+
+            <div className="flex gap-2 justify-end pt-1">
+              <button type="button" className="btn btn-ghost btn-sm" onClick={onClose}>
+                Cancel
+              </button>
+              <button
+                type="submit"
+                className="btn btn-primary btn-sm"
+                disabled={loading || !title.trim()}
+              >
+                {loading ? "…" : isEditing ? "Save" : "Add"}
               </button>
             </div>
           </form>
@@ -1544,275 +2231,276 @@ function WishlistModal({ item, initialType, onClose, onSuccess }: { item?: Wishl
   );
 }
 
-function CurrentlyModal({ item, initialType, onClose, onSuccess }: { item?: CurrentlyItem; initialType?: MediaType; onClose: () => void; onSuccess?: (message: string) => void }) {
-  const addItem = useMutation(api.currently.addCurrentlyItem);
-  const updateItem = useMutation(api.currently.updateCurrentlyItem);
-  const bulkAdd = useMutation(api.currently.bulkAddCurrentlyItems);
-
-  const [title, setTitle] = useState(item?.title ?? "");
-  const [type, setType] = useState<MediaType>(item?.type ?? initialType ?? "movie");
-  const [dateStarted, setDateStarted] = useState(
-    item ? new Date(item.dateStarted).toISOString().split("T")[0] : new Date().toISOString().split("T")[0]
-  );
-  const [progress, setProgress] = useState(item?.progress ?? 0);
-  const [totalPages, setTotalPages] = useState(item?.totalPages ?? 0);
-  const [totalEpisodes, setTotalEpisodes] = useState(item?.totalEpisodes ?? 0);
-  const [currentSeason, setCurrentSeason] = useState(item?.currentSeason ?? 0);
-  const [currentEpisode, setCurrentEpisode] = useState(item?.currentEpisode ?? 0);
-  const [useSeasonEpisode, setUseSeasonEpisode] = useState(
-    item?.currentSeason != null || item?.currentEpisode != null,
-  );
-  const [notes, setNotes] = useState(item?.notes ?? "");
-  const [posterUrl, setPosterUrl] = useState(item?.posterUrl);
-  const [loading, setLoading] = useState(false);
-  const [bulkMode, setBulkMode] = useState(false);
-  const [bulkText, setBulkText] = useState("");
-
-  const isEditing = !!item;
-  const isBook = type === "book" && totalPages > 0;
-  const isTV = type === "tvshow" && totalEpisodes > 0;
-  const trackedTotal = isBook ? totalPages : isTV ? totalEpisodes : 0;
-  const effectiveProgress = (isBook || isTV) ? Math.min(100, Math.round((progress / trackedTotal) * 100)) : progress;
-
-  const handleSubmit = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!title.trim()) return;
-    setLoading(true);
-    try {
-      const payload: Record<string, unknown> = { title: title.trim(), type, dateStarted: new Date(dateStarted).getTime(), progress, notes: notes.trim() || undefined, posterUrl };
-      if (type === "book" && totalPages > 0) payload.totalPages = totalPages;
-      if (type === "tvshow" && totalEpisodes > 0) payload.totalEpisodes = totalEpisodes;
-      if (type === "tvshow" && useSeasonEpisode) {
-        if (currentSeason > 0) payload.currentSeason = currentSeason;
-        if (currentEpisode > 0) payload.currentEpisode = currentEpisode;
-      }
-      if (isEditing) {
-        await updateItem({ id: item._id, ...payload } as Parameters<typeof updateItem>[0]);
-      } else {
-        await addItem(payload as Parameters<typeof addItem>[0]);
-      }
-      invalidateCurrentlyCache();
-      localStorage.setItem("headandheart_last_media_type", type);
-      onSuccess?.(isEditing ? "Saved." : "Added.");
-      onClose();
-    } catch (error) {
-      console.error("Failed to save:", error);
-    } finally {
-      setLoading(false);
-    }
-  };
-
-  const handleBulkAdd = async () => {
-    const lines = bulkText.split('\n').map(l => l.trim()).filter(l => l.length > 0);
-    if (lines.length === 0) return;
-    setLoading(true);
-    try {
-      const itemPayload: Record<string, unknown> = { title: "", type, dateStarted: new Date(dateStarted).getTime(), progress, notes: notes.trim() || undefined };
-      if (type === "book" && totalPages > 0) itemPayload.totalPages = totalPages;
-      if (type === "tvshow" && totalEpisodes > 0) itemPayload.totalEpisodes = totalEpisodes;
-      if (type === "tvshow" && useSeasonEpisode) {
-        if (currentSeason > 0) itemPayload.currentSeason = currentSeason;
-        if (currentEpisode > 0) itemPayload.currentEpisode = currentEpisode;
-      }
-      await bulkAdd({
-        items: lines.map(title => ({ ...itemPayload, title })),
-      } as Parameters<typeof bulkAdd>[0]);
-      invalidateCurrentlyCache();
-      onClose();
-    } catch (error) {
-      console.error("Failed bulk add:", error);
-    } finally {
-      setLoading(false);
-    }
-  };
-
-  return (
-    <div className="modal-overlay" onClick={onClose}>
-      <div className="modal-content" onClick={(e) => e.stopPropagation()}>
-        <h2 className="mb-4 text-center">{isEditing ? "Edit Current" : "Add Current"}</h2>
-        {!isEditing && (
-          <div className="flex justify-end mb-2">
-            <button
-              type="button"
-              className={`btn btn-ghost btn-sm text-xs ${bulkMode ? 'active' : ''}`}
-              onClick={() => { setBulkMode(!bulkMode); setBulkText(""); }}
-            >
-              {bulkMode ? 'Single' : 'Add Multiple'}
-            </button>
-          </div>
-        )}
-        {bulkMode && !isEditing ? (
-          <div className="flex flex-col gap-3">
-            <div className="flex gap-2">
-              <select className="select flex-1" value={type} onChange={(e) => setType(e.target.value as MediaType)}>
-                {MEDIA_TYPES.map((t) => (
-                  <option key={t.value} value={t.value}>{t.label}</option>
-                ))}
-              </select>
-              <input
-                className="input flex-1"
-                type="date"
-                value={dateStarted}
-                onChange={(e) => setDateStarted(e.target.value)}
-              />
-            </div>
-            {type === "book" || type === "tvshow" ? (
-              <div>
-                {type === "tvshow" && (
-                  <label className="flex items-center gap-2 text-sm opacity-70 mb-2">
-                    <input type="checkbox" checked={useSeasonEpisode} onChange={(e) => setUseSeasonEpisode(e.target.checked)} />
-                    Track by season and episode
-                  </label>
-                )}
-                {type === "tvshow" && useSeasonEpisode ? (
-                  <div className="flex gap-2 items-center">
-                    <input className="input flex-1" type="number" min="1" value={currentSeason || ""} onChange={(e) => setCurrentSeason(Number(e.target.value))} placeholder="Season" />
-                    <input className="input flex-1" type="number" min="1" value={currentEpisode || ""} onChange={(e) => setCurrentEpisode(Number(e.target.value))} placeholder="Episode" />
-                  </div>
-                ) : (
-                  <>
-                    <label className="text-sm opacity-70">{type === "book" ? "Page progress" : "Episode progress"}</label>
-                    <div className="flex gap-2 items-center">
-                      <input className="input flex-1" type="number" min="0" value={progress || ""} onChange={(e) => setProgress(Number(e.target.value))} placeholder={type === "book" ? "Page" : "Ep"} />
-                      <span className="opacity-40 text-sm">/</span>
-                      <input className="input flex-1" type="number" min="1" value={type === "book" ? (totalPages || "") : (totalEpisodes || "")} onChange={(e) => type === "book" ? setTotalPages(Number(e.target.value)) : setTotalEpisodes(Number(e.target.value))} placeholder="Total" />
-                    </div>
-                  </>
-                )}
-                {!(type === "tvshow" && useSeasonEpisode) && trackedTotal > 0 && (
-                  <div className="progress-bar mt-2">
-                    <div className="progress-fill" style={{ width: `${effectiveProgress}%` }} />
-                  </div>
-                )}
-              </div>
-            ) : (
-              <div>
-                <div className="flex justify-between items-center mb-1">
-                  <label className="text-sm opacity-70">Progress</label>
-                  <span className="text-sm font-bold">{progress}%</span>
-                </div>
-                <input type="range" min="0" max="100" value={progress} onChange={(e) => setProgress(Number(e.target.value))} className="slider w-full" />
-              </div>
-            )}
-            <textarea
-              className="input w-full resize-none"
-              rows={8}
-              value={bulkText}
-              onChange={(e) => setBulkText(e.target.value)}
-              placeholder={`One per line...\nDune\nFoundation\nNeuromancer`}
+function ProgressInputs({
+  type,
+  progress,
+  totalPages,
+  totalEpisodes,
+  currentSeason,
+  currentEpisode,
+  useSeasonEpisode,
+  onProgressChange,
+  onTotalPagesChange,
+  onTotalEpisodesChange,
+  onSeasonChange,
+  onEpisodeChange,
+  onUseSeasonEpisodeChange,
+}: {
+  type: MediaType;
+  progress: number;
+  totalPages: number;
+  totalEpisodes: number;
+  currentSeason: number;
+  currentEpisode: number;
+  useSeasonEpisode: boolean;
+  onProgressChange: (v: number) => void;
+  onTotalPagesChange: (v: number) => void;
+  onTotalEpisodesChange: (v: number) => void;
+  onSeasonChange: (v: number) => void;
+  onEpisodeChange: (v: number) => void;
+  onUseSeasonEpisodeChange: (v: boolean) => void;
+}) {
+  if (type === "book" || type === "tvshow") {
+    return (
+      <div className="progress-box">
+        {type === "tvshow" && (
+          <label className="flex items-center gap-2 text-xs opacity-75 mb-2 cursor-pointer">
+            <input
+              type="checkbox"
+              checked={useSeasonEpisode}
+              onChange={(e) => onUseSeasonEpisodeChange(e.target.checked)}
             />
-            {bulkText.trim() && (
-              <div className="text-xs opacity-50">{bulkText.split('\n').filter(l => l.trim()).length} items</div>
-            )}
-            <div className="flex gap-2 justify-end">
-              <button type="button" className="btn btn-ghost btn-sm" onClick={onClose}>Cancel</button>
-              <button className="btn btn-primary btn-sm" onClick={() => { void handleBulkAdd(); }} disabled={loading || !bulkText.trim()}>
-                {loading ? "..." : `Add ${bulkText.split('\n').filter(l => l.trim()).length || 0}`}
-              </button>
-            </div>
+            Track by season & episode
+          </label>
+        )}
+        {type === "tvshow" && useSeasonEpisode ? (
+          <div className="progress-grid">
+            <label className="progress-field">
+              <span>Season</span>
+              <input
+                className="input w-full min-w-0"
+                type="number"
+                min="1"
+                value={currentSeason || ""}
+                onChange={(e) => onSeasonChange(Number(e.target.value))}
+                placeholder="1"
+              />
+            </label>
+            <label className="progress-field">
+              <span>Episode</span>
+              <input
+                className="input w-full min-w-0"
+                type="number"
+                min="1"
+                value={currentEpisode || ""}
+                onChange={(e) => onEpisodeChange(Number(e.target.value))}
+                placeholder="1"
+              />
+            </label>
           </div>
         ) : (
-          <form onSubmit={(e) => { void handleSubmit(e); }} className="flex flex-col gap-3">
-            <div className="flex gap-2">
-              <select className="select flex-1" value={type} onChange={(e) => setType(e.target.value as MediaType)}>
-                {MEDIA_TYPES.map((t) => (
-                  <option key={t.value} value={t.value}>{t.label}</option>
-                ))}
-              </select>
+          <div className="progress-grid">
+            <label className="progress-field">
+              <span>{type === "book" ? "Current page" : "Current ep"}</span>
               <input
-                className="input flex-1"
-                type="date"
-                value={dateStarted}
-                onChange={(e) => setDateStarted(e.target.value)}
+                className="input w-full min-w-0"
+                type="number"
+                min="0"
+                value={progress || ""}
+                onChange={(e) => onProgressChange(Number(e.target.value))}
+                placeholder="0"
               />
-            </div>
-            <MediaSearchAutocomplete value={title} type={type} autoFocus={!isEditing} onChange={setTitle} onPick={(result) => { setPosterUrl(result.poster); setType(result.type); }} />
-            {type === "book" || type === "tvshow" ? (
-              <div>
-                {type === "tvshow" && (
-                  <label className="flex items-center gap-2 text-sm opacity-70 mb-2">
-                    <input type="checkbox" checked={useSeasonEpisode} onChange={(e) => setUseSeasonEpisode(e.target.checked)} />
-                    Track by season and episode
-                  </label>
-                )}
-                {type === "tvshow" && useSeasonEpisode ? (
-                  <div className="flex gap-2 items-center">
-                    <input className="input flex-1" type="number" min="1" value={currentSeason || ""} onChange={(e) => setCurrentSeason(Number(e.target.value))} placeholder="Season" />
-                    <input className="input flex-1" type="number" min="1" value={currentEpisode || ""} onChange={(e) => setCurrentEpisode(Number(e.target.value))} placeholder="Episode" />
-                  </div>
-                ) : (
-                  <>
-                    <label className="text-sm opacity-70">{type === "book" ? "Page progress" : "Episode progress"}</label>
-                    <div className="flex gap-2 items-center">
-                      <input className="input flex-1" type="number" min="0" value={progress || ""} onChange={(e) => setProgress(Number(e.target.value))} placeholder={type === "book" ? "Page" : "Ep"} />
-                      <span className="opacity-40 text-sm">/</span>
-                      <input className="input flex-1" type="number" min="1" value={type === "book" ? (totalPages || "") : (totalEpisodes || "")} onChange={(e) => type === "book" ? setTotalPages(Number(e.target.value)) : setTotalEpisodes(Number(e.target.value))} placeholder="Total" />
-                    </div>
-                  </>
-                )}
-                {!(type === "tvshow" && useSeasonEpisode) && trackedTotal > 0 && (
-                  <div className="progress-bar mt-2">
-                    <div className="progress-fill" style={{ width: `${effectiveProgress}%` }} />
-                  </div>
-                )}
-              </div>
-            ) : (
-              <div>
-                <div className="flex justify-between items-center mb-1">
-                  <label className="text-sm opacity-70">Progress</label>
-                  <span className="text-sm font-bold">{progress}%</span>
-                </div>
-                <input
-                  type="range"
-                  min="0"
-                  max="100"
-                  value={progress}
-                  onChange={(e) => setProgress(Number(e.target.value))}
-                  className="slider w-full"
-                />
-              </div>
-            )}
-            <textarea
-              className="input w-full resize-none"
-              rows={2}
-              value={notes}
-              onChange={(e) => setNotes(e.target.value)}
-              placeholder="Notes (optional)"
-            />
-            <div className="flex gap-2 justify-end">
-              <button type="button" className="btn btn-ghost btn-sm" onClick={onClose}>Cancel</button>
-              <button type="submit" className="btn btn-primary btn-sm" disabled={loading || !title.trim()}>
-                {loading ? "..." : isEditing ? "Save" : "Add"}
-              </button>
-            </div>
-          </form>
+            </label>
+            <label className="progress-field">
+              <span>{type === "book" ? "Total pages" : "Total eps"}</span>
+              <input
+                className="input w-full min-w-0"
+                type="number"
+                min="1"
+                value={type === "book" ? (totalPages || "") : (totalEpisodes || "")}
+                onChange={(e) =>
+                  type === "book"
+                    ? onTotalPagesChange(Number(e.target.value))
+                    : onTotalEpisodesChange(Number(e.target.value))
+                }
+                placeholder="Total"
+              />
+            </label>
+          </div>
         )}
       </div>
+    );
+  }
+
+  return (
+    <div className="progress-box">
+      <div className="flex justify-between items-center mb-1 text-xs opacity-75">
+        <span>Progress</span>
+        <strong>{progress}%</strong>
+      </div>
+      <input
+        type="range"
+        min="0"
+        max="100"
+        value={progress}
+        onChange={(e) => onProgressChange(Number(e.target.value))}
+        className="slider w-full"
+      />
     </div>
   );
 }
 
-function CompleteModal({ item, onClose, onSuccess }: { item: CurrentlyItem; onClose: () => void; onSuccess?: (message: string) => void }) {
+function FlexibleRatingPicker({
+  system,
+  hasRating,
+  headRating,
+  heartRating,
+  simpleRating,
+  onChangeHeadHeart,
+  onChangeSimple,
+  onClear,
+}: {
+  system: RatingSystem;
+  hasRating: boolean;
+  headRating: number;
+  heartRating: number;
+  simpleRating: number;
+  onChangeHeadHeart: (head: number, heart: number) => void;
+  onChangeSimple: (val: number) => void;
+  onClear: () => void;
+}) {
+  if (system === "none") return null;
+
+  return (
+    <div className="rating-picker-box">
+      <div className="flex items-center justify-between mb-2">
+        <span className="text-xs opacity-70">
+          Rating <span className="opacity-60">(optional)</span>
+        </span>
+        {hasRating && (
+          <button
+            type="button"
+            className="text-xs underline opacity-65 hover:opacity-100 bg-transparent border-0 text-inherit cursor-pointer"
+            onClick={onClear}
+          >
+            Clear rating
+          </button>
+        )}
+      </div>
+
+      {system === "head_heart" && (
+        <RatingGrid
+          headRating={hasRating ? headRating : null}
+          heartRating={hasRating ? heartRating : null}
+          onSelect={onChangeHeadHeart}
+        />
+      )}
+
+      {system === "stars_5" && (
+        <div className="star-picker" role="radiogroup" aria-label="Star rating">
+          {[1, 2, 3, 4, 5].map((star) => {
+            const active = hasRating && simpleRating >= star;
+            return (
+              <button
+                key={star}
+                type="button"
+                className={`star-btn ${active ? "active" : ""}`}
+                onClick={() => onChangeSimple(star)}
+                aria-label={`${star} star${star === 1 ? "" : "s"}`}
+              >
+                ★
+              </button>
+            );
+          })}
+          {hasRating && <span className="text-sm opacity-75 ml-2">{simpleRating}/5</span>}
+        </div>
+      )}
+
+      {system === "score_10" && (
+        <div className="score10-picker" role="radiogroup" aria-label="Score out of 10">
+          {[1, 2, 3, 4, 5, 6, 7, 8, 9, 10].map((num) => (
+            <button
+              key={num}
+              type="button"
+              className={`score10-btn ${hasRating && simpleRating === num ? "active" : ""}`}
+              onClick={() => onChangeSimple(num)}
+            >
+              {num}
+            </button>
+          ))}
+        </div>
+      )}
+
+      {system === "thumbs" && (
+        <div className="thumbs-picker" role="radiogroup" aria-label="Thumbs rating">
+          <button
+            type="button"
+            className={`thumb-btn ${hasRating && simpleRating === 1 ? "active thumb-up" : ""}`}
+            onClick={() => onChangeSimple(1)}
+          >
+            {Icons.thumbUp}
+            <span>Liked</span>
+          </button>
+          <button
+            type="button"
+            className={`thumb-btn ${hasRating && simpleRating === 0 ? "active thumb-down" : ""}`}
+            onClick={() => onChangeSimple(0)}
+          >
+            {Icons.thumbDown}
+            <span>Disliked</span>
+          </button>
+        </div>
+      )}
+    </div>
+  );
+}
+
+function CompleteModal({
+  item,
+  ratingSystem,
+  onClose,
+  onSuccess,
+}: {
+  item: CurrentlyItem;
+  ratingSystem: RatingSystem;
+  onClose: () => void;
+  onSuccess?: (message: string) => void;
+}) {
   const completeCurrently = useMutation(api.currently.completeCurrently);
+  const [hasRating, setHasRating] = useState(false);
   const [headRating, setHeadRating] = useState(3);
   const [heartRating, setHeartRating] = useState(3);
+  const [simpleRating, setSimpleRating] = useState(
+    ratingSystem === "score_10" ? 7 : ratingSystem === "thumbs" ? 1 : 4
+  );
   const [dateWatched, setDateWatched] = useState(new Date().toISOString().split("T")[0]);
   const [notes, setNotes] = useState(item.notes ?? "");
   const [loading, setLoading] = useState(false);
+
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") onClose();
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [onClose]);
 
   const handleComplete = async () => {
     setLoading(true);
     try {
       await completeCurrently({
         currentlyItemId: item._id,
-        headRating,
-        heartRating,
+        headRating: hasRating && ratingSystem === "head_heart" ? headRating : undefined,
+        heartRating: hasRating && ratingSystem === "head_heart" ? heartRating : undefined,
+        rating:
+          hasRating && ratingSystem !== "head_heart" && ratingSystem !== "none"
+            ? simpleRating
+            : undefined,
+        ratingSystem: hasRating && ratingSystem !== "none" ? ratingSystem : undefined,
         dateWatched: new Date(dateWatched).getTime(),
         notes: notes.trim() || undefined,
       });
-      invalidateCache();
-      invalidateCurrentlyCache();
-      onSuccess?.("Completed.");
+      onSuccess?.("Finished!");
       onClose();
     } catch (error) {
       console.error("Failed to complete:", error);
@@ -1824,36 +2512,180 @@ function CompleteModal({ item, onClose, onSuccess }: { item: CurrentlyItem; onCl
   return (
     <div className="modal-overlay" onClick={onClose}>
       <div className="modal-content" onClick={(e) => e.stopPropagation()}>
-        <h2 className="mb-4 text-center">Complete</h2>
-        <p className="text-center margin-note mb-3">{item.title}</p>
+        <div className="modal-header">
+          <h2>Finish “{item.title}”</h2>
+          <button type="button" className="icon-close-btn" onClick={onClose} aria-label="Close">
+            {Icons.close}
+          </button>
+        </div>
+
         <div className="flex flex-col gap-3">
-          <RatingGrid
-            headRating={headRating}
-            heartRating={heartRating}
-            onSelect={(head, heart) => { setHeadRating(head); setHeartRating(heart); }}
-          />
-          <input
-            className="input w-full"
-            type="date"
-            value={dateWatched}
-            onChange={(e) => setDateWatched(e.target.value)}
-          />
-          <div className="quick-picks" aria-label="Date shortcuts">
-            <button type="button" onClick={() => setDateWatched(new Date().toISOString().split("T")[0])}>Today</button>
-            <button type="button" onClick={() => setDateWatched(new Date(Date.now() - 86_400_000).toISOString().split("T")[0])}>Yesterday</button>
+          {ratingSystem !== "none" && (
+            <FlexibleRatingPicker
+              system={ratingSystem}
+              hasRating={hasRating}
+              headRating={headRating}
+              heartRating={heartRating}
+              simpleRating={simpleRating}
+              onChangeHeadHeart={(h, hr) => {
+                setHeadRating(h);
+                setHeartRating(hr);
+                setHasRating(true);
+              }}
+              onChangeSimple={(v) => {
+                setSimpleRating(v);
+                setHasRating(true);
+              }}
+              onClear={() => setHasRating(false)}
+            />
+          )}
+
+          <div className="flex items-center gap-2 flex-wrap">
+            <input
+              className="input flex-1"
+              type="date"
+              value={dateWatched}
+              onChange={(e) => setDateWatched(e.target.value)}
+            />
+            <div className="quick-picks">
+              <button type="button" onClick={() => setDateWatched(new Date().toISOString().split("T")[0])}>
+                Today
+              </button>
+              <button
+                type="button"
+                onClick={() => setDateWatched(new Date(Date.now() - 86_400_000).toISOString().split("T")[0])}
+              >
+                Yesterday
+              </button>
+            </div>
           </div>
+
           <textarea
-            className="input w-full resize-none"
-            rows={2}
+            className="input input-note w-full resize-none"
+            rows={3}
             value={notes}
             onChange={(e) => setNotes(e.target.value)}
-            placeholder="Review (optional)"
+            placeholder="Jot a short review or thought (optional)…"
           />
-          <div className="flex gap-2 justify-end">
-            <button type="button" className="btn btn-ghost btn-sm" onClick={onClose}>Cancel</button>
-            <button className="btn btn-accent btn-sm" onClick={() => { void handleComplete(); }} disabled={loading}>
-              {loading ? "..." : "Complete"}
+
+          <div className="flex gap-2 justify-end pt-1">
+            <button type="button" className="btn btn-ghost btn-sm" onClick={onClose}>
+              Cancel
             </button>
+            <button
+              type="button"
+              className="btn btn-accent btn-sm"
+              onClick={() => void handleComplete()}
+              disabled={loading}
+            >
+              {loading ? "…" : "Mark Done"}
+            </button>
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function SettingsModal({
+  ratingSystem,
+  theme,
+  onThemeToggle,
+  onOpenImport,
+  onOpenExport,
+  onClose,
+  onToast,
+}: {
+  ratingSystem: RatingSystem;
+  theme: Theme;
+  onThemeToggle: () => void;
+  onOpenImport: () => void;
+  onOpenExport: () => void;
+  onClose: () => void;
+  onToast: (msg: string) => void;
+}) {
+  const updateUserSettings = useMutation(api.users.updateUserSettings);
+  const [saving, setSaving] = useState(false);
+
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") onClose();
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [onClose]);
+
+  const handlePickSystem = async (next: RatingSystem) => {
+    if (next === ratingSystem || saving) return;
+    setSaving(true);
+    try {
+      await updateUserSettings({ ratingSystem: next });
+      onToast("Rating system updated.");
+    } catch (error) {
+      console.error("Failed to update settings:", error);
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  return (
+    <div className="modal-overlay" onClick={onClose}>
+      <div className="modal-content" onClick={(e) => e.stopPropagation()}>
+        <div className="modal-header">
+          <h2>Settings</h2>
+          <button type="button" className="icon-close-btn" onClick={onClose} aria-label="Close">
+            {Icons.close}
+          </button>
+        </div>
+
+        <div className="flex flex-col gap-5">
+          <div>
+            <h3 className="text-sm font-semibold opacity-80 mb-1">Rating system</h3>
+            <p className="text-xs opacity-60 mb-3">
+              Choose how you rate finished items. Existing entries keep their original ratings, and rating is always optional.
+            </p>
+            <div className="rating-system-grid">
+              {RATING_SYSTEM_OPTIONS.map((opt) => (
+                <button
+                  key={opt.value}
+                  type="button"
+                  disabled={saving}
+                  className={`rating-system-option ${ratingSystem === opt.value ? "selected" : ""}`}
+                  onClick={() => void handlePickSystem(opt.value)}
+                >
+                  <span className="rso-preview">{opt.preview}</span>
+                  <span className="rso-text">
+                    <strong>{opt.label}</strong>
+                    <small>{opt.description}</small>
+                  </span>
+                </button>
+              ))}
+            </div>
+          </div>
+
+          <div className="settings-row">
+            <div>
+              <div className="text-sm font-semibold">Appearance</div>
+              <div className="text-xs opacity-60">Switch between dark and light paper</div>
+            </div>
+            <button type="button" className="btn btn-ghost btn-sm" onClick={onThemeToggle}>
+              {theme === "light" ? "☾ Dark" : "☀ Light"}
+            </button>
+          </div>
+
+          <div className="settings-row">
+            <div>
+              <div className="text-sm font-semibold">Data backup</div>
+              <div className="text-xs opacity-60">Import or export your journal as CSV</div>
+            </div>
+            <div className="flex gap-2">
+              <button type="button" className="btn btn-ghost btn-sm" onClick={onOpenImport}>
+                Import
+              </button>
+              <button type="button" className="btn btn-ghost btn-sm" onClick={onOpenExport}>
+                Export
+              </button>
+            </div>
           </div>
         </div>
       </div>
@@ -1866,8 +2698,8 @@ function RatingGrid({
   heartRating,
   onSelect,
 }: {
-  headRating: number;
-  heartRating: number;
+  headRating: number | null;
+  heartRating: number | null;
   onSelect: (head: number, heart: number) => void;
 }) {
   const cells = [];
@@ -1875,7 +2707,7 @@ function RatingGrid({
     for (let col = 0; col < 6; col++) {
       const heart = col;
       const head = 5 - row;
-      const isSelected = head === headRating && heart === heartRating;
+      const isSelected = headRating !== null && heartRating !== null && head === headRating && heart === heartRating;
       cells.push(
         <div
           key={`${head}-${heart}`}
@@ -1897,405 +2729,91 @@ function RatingGrid({
         <div className="rating-axis bottom">Heart</div>
         <div className="rating-grid">{cells}</div>
       </div>
-      <div className="rating-display flex flex-col gap-1 text-center text-md">
-        <div className="font-bold opacity-75">Head {headRating}/5 · Heart {heartRating}/5</div>
+      <div className="rating-display">
+        {headRating !== null && heartRating !== null
+          ? `Head ${headRating}/5 · Heart ${heartRating}/5`
+          : "Tap a square to rate, or leave blank"}
       </div>
     </div>
   );
 }
 
-// Lightness is left to CSS (--score-lit) so the score stays legible on both papers.
-function getRatingColorVars(score: number): React.CSSProperties {
-  const hue = (score / 5) * 120;
-  const sat = 35 + (score / 5) * 25;
-  return { "--score-hue": hue, "--score-sat": `${sat}%` } as React.CSSProperties;
-}
-
-function formatRelativeDate(timestamp: number) {
-  const days = Math.floor((Date.now() - timestamp) / 86_400_000);
-  if (days <= 0) return "today";
-  if (days === 1) return "yesterday";
-  if (days < 7) return `${days} days ago`;
-  if (days < 31) return `${Math.floor(days / 7)} weeks ago`;
-  if (days < 365) return `${Math.floor(days / 30)} months ago`;
-  return `${Math.floor(days / 365)} years ago`;
-}
-
-function WishlistCard({
-  item,
-  onEdit,
-  index,
-  onToast,
-  readOnly,
-}: {
-  item: WishlistItem;
-  onEdit: () => void;
-  index: number;
-  onToast?: (message: string) => void;
-  readOnly?: boolean;
-}) {
-  const deleteItem = useMutation(api.wishlist.deleteWishlistItem).withOptimisticUpdate((store, args) => {
-    for (const query of store.getAllQueries(api.wishlist.getWishlistItems)) {
-      if (query.value) {
-        store.setQuery(api.wishlist.getWishlistItems, query.args, query.value.filter((item) => item._id !== args.id));
-      }
-    }
-    const allMedia = store.getQuery(api.mediaEntries.getAllMedia, {});
-    if (allMedia) {
-      store.setQuery(api.mediaEntries.getAllMedia, {}, allMedia.filter((item) => item._id !== args.id));
-    }
-  });
-  const promoteToCurrently = useMutation(api.currently.promoteToCurrently);
-  const [showConfirm, setShowConfirm] = useState(false);
-  const [promoting, setPromoting] = useState(false);
-
-  const typeInfo = MEDIA_TYPES.find((t) => t.value === item.type);
-
-  const handleStart = async () => {
-    setPromoting(true);
-    try {
-      await promoteToCurrently({ wishlistItemId: item._id });
-      invalidateWishlistCache();
-      invalidateCurrentlyCache();
-      onToast?.("Started.");
-    } catch (error) {
-      console.error("Failed to start:", error);
-    } finally {
-      setPromoting(false);
-    }
-  };
-
-  return (
-    <article className={`wish-sticker card-in type-${item.type}`} style={{ animationDelay: `${index * 40}ms` }}>
-      {item.posterUrl && <img src={item.posterUrl} alt="" className="diary-poster" style={{ width: "2.6rem", height: "3.7rem" }} loading="lazy" decoding="async" />}
-
-      <div className="min-w-0 flex-1">
-        <h3 className="diary-title" style={{ fontSize: "1.2rem" }}>{item.title}</h3>
-        <div className="diary-marks">
-          <span className="mark-type">{typeInfo?.icon} {typeInfo?.label}</span>
-          <span>Added {formatRelativeDate(item.dateAdded)}</span>
-        </div>
-        {item.notes && <p className="diary-notes">"{item.notes}"</p>}
-      </div>
-
-      {!readOnly && (
-        <div className="flex flex-col items-end gap-1.5 shrink-0">
-          <button className="btn btn-accent btn-sm" onClick={() => { void handleStart(); }} disabled={promoting} aria-label={`Start ${item.title}`}>
-            {Icons.play} {promoting ? "..." : "Start"}
-          </button>
-          <div className="entry-actions">
-            <button onClick={onEdit} title="Edit" aria-label={`Edit ${item.title}`}>{Icons.edit}</button>
-            <button onClick={() => setShowConfirm(true)} title="Delete" aria-label={`Delete ${item.title}`}>{Icons.trash}</button>
-          </div>
-        </div>
-      )}
-
-      {!readOnly && showConfirm && (
-        <div className="confirm-overlay">
-          <p className="margin-note">Delete?</p>
-          <div className="flex gap-2">
-            <button className="btn btn-ghost btn-sm" onClick={() => setShowConfirm(false)}>Cancel</button>
-            <button className="btn btn-danger btn-sm" onClick={() => {
-              void deleteItem({ id: item._id });
-              invalidateWishlistCache();
-              setShowConfirm(false);
-              onToast?.("Deleted.");
-            }}>Delete</button>
-          </div>
-        </div>
-      )}
-    </article>
-  );
-}
-
-function MediaEntryCard({
-  entry,
-  headWeight,
-  onEdit,
-  index,
-  onToast,
-  readOnly,
-}: {
-  entry: MediaEntry;
-  headWeight: number;
-  onEdit: () => void;
-  index: number;
-  onToast?: (message: string) => void;
-  readOnly?: boolean;
-}) {
-  const deleteEntry = useMutation(api.mediaEntries.deleteMediaEntry).withOptimisticUpdate((store, args) => {
-    for (const query of store.getAllQueries(api.mediaEntries.getMediaEntries)) {
-      if (query.value) {
-        store.setQuery(api.mediaEntries.getMediaEntries, query.args, query.value.filter((item) => item._id !== args.id));
-      }
-    }
-    const allMedia = store.getQuery(api.mediaEntries.getAllMedia, {});
-    if (allMedia) {
-      store.setQuery(api.mediaEntries.getAllMedia, {}, allMedia.filter((item) => item._id !== args.id));
-    }
-  });
-  const getGlobalRating = useAction(api.lookup.getGlobalRating);
-  const [showConfirm, setShowConfirm] = useState(false);
-  const [expanded, setExpanded] = useState(false);
-  const [globalRating, setGlobalRating] = useState<{ rating: number | null; votes: number | null; source: string } | null>(null);
-
-  const typeInfo = MEDIA_TYPES.find((t) => t.value === entry.type);
-  const formattedDate = new Date(entry.dateWatched).toLocaleDateString(undefined, {
-    month: "short", day: "numeric", year: "numeric",
-  });
-  const dayMonth = new Date(entry.dateWatched).toLocaleDateString(undefined, {
-    day: "numeric", month: "short",
-  });
-
-  const headW = headWeight / 100;
-  const heartW = 1 - headW;
-  const totalScore = entry.headRating * headW + entry.heartRating * heartW;
-
-  const handleExpand = () => {
-    const next = !expanded;
-    setExpanded(next);
-    if (next && !globalRating && (entry.type === "movie" || entry.type === "tvshow" || entry.type === "book")) {
-      getGlobalRating({ title: entry.title, type: entry.type })
-        .then((r) => setGlobalRating({ rating: r.globalRating, votes: r.globalVotes, source: r.source }))
-        .catch(() => setGlobalRating(null));
-    }
-  };
-
-  const yourAvg = ((entry.headRating + entry.heartRating) / 2);
-  const globalMatched = globalRating?.rating != null;
-  const deltaGlobal = globalMatched ? (yourAvg - globalRating.rating!) : null;
-  const gr = globalRating;
-
-  return (
-    <article
-      className={`diary-row card-in type-${entry.type} ${expanded ? "card-expanded" : ""}`}
-      style={{ animationDelay: `${index * 40}ms` }}
-      onClick={handleExpand}
-    >
-      <div className="diary-date">
-        <span>{dayMonth}</span>
-        <span className="diary-relative">{formatRelativeDate(entry.dateWatched)}</span>
-      </div>
-
-      <div className="diary-body">
-        <div className="flex justify-between items-start gap-3">
-          <div className="flex gap-3 min-w-0">
-            {entry.posterUrl && <img src={entry.posterUrl} alt="" className="diary-poster" loading="lazy" decoding="async" />}
-            <div className="min-w-0">
-              <h3 className="diary-title">{entry.title}</h3>
-              <div className="diary-marks">
-                <span className="mark-type">{typeInfo?.icon} {typeInfo?.label}</span>
-                <span className="mark-rating">Head {entry.headRating}</span>
-                <span className="mark-rating">Heart {entry.heartRating}</span>
-              </div>
-            </div>
-          </div>
-          <div className="flex items-center gap-2 shrink-0">
-            <span className="diary-score is-rated" style={getRatingColorVars(totalScore)}>{totalScore.toFixed(1)}</span>
-            {!readOnly && (
-              <div className="entry-actions" onClick={(e) => e.stopPropagation()}>
-                <button onClick={onEdit} title="Edit" aria-label={`Edit ${entry.title}`}>{Icons.edit}</button>
-                <button onClick={() => setShowConfirm(true)} title="Delete" aria-label={`Delete ${entry.title}`}>{Icons.trash}</button>
-              </div>
-            )}
-          </div>
-        </div>
-
-        {entry.notes && <p className="diary-notes">"{entry.notes}"</p>}
-
-        <div className="expanded-detail">
-          <div className="mt-3 pt-3 flex flex-col gap-2" style={{ borderTop: "var(--stitch)" }}>
-            <div className="flex gap-4 text-sm opacity-70 flex-wrap md:hidden">
-              <span>Finished {formattedDate}</span>
-              <span>Head {entry.headRating}/5</span>
-              <span>Heart {entry.heartRating}/5</span>
-            </div>
-            {gr && gr.rating != null && (
-              <div className="flex items-center gap-2 text-sm px-3 py-2 rounded" style={{ background: "var(--tape)" }}>
-                <span className="opacity-60">{gr.source}:</span>
-                <span className="font-bold">{gr.rating}/5</span>
-                {gr.votes != null && (
-                  <span className="opacity-40 text-xs">({gr.votes.toLocaleString()} votes)</span>
-                )}
-                {deltaGlobal !== null && (
-                  <span className="ml-auto margin-note">
-                    {deltaGlobal > 0 ? "+" : ""}{deltaGlobal.toFixed(1)} vs world
-                  </span>
-                )}
-              </div>
-            )}
-            {!globalMatched && expanded && (entry.type === "movie" || entry.type === "tvshow" || entry.type === "book") && (
-              <div className="margin-note text-xs">Loading…</div>
-            )}
-          </div>
-        </div>
-      </div>
-
-      {!readOnly && showConfirm && (
-        <div className="confirm-overlay" onClick={(e) => e.stopPropagation()}>
-          <p className="margin-note">Delete?</p>
-          <div className="flex gap-2">
-            <button className="btn btn-ghost btn-sm" onClick={() => setShowConfirm(false)}>Cancel</button>
-            <button className="btn btn-danger btn-sm" onClick={() => {
-              void deleteEntry({ id: entry._id });
-              invalidateCache();
-              onToast?.("Deleted.");
-            }}>Delete</button>
-          </div>
-        </div>
-      )}
-    </article>
-  );
-}
-
-function CurrentlyCard({
-  item,
-  onEdit,
-  onComplete,
-  index,
-  onToast,
-  readOnly,
-}: {
-  item: CurrentlyItem;
-  onEdit: () => void;
-  onComplete: () => void;
-  index: number;
-  onToast?: (message: string) => void;
-  readOnly?: boolean;
-}) {
-  const deleteItem = useMutation(api.currently.deleteCurrentlyItem).withOptimisticUpdate((store, args) => {
-    for (const query of store.getAllQueries(api.currently.getCurrentlyItems)) {
-      if (query.value) {
-        store.setQuery(api.currently.getCurrentlyItems, query.args, query.value.filter((item) => item._id !== args.id));
-      }
-    }
-    const allMedia = store.getQuery(api.mediaEntries.getAllMedia, {});
-    if (allMedia) {
-      store.setQuery(api.mediaEntries.getAllMedia, {}, allMedia.filter((item) => item._id !== args.id));
-    }
-  });
-  const demoteCurrently = useMutation(api.currently.demoteCurrently);
-  const [showConfirm, setShowConfirm] = useState(false);
-  const [demoting, setDemoting] = useState(false);
-
-  const typeInfo = MEDIA_TYPES.find((t) => t.value === item.type);
-
-  const isBookTracked = item.type === "book" && item.totalPages != null && item.totalPages > 0;
-  const isTVTracked = item.type === "tvshow" && item.totalEpisodes != null && item.totalEpisodes > 0;
-  const isSeasonEpisodeTracked = item.type === "tvshow" && (item.currentSeason != null || item.currentEpisode != null);
-  const displayProgress = isBookTracked
-    ? Math.min(100, Math.round((item.progress / item.totalPages!) * 100))
-    : isTVTracked
-    ? Math.min(100, Math.round((item.progress / item.totalEpisodes!) * 100))
-    : item.progress;
-  const progressLabel = isBookTracked
-    ? `${item.progress} / ${item.totalPages} pages`
-    : isSeasonEpisodeTracked
-    ? `S${item.currentSeason ?? 1} E${item.currentEpisode ?? item.progress}`
-    : isTVTracked
-    ? `E${item.progress} / ${item.totalEpisodes} eps`
-    : `${item.progress}%`;
-
-  const handleDemote = async () => {
-    setDemoting(true);
-    try {
-      await demoteCurrently({ currentlyItemId: item._id });
-      invalidateCurrentlyCache();
-      invalidateWishlistCache();
-      onToast?.("Moved to wishlist.");
-    } catch (error) {
-      console.error("Failed to move back:", error);
-    } finally {
-      setDemoting(false);
-    }
-  };
-
-  return (
-    <article className={`bookmark-slip card-in type-${item.type}`} style={{ animationDelay: `${index * 40}ms` }}>
-      <div className="bookmark-ribbon" />
-
-      <div className="flex justify-between items-start gap-3">
-        <div className="flex gap-3 min-w-0">
-          {item.posterUrl && <img src={item.posterUrl} alt="" className="diary-poster" loading="lazy" decoding="async" />}
-          <div className="min-w-0">
-            <h3 className="diary-title">{item.title}</h3>
-            <div className="diary-marks">
-              <span className="mark-type">{typeInfo?.icon} {typeInfo?.label}</span>
-              <span>Started {formatRelativeDate(item.dateStarted)}</span>
-            </div>
-          </div>
-        </div>
-        {!readOnly && (
-          <div className="entry-actions shrink-0">
-            <button onClick={onEdit} title="Edit" aria-label={`Edit ${item.title}`}>{Icons.edit}</button>
-            <button onClick={() => setShowConfirm(true)} title="Delete" aria-label={`Delete ${item.title}`}>{Icons.trash}</button>
-          </div>
-        )}
-      </div>
-
-      {!isSeasonEpisodeTracked && (
-        <div className="progress-bar mt-3">
-          <div className="progress-fill" style={{ width: `${displayProgress}%` }} />
-        </div>
-      )}
-      <div className="progress-label">
-        <span>{progressLabel}</span>
-        <span>{!isSeasonEpisodeTracked && displayProgress >= 100 ? "Finish" : ""}</span>
-      </div>
-
-      {item.notes && <p className="diary-notes">"{item.notes}"</p>}
-
-      {!readOnly && (
-        <div className="flex gap-2 mt-3">
-          <button className="btn btn-ghost btn-sm flex-1" onClick={() => { void handleDemote(); }} disabled={demoting} aria-label={`Move ${item.title} back to wishlist`}>
-            {Icons.undo} {demoting ? "..." : "Wishlist"}
-          </button>
-          <button className="btn btn-accent btn-sm flex-1" onClick={() => { onComplete(); }} aria-label={`Complete ${item.title}`}>
-            {Icons.check} Finish
-          </button>
-        </div>
-      )}
-
-      {!readOnly && showConfirm && (
-        <div className="confirm-overlay" onClick={(e) => e.stopPropagation()}>
-          <p className="margin-note">Delete?</p>
-          <div className="flex gap-2">
-            <button className="btn btn-ghost btn-sm" onClick={() => setShowConfirm(false)}>Cancel</button>
-            <button className="btn btn-danger btn-sm" onClick={() => {
-              void deleteItem({ id: item._id });
-              invalidateCurrentlyCache();
-              onToast?.("Deleted.");
-            }}>Delete</button>
-          </div>
-        </div>
-      )}
-    </article>
-  );
-}
-
 type ImportedRow =
-  | { status: "library"; title: string; type: MediaType; date: number; notes?: string; posterUrl?: string; headRating: number; heartRating: number }
-  | { status: "wishlist"; title: string; type: MediaType; date: number; notes?: string; posterUrl?: string }
-  | { status: "currently"; title: string; type: MediaType; date: number; notes?: string; posterUrl?: string; progress: number; totalPages?: number; totalEpisodes?: number; currentSeason?: number; currentEpisode?: number };
+  | {
+      status: "library";
+      title: string;
+      type: MediaType;
+      date: number;
+      creator?: string;
+      notes?: string;
+      posterUrl?: string;
+      headRating?: number;
+      heartRating?: number;
+      rating?: number;
+      ratingSystem?: RatingSystem;
+    }
+  | { status: "wishlist"; title: string; type: MediaType; date: number; creator?: string; notes?: string; posterUrl?: string }
+  | {
+      status: "currently";
+      title: string;
+      type: MediaType;
+      date: number;
+      creator?: string;
+      notes?: string;
+      posterUrl?: string;
+      progress: number;
+      totalPages?: number;
+      totalEpisodes?: number;
+      currentSeason?: number;
+      currentEpisode?: number;
+    };
 
-const csvHeaders = ["status", "title", "type", "headRating", "heartRating", "date", "notes", "posterUrl", "progress", "totalPages", "totalEpisodes", "currentSeason", "currentEpisode"] as const;
+const csvHeaders = [
+  "status",
+  "title",
+  "type",
+  "headRating",
+  "heartRating",
+  "date",
+  "notes",
+  "posterUrl",
+  "progress",
+  "totalPages",
+  "totalEpisodes",
+  "currentSeason",
+  "currentEpisode",
+  "rating",
+  "ratingSystem",
+  "creator",
+] as const;
 const requiredCsvHeaders = csvHeaders.slice(0, 11);
 
 function parseCsvRecords(text: string): string[][] {
   const records: string[][] = [];
-  let record: string[] = [], field = "", quoted = false;
+  let record: string[] = [];
+  let field = "";
+  let quoted = false;
   for (let i = 0; i < text.length; i++) {
     const char = text[i];
     if (char === '"') {
-      if (quoted && text[i + 1] === '"') { field += '"'; i++; }
-      else quoted = !quoted;
-    } else if (char === "," && !quoted) { record.push(field); field = ""; }
-    else if ((char === "\n" || char === "\r") && !quoted) {
+      if (quoted && text[i + 1] === '"') {
+        field += '"';
+        i++;
+      } else {
+        quoted = !quoted;
+      }
+    } else if (char === "," && !quoted) {
+      record.push(field);
+      field = "";
+    } else if ((char === "\n" || char === "\r") && !quoted) {
       if (char === "\r" && text[i + 1] === "\n") i++;
-      record.push(field); field = "";
+      record.push(field);
+      field = "";
       if (record.some((value) => value.trim())) records.push(record);
       record = [];
-    } else field += char;
+    } else {
+      field += char;
+    }
   }
   record.push(field);
   if (record.some((value) => value.trim())) records.push(record);
@@ -2308,19 +2826,39 @@ function parseCanonicalCsv(text: string): ImportedRow[] {
   if (!header || !requiredCsvHeaders.every((key) => header.includes(key))) {
     throw new Error("Use a Head & Heart export CSV with the canonical header.");
   }
-  const cell = (row: string[], name: typeof csvHeaders[number]) => row[header.indexOf(name)]?.trim() ?? "";
+  const cell = (row: string[], name: (typeof csvHeaders)[number]) => {
+    const idx = header.indexOf(name);
+    return idx >= 0 ? row[idx]?.trim() ?? "" : "";
+  };
   return records.flatMap((row): ImportedRow[] => {
     const status = cell(row, "status");
     const title = cell(row, "title");
     const type = cell(row, "type") as MediaType;
     const date = new Date(cell(row, "date")).getTime();
-    if (!title || !["library", "wishlist", "currently"].includes(status) || !MEDIA_TYPES.some((item) => item.value === type)) return [];
-    const common = { title, type, date: Number.isFinite(date) ? date : Date.now(), notes: cell(row, "notes") || undefined, posterUrl: cell(row, "posterUrl") || undefined };
+    if (!title || !["library", "wishlist", "currently"].includes(status) || !MEDIA_TYPES.some((item) => item.value === type)) {
+      return [];
+    }
+    const common = {
+      title,
+      type,
+      date: Number.isFinite(date) ? date : Date.now(),
+      creator: cell(row, "creator") || undefined,
+      notes: cell(row, "notes") || undefined,
+      posterUrl: cell(row, "posterUrl") || undefined,
+    };
     if (status === "library") {
-      const headRating = Number(cell(row, "headRating"));
-      const heartRating = Number(cell(row, "heartRating"));
-      if (!Number.isInteger(headRating) || !Number.isInteger(heartRating) || headRating < 0 || headRating > 5 || heartRating < 0 || heartRating > 5) return [];
-      return [{ status, ...common, headRating, heartRating }];
+      const hrRaw = cell(row, "headRating");
+      const htrRaw = cell(row, "heartRating");
+      const rRaw = cell(row, "rating");
+      const rsRaw = cell(row, "ratingSystem") as RatingSystem | "";
+      const headRating = hrRaw ? Number(hrRaw) : undefined;
+      const heartRating = htrRaw ? Number(htrRaw) : undefined;
+      const rating = rRaw ? Number(rRaw) : undefined;
+      const ratingSystem =
+        rsRaw && ["head_heart", "stars_5", "score_10", "thumbs", "none"].includes(rsRaw)
+          ? rsRaw
+          : undefined;
+      return [{ status, ...common, headRating, heartRating, rating, ratingSystem }];
     }
     if (status === "currently") {
       const number = (name: "progress" | "totalPages" | "totalEpisodes" | "currentSeason" | "currentEpisode") => {
@@ -2329,31 +2867,59 @@ function parseCanonicalCsv(text: string): ImportedRow[] {
         const value = Number(raw);
         return Number.isFinite(value) ? value : undefined;
       };
-      return [{
-        status,
-        ...common,
-        progress: number("progress") ?? 0,
-        totalPages: number("totalPages"),
-        totalEpisodes: number("totalEpisodes"),
-        currentSeason: number("currentSeason"),
-        currentEpisode: number("currentEpisode"),
-      }];
+      return [
+        {
+          status,
+          ...common,
+          progress: number("progress") ?? 0,
+          totalPages: number("totalPages"),
+          totalEpisodes: number("totalEpisodes"),
+          currentSeason: number("currentSeason"),
+          currentEpisode: number("currentEpisode"),
+        },
+      ];
     }
     return [{ status: "wishlist", ...common }];
   });
 }
 
-function ImportModal({ onClose }: { onClose: () => void }) {
+function ImportModal({
+  workspace,
+  onClose,
+  onToast,
+}: {
+  workspace: WorkspaceData | null;
+  onClose: () => void;
+  onToast: (msg: string) => void;
+}) {
   const importRows = useMutation(api.mediaImport.importMediaRows);
-  const allMedia = useQuery(api.mediaEntries.getAllMedia) as UnifiedMedia[] | undefined;
   const [rows, setRows] = useState<ImportedRow[]>([]);
   const [mode, setMode] = useState<"add" | "replace">("add");
   const [confirmedReplace, setConfirmedReplace] = useState(false);
   const [loading, setLoading] = useState(false);
   const [message, setMessage] = useState<string | null>(null);
 
-  const existing = useMemo(() => new Set((allMedia ?? []).map((item) => `${item.status}|${item.type}|${item.title.trim().toLocaleLowerCase()}`)), [allMedia]);
-  const rowsToImport = mode === "replace" ? rows : rows.filter((row) => !existing.has(`${row.status}|${row.type}|${row.title.trim().toLocaleLowerCase()}`));
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") onClose();
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [onClose]);
+
+  const existing = useMemo(() => {
+    const set = new Set<string>();
+    if (!workspace) return set;
+    workspace.library.forEach((i) => set.add(`library|${i.type}|${i.title.trim().toLocaleLowerCase()}`));
+    workspace.currently.forEach((i) => set.add(`currently|${i.type}|${i.title.trim().toLocaleLowerCase()}`));
+    workspace.wishlist.forEach((i) => set.add(`wishlist|${i.type}|${i.title.trim().toLocaleLowerCase()}`));
+    return set;
+  }, [workspace]);
+
+  const rowsToImport =
+    mode === "replace"
+      ? rows
+      : rows.filter((row) => !existing.has(`${row.status}|${row.type}|${row.title.trim().toLocaleLowerCase()}`));
 
   const handleFileUpload = (event: React.ChangeEvent<HTMLInputElement>) => {
     const file = event.target.files?.[0];
@@ -2377,11 +2943,8 @@ function ImportModal({ onClose }: { onClose: () => void }) {
     setLoading(true);
     try {
       const count = await importRows({ mode, rows: rowsToImport });
-      invalidateCache();
-      invalidateWishlistCache();
-      invalidateCurrentlyCache();
-      setMessage(`Imported ${count} item${count === 1 ? "" : "s"}.`);
-      setRows([]);
+      onToast(`Imported ${count} item${count === 1 ? "" : "s"}.`);
+      onClose();
     } catch (error) {
       setMessage(error instanceof Error ? error.message : "Import failed.");
     } finally {
@@ -2391,37 +2954,67 @@ function ImportModal({ onClose }: { onClose: () => void }) {
 
   return (
     <div className="modal-overlay" onClick={onClose}>
-      <div className="modal-content !max-w-2xl" onClick={(event) => event.stopPropagation()}>
-        <h2 className="mb-4 text-center">Import data</h2>
-        <div className="flex flex-col gap-4">
+      <div className="modal-content !max-w-xl" onClick={(event) => event.stopPropagation()}>
+        <div className="modal-header">
+          <h2>Import CSV</h2>
+          <button type="button" className="icon-close-btn" onClick={onClose} aria-label="Close">
+            {Icons.close}
+          </button>
+        </div>
+        <div className="flex flex-col gap-3">
           <label className="block">
-            <span className="block mb-1 opacity-70 text-sm">Head & Heart export CSV</span>
-            <input type="file" accept=".csv,text/csv" onChange={handleFileUpload} className="input w-full" />
+            <span className="block mb-1 opacity-70 text-xs">Head & Heart export CSV</span>
+            <input type="file" accept=".csv,text/csv" onChange={handleFileUpload} className="input w-full text-sm" />
           </label>
-          <code className="text-xs block p-2 rounded" style={{ background: "var(--tape)" }}>{csvHeaders.join(",")}</code>
           {rows.length > 0 && (
             <>
               <div className="flex gap-2">
-                <button type="button" className={`btn btn-sm ${mode === "add" ? "btn-primary" : "btn-secondary"}`} onClick={() => setMode("add")}>Add new rows</button>
-                <button type="button" className={`btn btn-sm ${mode === "replace" ? "btn-danger" : "btn-secondary"}`} onClick={() => setMode("replace")}>Replace everything</button>
+                <button
+                  type="button"
+                  className={`btn btn-sm ${mode === "add" ? "btn-primary" : "btn-ghost"}`}
+                  onClick={() => setMode("add")}
+                >
+                  Add new rows
+                </button>
+                <button
+                  type="button"
+                  className={`btn btn-sm ${mode === "replace" ? "btn-danger" : "btn-ghost"}`}
+                  onClick={() => setMode("replace")}
+                >
+                  Replace everything
+                </button>
               </div>
-              <p className="margin-note">{rows.length} rows found. {mode === "add" ? `${rows.length - rowsToImport.length} duplicates will be skipped.` : "This will erase Library, Wishlist, and Currently before restoring this file."}</p>
+              <p className="text-xs opacity-70">
+                {rows.length} rows found.{" "}
+                {mode === "add"
+                  ? `${rows.length - rowsToImport.length} duplicates will be skipped.`
+                  : "This will erase Done, In Progress, and Wishlist before restoring."}
+              </p>
               {mode === "replace" && (
-                <label className="flex gap-2 items-center text-sm">
-                  <input type="checkbox" checked={confirmedReplace} onChange={(event) => setConfirmedReplace(event.target.checked)} />
+                <label className="flex gap-2 items-center text-xs cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={confirmedReplace}
+                    onChange={(event) => setConfirmedReplace(event.target.checked)}
+                  />
                   I understand this erases all my existing media.
                 </label>
               )}
-              <div className="max-h-48 overflow-y-auto rounded text-sm" style={{ border: "var(--stitch)" }}>
-                {rows.slice(0, 50).map((row, index) => <div key={`${row.status}-${row.title}-${index}`} className="p-2 flex gap-2" style={{ borderBottom: "var(--stitch)" }}><span className={`status-badge status-${row.status}`}>{row.status}</span><strong>{row.title}</strong><span className="opacity-60 capitalize">{row.type}</span></div>)}
-              </div>
-              <button className={`btn ${mode === "replace" ? "btn-danger" : "btn-primary"}`} disabled={loading || rowsToImport.length === 0 || (mode === "replace" && !confirmedReplace)} onClick={() => void handleImport()}>
-                {loading ? "Importing…" : mode === "replace" ? "Erase and import" : `Import ${rowsToImport.length} new rows`}
+              <button
+                type="button"
+                className={`btn btn-sm ${mode === "replace" ? "btn-danger" : "btn-primary"}`}
+                disabled={loading || rowsToImport.length === 0 || (mode === "replace" && !confirmedReplace)}
+                onClick={() => void handleImport()}
+              >
+                {loading
+                  ? "Importing…"
+                  : mode === "replace"
+                  ? "Erase and import"
+                  : `Import ${rowsToImport.length} new rows`}
               </button>
             </>
           )}
-          {message && <p className="margin-note">{message}</p>}
-          <button className="btn btn-ghost" onClick={onClose}>Close</button>
+          {message && <p className="text-sm opacity-75">{message}</p>}
         </div>
       </div>
     </div>
