@@ -164,20 +164,18 @@ export default function LandingPage({
           {DEMO_ENTRIES.map((entry) => (
             <article key={entry.title} className={`journal-entry preview-entry type-${entry.type}`}>
               <div className="entry-body">
-                <div className="entry-top">
+                <div className="entry-title-row">
                   <h3 className="entry-title">{entry.title}</h3>
-                  <div className="entry-top-right">
-                    <div className="entry-badges">
-                      <span
-                        className={`status-tag ${
-                          entry.status === "Done" ? "status-tag-library" : "status-tag-currently"
-                        }`}
-                      >
-                        {entry.status}
-                      </span>
-                      {renderDemoRating(entry, previewSystem)}
-                    </div>
-                  </div>
+                  {renderDemoRating(entry, previewSystem)}
+                </div>
+                <div className="entry-controls">
+                  <span
+                    className={`status-tag ${
+                      entry.status === "Done" ? "status-tag-library" : "status-tag-currently"
+                    }`}
+                  >
+                    {entry.status}
+                  </span>
                 </div>
                 <div className="entry-meta">
                   <span className="meta-type">{entry.typeLabel}</span>

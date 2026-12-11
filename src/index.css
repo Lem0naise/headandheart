@@ -423,13 +423,24 @@ textarea:focus-visible {
 .entry-body {
   flex: 1;
   min-width: 0;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  grid-template-areas:
+    "title controls"
+    "meta meta"
+    "progress progress"
+    "note note"
+    "expanded expanded";
+  column-gap: 0.65rem;
 }
 
-.entry-top {
+.entry-title-row {
+  grid-area: title;
   display: flex;
-  align-items: flex-start;
+  align-items: baseline;
   justify-content: space-between;
   gap: 0.6rem;
+  min-width: 0;
 }
 
 .entry-title {
@@ -443,20 +454,21 @@ textarea:focus-visible {
   min-width: 0;
 }
 
-.entry-top-right {
+.entry-controls {
+  grid-area: controls;
   display: inline-flex;
   align-items: center;
-  gap: 0.4rem;
-  flex-shrink: 0;
-  margin-top: 0.05rem;
+  gap: 0.45rem;
+  justify-self: end;
+  align-self: start;
+  margin-top: 0.1rem;
+  flex-wrap: wrap;
 }
 
-.entry-badges {
-  display: inline-flex;
-  align-items: center;
-  gap: 0.4rem;
-  flex-shrink: 0;
-}
+.entry-meta { grid-area: meta; }
+.entry-progress { grid-area: progress; }
+.entry-note { grid-area: note; }
+.entry-expanded-meta { grid-area: expanded; }
 
 .card-rating {
   font-family: var(--font-hand);
@@ -1535,6 +1547,22 @@ textarea:focus-visible {
 
   .journal-page {
     padding: 0.25rem 0.9rem;
+  }
+
+  .entry-body {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-areas:
+      "title"
+      "meta"
+      "progress"
+      "note"
+      "controls"
+      "expanded";
+  }
+
+  .entry-controls {
+    justify-self: start;
+    margin-top: 0.55rem;
   }
 
   .entry-actions-bar {

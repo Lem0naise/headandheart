@@ -1516,20 +1516,22 @@ function MediaCard({
         )}
 
         <div className="entry-body">
-          {/* Row 1: Big Title (wraps cleanly) + Top-right Status/Rating & Actions */}
-          <div className="entry-top">
+          {/* Row 1: Big Title (+ rating badge if rated) */}
+          <div className="entry-title-row">
             <h3 className="entry-title">{item.title}</h3>
-            <div className="entry-top-right">
-              <div className="entry-badges">
-                {showStatusBadge && (
-                  <span className={`status-tag status-tag-${item.status}`}>
-                    {statusLabel(item.status)}
-                  </span>
-                )}
-                {renderRatingBadge()}
-              </div>
+            {renderRatingBadge()}
+          </div>
+
+          {/* Status tag & actions: top-right on desktop, below card content on mobile */}
+          {(showStatusBadge || !readOnly) && (
+            <div className="entry-controls" onClick={(e) => e.stopPropagation()}>
+              {showStatusBadge && (
+                <span className={`status-tag status-tag-${item.status}`}>
+                  {statusLabel(item.status)}
+                </span>
+              )}
               {!readOnly && (
-                <div className="entry-actions-bar" onClick={(e) => e.stopPropagation()}>
+                <div className="entry-actions-bar">
                   {wishlist && (
                     <button
                       type="button"
@@ -1572,7 +1574,7 @@ function MediaCard({
                 </div>
               )}
             </div>
-          </div>
+          )}
 
           {/* Row 2: Media Type · Creator (if set) · Date (+ Head/Heart breakdown if applicable) */}
           <div className="entry-meta">
@@ -2844,6 +2846,8 @@ type ImportedRow =
       title: string;
       type: MediaType;
       date: number;
+      wishlistedAt?: number;
+      startedAt?: number;
       creator?: string;
       notes?: string;
       posterUrl?: string;
@@ -2852,12 +2856,13 @@ type ImportedRow =
       rating?: number;
       ratingSystem?: RatingSystem;
     }
-  | { status: "wishlist"; title: string; type: MediaType; date: number; creator?: string; notes?: string; posterUrl?: string }
+  | { status: "wishlist"; title: string; type: MediaType; date: number; startedAt?: number; creator?: string; notes?: string; posterUrl?: string }
   | {
       status: "currently";
       title: string;
       type: MediaType;
       date: number;
+      wishlistedAt?: number;
       creator?: string;
       notes?: string;
       posterUrl?: string;
@@ -2885,6 +2890,8 @@ const csvHeaders = [
   "rating",
   "ratingSystem",
   "creator",
+  "wishlistedAt",
+  "startedAt",
 ] as const;
 const requiredCsvHeaders = csvHeaders.slice(0, 11);
 
@@ -2938,6 +2945,12 @@ function parseCanonicalCsv(text: string): ImportedRow[] {
     if (!title || !["library", "wishlist", "currently"].includes(status) || !MEDIA_TYPES.some((item) => item.value === type)) {
       return [];
     }
+    const parseOptDate = (name: "wishlistedAt" | "startedAt") => {
+      const raw = cell(row, name);
+      if (!raw) return undefined;
+      const t = new Date(raw).getTime();
+      return Number.isFinite(t) ? t : undefined;
+    };
     const common = {
       title,
       type,
@@ -2958,7 +2971,16 @@ function parseCanonicalCsv(text: string): ImportedRow[] {
         rsRaw && ["head_heart", "stars_5", "score_10", "thumbs", "none"].includes(rsRaw)
           ? rsRaw
           : undefined;
-      return [{ status, ...common, headRating, heartRating, rating, ratingSystem }];
+      return [{
+        status,
+        ...common,
+        wishlistedAt: parseOptDate("wishlistedAt"),
+        startedAt: parseOptDate("startedAt"),
+        headRating,
+        heartRating,
+        rating,
+        ratingSystem,
+      }];
     }
     if (status === "currently") {
       const number = (name: "progress" | "totalPages" | "totalEpisodes" | "currentSeason" | "currentEpisode") => {
@@ -2971,6 +2993,7 @@ function parseCanonicalCsv(text: string): ImportedRow[] {
         {
           status,
           ...common,
+          wishlistedAt: parseOptDate("wishlistedAt"),
           progress: number("progress") ?? 0,
           totalPages: number("totalPages"),
           totalEpisodes: number("totalEpisodes"),
@@ -2979,7 +3002,7 @@ function parseCanonicalCsv(text: string): ImportedRow[] {
         },
       ];
     }
-    return [{ status: "wishlist", ...common }];
+    return [{ status: "wishlist", ...common, startedAt: parseOptDate("startedAt") }];
   });
 }
 

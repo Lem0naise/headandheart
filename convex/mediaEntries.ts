@@ -271,21 +271,30 @@ export const moveItemStatus = mutation({
         if (!userId) throw new Error("Not authenticated");
         if (args.fromStatus === args.toStatus) throw new Error("Source and destination status must differ");
 
-        // Verify ownership and delete source record
+        // Verify ownership, capture lifecycle timestamps, and delete source record
+        let preservedWishlistedAt: number | undefined;
+        let preservedStartedAt: number | undefined;
+
         if (args.fromStatus === "library") {
             if (!args.libraryId) throw new Error("Missing libraryId");
             const existing = await ctx.db.get("mediaEntries", args.libraryId);
             if (!existing || existing.userId !== userId) throw new Error("Not authorized");
+            preservedWishlistedAt = existing.wishlistedAt;
+            preservedStartedAt = existing.startedAt;
             await ctx.db.delete("mediaEntries", args.libraryId);
         } else if (args.fromStatus === "currently") {
             if (!args.currentlyId) throw new Error("Missing currentlyId");
             const existing = await ctx.db.get("currentlyItems", args.currentlyId);
             if (!existing || existing.userId !== userId) throw new Error("Not authorized");
+            preservedWishlistedAt = existing.wishlistedAt;
+            preservedStartedAt = existing.dateStarted;
             await ctx.db.delete("currentlyItems", args.currentlyId);
         } else {
             if (!args.wishlistId) throw new Error("Missing wishlistId");
             const existing = await ctx.db.get("wishlistItems", args.wishlistId);
             if (!existing || existing.userId !== userId) throw new Error("Not authorized");
+            preservedWishlistedAt = existing.dateAdded;
+            preservedStartedAt = existing.startedAt;
             await ctx.db.delete("wishlistItems", args.wishlistId);
         }
 
@@ -297,6 +306,8 @@ export const moveItemStatus = mutation({
                 title: args.title,
                 type: args.type,
                 dateWatched: args.date,
+                wishlistedAt: preservedWishlistedAt,
+                startedAt: preservedStartedAt,
                 creator: args.creator,
                 notes: args.notes,
                 posterUrl: args.posterUrl,
@@ -311,6 +322,7 @@ export const moveItemStatus = mutation({
                 title: args.title,
                 type: args.type,
                 dateStarted: args.date,
+                wishlistedAt: preservedWishlistedAt,
                 progress: args.progress ?? 0,
                 creator: args.creator,
                 notes: args.notes,
@@ -325,7 +337,8 @@ export const moveItemStatus = mutation({
                 userId,
                 title: args.title,
                 type: args.type,
-                dateAdded: args.date,
+                dateAdded: preservedWishlistedAt ?? args.date,
+                startedAt: preservedStartedAt,
                 creator: args.creator,
                 notes: args.notes,
                 posterUrl: args.posterUrl,
