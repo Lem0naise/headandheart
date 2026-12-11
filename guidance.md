@@ -15,12 +15,20 @@ npx convex codegen   # regenerate generated Convex types after backend/schema ed
 
 ```text
 src/
-  App.tsx          # App shell, unified workspace query/cache, MediaCard, unified MediaModal, SettingsModal
+  App.tsx          # App shell, unified workspace query/cache, routing (/ and /about), MediaCard, MediaModal, SettingsModal
+  LandingPage.tsx  # Lazy-loaded public landing page with interactive rating-system preview
+  AboutPage.tsx    # Lazy-loaded About & FAQ page (/about)
   Stats.tsx        # Lazy-loaded journal & rating analysis
   ExportModal.tsx  # Lazy-loaded CSV export modal
   types.ts         # Shared frontend models, RatingSystem, UnifiedMedia, getNormalizedScore
-  index.css        # Pocket-journal design tokens (Patrick Hand + DM Sans), responsive layout
+  index.css        # Pocket-journal design tokens (Patrick Hand), responsive layout
   main.tsx         # React root and Convex provider
+about/
+  index.html       # Static HTML entry for /about with dedicated SEO metadata & FAQPage JSON-LD
+public/
+  robots.txt       # Crawler rules + sitemap pointer
+  sitemap.xml      # Canonical URLs (/ and /about)
+  og-image.jpg     # Open Graph / Twitter social preview card
 convex/
   schema.ts        # Database schema (userSettings, mediaEntries, currentlyItems, wishlistItems)
   users.ts         # Auth user ID + getUserSettings / updateUserSettings

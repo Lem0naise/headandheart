@@ -6,13 +6,58 @@
   <link rel="icon"
     href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>💖</text></svg>" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Head &amp; Heart — Pocket Media Journal for Movies, Books, TV &amp; Games</title>
   <meta name="description"
-    content="Your pocket media journal for movies, books, TV shows, and games." />
+    content="One quiet pocket journal for everything you watch, read, and play. Track movies, books, TV shows, video games, and board games with flexible ratings or notes only." />
+  <link rel="canonical" href="https://headandheart.app/" />
+
+  <!-- Open Graph -->
+  <meta property="og:type" content="website" />
+  <meta property="og:site_name" content="Head &amp; Heart" />
+  <meta property="og:url" content="https://headandheart.app/" />
+  <meta property="og:title" content="Head &amp; Heart — Pocket Media Journal for Movies, Books, TV &amp; Games" />
+  <meta property="og:description"
+    content="Track movies, books, TV shows, video games, and board games in one quiet timeline. Rate with Head &amp; Heart 2D, 5 stars, /10, thumbs, or notes only." />
+  <meta property="og:image" content="https://headandheart.app/og-image.jpg" />
+
+  <!-- Twitter Card -->
+  <meta name="twitter:card" content="summary_large_image" />
+  <meta name="twitter:title" content="Head &amp; Heart — Pocket Media Journal" />
+  <meta name="twitter:description"
+    content="One quiet pocket journal for movies, books, TV shows, video games, and board games. Free, private, and exportable." />
+  <meta name="twitter:image" content="https://headandheart.app/og-image.jpg" />
+
+  <!-- Fonts -->
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link
     href="https://fonts.googleapis.com/css2?family=Patrick+Hand&display=swap"
     rel="stylesheet" />
+
+  <!-- Structured Data -->
+  <script type="application/ld+json">
+    {
+      "@context": "https://schema.org",
+      "@type": "WebApplication",
+      "name": "Head & Heart",
+      "url": "https://headandheart.app/",
+      "description": "A minimalist pocket media journal for tracking movies, books, TV shows, video games, and board games with customizable optional ratings.",
+      "applicationCategory": "LifestyleApplication",
+      "operatingSystem": "Web",
+      "offers": {
+        "@type": "Offer",
+        "price": "0",
+        "priceCurrency": "USD"
+      },
+      "author": {
+        "@type": "Person",
+        "name": "Indigo",
+        "url": "https://indigo.spot"
+      }
+    }
+  </script>
+
+  <!-- Pre-paint theme initialization -->
   <script>
     (function () {
       try {
@@ -24,11 +69,17 @@
       } catch (e) {}
     })();
   </script>
-  <title>HeadandHeart — Pocket Media Journal</title>
 </head>
 
 <body>
   <div id="root"></div>
+  <noscript>
+    <main style="max-width:42rem;margin:2rem auto;padding:1rem;font-family:sans-serif;line-height:1.6;">
+      <h1>Head &amp; Heart — Pocket Media Journal</h1>
+      <p>Track movies, books, TV shows, video games, and board games in one quiet, private timeline. Choose your own rating system (Head &amp; Heart 2D, 5 stars, out of 10, thumbs, or notes only) and export your data anytime.</p>
+      <p><a href="/about">About Head &amp; Heart</a></p>
+    </main>
+  </noscript>
   <script type="module" src="/src/main.tsx"></script>
 </body>
 

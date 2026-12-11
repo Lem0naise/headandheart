@@ -1,0 +1,123 @@
+<!doctype html>
+<html lang="en">
+
+<head>
+  <meta charset="UTF-8" />
+  <link rel="icon"
+    href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>💖</text></svg>" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>About Head &amp; Heart — A Quiet Pocket Media Journal</title>
+  <meta name="description"
+    content="Why Head &amp; Heart exists: a private, minimalist pocket media journal built by Indigo for tracking movies, books, TV shows, and games in one place." />
+  <link rel="canonical" href="https://headandheart.app/about" />
+
+  <!-- Open Graph -->
+  <meta property="og:type" content="website" />
+  <meta property="og:site_name" content="Head &amp; Heart" />
+  <meta property="og:url" content="https://headandheart.app/about" />
+  <meta property="og:title" content="About Head &amp; Heart — A Quiet Pocket Media Journal" />
+  <meta property="og:description"
+    content="The philosophy behind Head &amp; Heart, how flexible ratings and CSV data ownership work, and a note from its maker, Indigo." />
+  <meta property="og:image" content="https://headandheart.app/og-image.jpg" />
+
+  <!-- Twitter Card -->
+  <meta name="twitter:card" content="summary_large_image" />
+  <meta name="twitter:title" content="About Head &amp; Heart" />
+  <meta name="twitter:description"
+    content="A quiet pocket journal for movies, books, TV shows, video games, and board games. Built by Indigo." />
+  <meta name="twitter:image" content="https://headandheart.app/og-image.jpg" />
+
+  <!-- Fonts -->
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link
+    href="https://fonts.googleapis.com/css2?family=Patrick+Hand&display=swap"
+    rel="stylesheet" />
+
+  <!-- Structured Data (AboutPage + FAQPage) -->
+  <script type="application/ld+json">
+    {
+      "@context": "https://schema.org",
+      "@graph": [
+        {
+          "@type": "AboutPage",
+          "name": "About Head & Heart",
+          "url": "https://headandheart.app/about",
+          "description": "The story and philosophy behind Head & Heart, a minimalist cross-media pocket journal built by Indigo."
+        },
+        {
+          "@type": "FAQPage",
+          "mainEntity": [
+            {
+              "@type": "Question",
+              "name": "Is Head & Heart free?",
+              "acceptedAnswer": {
+                "@type": "Answer",
+                "text": "Yes. Head & Heart is free to use with no ads, no paywalled stats, and no social noise."
+              }
+            },
+            {
+              "@type": "Question",
+              "name": "What media types can I track?",
+              "acceptedAnswer": {
+                "@type": "Answer",
+                "text": "You can track movies, books, TV shows, video games, and board games in a single timeline across Done, In Progress, and Wishlist."
+              }
+            },
+            {
+              "@type": "Question",
+              "name": "Do I have to use the 2D Head & Heart rating grid?",
+              "acceptedAnswer": {
+                "@type": "Answer",
+                "text": "No. You can choose Head & Heart (2D), 5 Stars, Out of 10, Thumbs up/down, or Notes only in Settings or during sign-up, and rating is always optional on every entry."
+              }
+            },
+            {
+              "@type": "Question",
+              "name": "Can I export my data?",
+              "acceptedAnswer": {
+                "@type": "Answer",
+                "text": "Yes. You can export your entire journal (or any status or media type) to a standard CSV file at any time, and re-import it later."
+              }
+            },
+            {
+              "@type": "Question",
+              "name": "Is my journal public or private?",
+              "acceptedAnswer": {
+                "@type": "Answer",
+                "text": "Completely private. Your entries, notes, and ratings are only visible to you — there are no public feeds or follower counts."
+              }
+            }
+          ]
+        }
+      ]
+    }
+  </script>
+
+  <!-- Pre-paint theme initialization -->
+  <script>
+    (function () {
+      try {
+        var saved = localStorage.getItem("headandheart_theme");
+        var theme = saved === "light" || saved === "dark"
+          ? saved
+          : (window.matchMedia("(prefers-color-scheme: light)").matches ? "light" : "dark");
+        document.documentElement.dataset.theme = theme;
+      } catch (e) {}
+    })();
+  </script>
+</head>
+
+<body>
+  <div id="root"></div>
+  <noscript>
+    <main style="max-width:42rem;margin:2rem auto;padding:1rem;font-family:sans-serif;line-height:1.6;">
+      <h1>About Head &amp; Heart</h1>
+      <p>Head &amp; Heart is a quiet pocket media journal built by Indigo for tracking movies, books, TV shows, video games, and board games in one place.</p>
+      <p><a href="/">Back to Head &amp; Heart</a> · <a href="https://indigo.spot">Indigo's Site</a></p>
+    </main>
+  </noscript>
+  <script type="module" src="/src/main.tsx"></script>
+</body>
+
+</html>

@@ -35,6 +35,14 @@ import {
 
 const StatsView = lazy(() => import("./Stats"));
 const ExportModal = lazy(() => import("./ExportModal"));
+const LandingPage = lazy(() => import("./LandingPage"));
+const AboutPage = lazy(() => import("./AboutPage"));
+
+type RoutePath = "/" | "/about";
+
+function readRoutePath(): RoutePath {
+  return window.location.pathname.replace(/\/+$/, "") === "/about" ? "/about" : "/";
+}
 
 const WORKSPACE_CACHE_KEY = "headandheart_workspace_v3";
 const PENDING_RATING_SYSTEM_KEY = "headandheart_pending_rating_system";
@@ -375,11 +383,34 @@ class ViewErrorBoundary extends Component<{ children: ReactNode }, { failed: boo
 
 export default function App() {
   const { isLoading: authLoading, isAuthenticated } = useConvexAuth();
+  const [route, setRoute] = useState<RoutePath>(() => readRoutePath());
   const [view, setView] = useState<View>("home");
   const [statusFilter, setStatusFilter] = useState<StatusFilter>("all");
   const [searchQuery, setSearchQuery] = useState("");
   const [theme, toggleTheme] = useTheme();
   const deferredSearchQuery = useDeferredValue(searchQuery);
+
+  const navigate = useCallback((path: RoutePath) => {
+    if (window.location.pathname.replace(/\/+$/, "") !== (path === "/" ? "" : path)) {
+      window.history.pushState({}, "", path);
+    }
+    setRoute(path);
+    if (path === "/") setView("home");
+    window.scrollTo({ top: 0, behavior: "instant" });
+  }, []);
+
+  useEffect(() => {
+    const onPopState = () => setRoute(readRoutePath());
+    window.addEventListener("popstate", onPopState);
+    return () => window.removeEventListener("popstate", onPopState);
+  }, []);
+
+  useEffect(() => {
+    document.title =
+      route === "/about"
+        ? "About Head & Heart — A Quiet Pocket Media Journal"
+        : "Head & Heart — Pocket Media Journal for Movies, Books, TV & Games";
+  }, [route]);
 
   const [cachedWorkspace, setCachedWorkspaceState] = useState<WorkspaceData | null>(() =>
     getCachedWorkspace()
@@ -445,15 +476,21 @@ export default function App() {
 
   const handleOpenAdd = useCallback(() => {
     if (isReadOnly) return;
+    if (route !== "/") navigate("/");
     setView("home");
     setShowAddModal(true);
-  }, [isReadOnly]);
+  }, [isReadOnly, route, navigate]);
 
   return (
     <>
       <Header
+        route={route}
+        onNavigate={navigate}
         currentView={view}
-        onViewChange={setView}
+        onViewChange={(v) => {
+          if (route !== "/") navigate("/");
+          setView(v);
+        }}
         searchQuery={searchQuery}
         onSearchChange={setSearchQuery}
         theme={theme}
@@ -467,51 +504,77 @@ export default function App() {
       />
 
       <main className="app-main">
-        {showFirstTimeLoading && (
-          <div className="collection-content">
-            <LoadingSkeleton />
-          </div>
-        )}
+        {route === "/about" ? (
+          <ViewErrorBoundary>
+            <Suspense fallback={<div className="collection-content"><LoadingSkeleton /></div>}>
+              <AboutPage
+                isAuthenticated={hasWorkspaceShell}
+                onNavigate={navigate}
+                theme={theme}
+                onThemeToggle={toggleTheme}
+              />
+            </Suspense>
+          </ViewErrorBoundary>
+        ) : (
+          <>
+            {showFirstTimeLoading && (
+              <div className="collection-content">
+                <LoadingSkeleton />
+              </div>
+            )}
 
-        {hasWorkspaceShell && (
-          view === "home" ? (
-            <Content
-              workspace={workspace}
-              statusFilter={statusFilter}
-              onStatusFilterChange={setStatusFilter}
-              searchQuery={deferredSearchQuery}
-              onSearchChange={setSearchQuery}
-              ratingSystem={ratingSystem}
-              readOnly={isReadOnly}
-              showAddModal={showAddModal}
-              onOpenAddModal={() => setShowAddModal(true)}
-              onCloseAddModal={() => setShowAddModal(false)}
-              onToast={setToast}
-            />
-          ) : (
-            <div className="collection-content">
+            {hasWorkspaceShell && (
+              view === "home" ? (
+                <Content
+                  workspace={workspace}
+                  statusFilter={statusFilter}
+                  onStatusFilterChange={setStatusFilter}
+                  searchQuery={deferredSearchQuery}
+                  onSearchChange={setSearchQuery}
+                  ratingSystem={ratingSystem}
+                  readOnly={isReadOnly}
+                  showAddModal={showAddModal}
+                  onOpenAddModal={() => setShowAddModal(true)}
+                  onCloseAddModal={() => setShowAddModal(false)}
+                  onToast={setToast}
+                />
+              ) : (
+                <div className="collection-content">
+                  <ViewErrorBoundary>
+                    <Suspense fallback={<StatsLoadingSkeleton />}>
+                      {workspace ? (
+                        <StatsView
+                          entries={workspace.library}
+                          ratingSystem={ratingSystem}
+                          onBack={() => setView("home")}
+                        />
+                      ) : (
+                        <StatsLoadingSkeleton />
+                      )}
+                    </Suspense>
+                  </ViewErrorBoundary>
+                </div>
+              )
+            )}
+
+            {showWelcome && (
               <ViewErrorBoundary>
-                <Suspense fallback={<StatsLoadingSkeleton />}>
-                  {workspace ? (
-                    <StatsView
-                      entries={workspace.library}
-                      ratingSystem={ratingSystem}
-                      onBack={() => setView("home")}
-                    />
-                  ) : (
-                    <StatsLoadingSkeleton />
-                  )}
+                <Suspense fallback={<div className="collection-content"><LoadingSkeleton /></div>}>
+                  <LandingPage
+                    authCard={<SignInForm />}
+                    onNavigate={navigate}
+                    theme={theme}
+                    onThemeToggle={toggleTheme}
+                  />
                 </Suspense>
               </ViewErrorBoundary>
-            </div>
-          )
+            )}
+          </>
         )}
-
-        {showWelcome && <WelcomeSection />}
       </main>
 
       {/* Mobile bottom bar sits outside sticky <header> to prevent fixed-positioning glitches */}
-      {hasWorkspaceShell && (
+      {hasWorkspaceShell && route === "/" && (
         <nav className="mobile-bottom-nav md:hidden" aria-label="Primary navigation">
           <button
             className={view === "home" ? "active" : ""}
@@ -581,6 +644,8 @@ export default function App() {
 }
 
 function Header({
+  route,
+  onNavigate,
   currentView,
   onViewChange,
   searchQuery,
@@ -594,6 +659,8 @@ function Header({
   onOpenImport,
   onOpenExport,
 }: {
+  route: RoutePath;
+  onNavigate: (path: RoutePath) => void;
   currentView: View;
   onViewChange: (v: View) => void;
   searchQuery: string;
@@ -642,7 +709,7 @@ function Header({
           <span>HeadandHeart</span>
         </button>
 
-        {isEffectivelyAuthenticated && currentView === "home" && (
+        {isEffectivelyAuthenticated && route === "/" && currentView === "home" && (
           <div className="header-search hidden md:flex">
             <span className="search-icon" aria-hidden="true">{Icons.search}</span>
             <input
@@ -663,6 +730,45 @@ function Header({
               </button>
             )}
           </div>
+        )}
+
+        {!isEffectivelyAuthenticated && (
+          <nav className="header-actions" aria-label="Public navigation">
+            <a
+              href="/about"
+              className={`header-nav-link ${route === "/about" ? "active" : ""}`}
+              onClick={(e) => {
+                e.preventDefault();
+                onNavigate("/about");
+              }}
+            >
+              About
+            </a>
+            <button
+              type="button"
+              className="menu-btn"
+              aria-label={theme === "light" ? "Switch to dark mode" : "Switch to light mode"}
+              onClick={onThemeToggle}
+            >
+              <span aria-hidden="true">{theme === "light" ? "☾" : "☀"}</span>
+            </button>
+            <button
+              type="button"
+              className="btn btn-primary btn-sm"
+              onClick={() => {
+                if (route !== "/") {
+                  onNavigate("/");
+                  setTimeout(() => {
+                    document.getElementById("auth-card")?.scrollIntoView({ behavior: "smooth", block: "center" });
+                  }, 120);
+                } else {
+                  document.getElementById("auth-card")?.scrollIntoView({ behavior: "smooth", block: "center" });
+                }
+              }}
+            >
+              Sign in
+            </button>
+          </nav>
         )}
 
         {isEffectivelyAuthenticated && (
@@ -721,6 +827,14 @@ function Header({
                   <button
                     type="button"
                     className="dropdown-item"
+                    onClick={() => { onNavigate("/about"); setMenuOpen(false); }}
+                  >
+                    <span className="dropdown-glyph" aria-hidden="true">?</span>
+                    <span>About</span>
+                  </button>
+                  <button
+                    type="button"
+                    className="dropdown-item"
                     onClick={() => { onThemeToggle(); setMenuOpen(false); }}
                   >
                     <span className="dropdown-glyph" aria-hidden="true">
@@ -772,7 +886,7 @@ function Header({
       </div>
 
       {/* Mobile Search Bar */}
-      {isEffectivelyAuthenticated && currentView === "home" && (
+      {isEffectivelyAuthenticated && route === "/" && currentView === "home" && (
         <div className="header-search header-search-mobile flex md:hidden">
           <span className="search-icon" aria-hidden="true">{Icons.search}</span>
           <input
@@ -795,20 +909,6 @@ function Header({
         </div>
       )}
     </header>
-  );
-}
-
-function WelcomeSection() {
-  return (
-    <div className="welcome-wrap">
-      <div className="text-center max-w-md">
-        <h1 className="welcome-title">HeadandHeart</h1>
-        <p className="margin-note text-lg">
-          A pocket journal for what you watch, read, and play.
-        </p>
-      </div>
-      <SignInForm />
-    </div>
   );
 }
 
