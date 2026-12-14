@@ -105,7 +105,65 @@ export const getUserSettings = query({
       avatarUrl,
       profileShowcase: existing?.profileShowcase ?? ("all" as const),
       profileVisibility: existing?.profileVisibility ?? DEFAULT_PROFILE_VISIBILITY,
+      yearlyGoals: existing?.yearlyGoals ?? [],
     };
+  },
+});
+
+const yearlyGoalValidator = v.object({
+  year: v.number(),
+  target: v.number(),
+  type: v.optional(
+    v.union(
+      v.literal("movie"),
+      v.literal("book"),
+      v.literal("tvshow"),
+      v.literal("videogame"),
+      v.literal("boardgame")
+    )
+  ),
+});
+
+/** Saves the current user's optional yearly goals (e.g. "24 books in 2026" or "50 total in 2026"). */
+export const updateYearlyGoals = mutation({
+  args: {
+    yearlyGoals: v.array(yearlyGoalValidator),
+  },
+  handler: async (ctx, args) => {
+    const userId = await getAuthUserId(ctx);
+    if (!userId) throw new Error("Not authenticated");
+
+    const seen = new Set<string>();
+    const cleaned = [];
+    for (const g of args.yearlyGoals) {
+      if (!Number.isInteger(g.year) || g.year < 1990 || g.year > 2100) {
+        throw new ConvexError("Goal year must be between 1990 and 2100.");
+      }
+      if (!Number.isInteger(g.target) || g.target < 1 || g.target > 9999) {
+        throw new ConvexError("Goal target must be between 1 and 9999.");
+      }
+      const key = `${g.year}|${g.type ?? "all"}`;
+      if (seen.has(key)) continue;
+      seen.add(key);
+      cleaned.push({ year: g.year, target: g.target, type: g.type });
+      if (cleaned.length >= 24) break;
+    }
+
+    const existing = await ctx.db
+      .query("userSettings")
+      .withIndex("by_user", (q) => q.eq("userId", userId))
+      .first();
+    if (existing) {
+      await ctx.db.patch("userSettings", existing._id, {
+        yearlyGoals: cleaned.length > 0 ? cleaned : undefined,
+      });
+    } else {
+      await ctx.db.insert("userSettings", {
+        userId,
+        ratingSystem: "head_heart",
+        yearlyGoals: cleaned.length > 0 ? cleaned : undefined,
+      });
+    }
   },
 });
 
@@ -618,6 +676,11 @@ export const getPublicProfile = query({
           posterUrl: e.posterUrl,
           notes: shareNotes ? e.notes : undefined,
           isFavorite: visibility.showTopMovies ? e.isFavorite : undefined,
+          tags: e.tags,
+          relogs: e.relogs?.map((r) => ({
+            ...r,
+            notes: shareNotes ? r.notes : undefined,
+          })),
         }))
       : [];
 

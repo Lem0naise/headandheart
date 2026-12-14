@@ -10,6 +10,14 @@ const ratingSystemValidator = v.union(
     v.literal("none")
 );
 
+const mediaTypeValidator = v.union(
+    v.literal("movie"),
+    v.literal("book"),
+    v.literal("tvshow"),
+    v.literal("videogame"),
+    v.literal("boardgame")
+);
+
 const profilePrivacyValidator = v.union(
     v.literal("private"),
     v.literal("friends"),
@@ -39,13 +47,29 @@ const profileShowcaseValidator = v.union(
     v.literal("boardgame")
 );
 
+const relogValidator = v.object({
+    id: v.string(),
+    date: v.number(),
+    headRating: v.optional(v.number()),
+    heartRating: v.optional(v.number()),
+    rating: v.optional(v.number()),
+    ratingSystem: v.optional(ratingSystemValidator),
+    notes: v.optional(v.string()),
+});
+
+const yearlyGoalValidator = v.object({
+    year: v.number(),
+    target: v.number(),
+    type: v.optional(mediaTypeValidator),
+});
+
 // The schema is normally optional, but Convex Auth
 // requires indexes defined on `authTables`.
 // The schema provides more precise TypeScript types.
 export default defineSchema({
     ...authTables,
 
-    // User preferences (rating system, theme, profile)
+    // User preferences (rating system, theme, profile, goals)
     userSettings: defineTable({
         userId: v.id("users"),
         ratingSystem: ratingSystemValidator,
@@ -69,6 +93,7 @@ export default defineSchema({
                 showHeatmapAndScatter: v.boolean(),
             })
         ),
+        yearlyGoals: v.optional(v.array(yearlyGoalValidator)),
     })
         .index("by_user", ["userId"])
         .index("by_username", ["username"])
@@ -89,28 +114,24 @@ export default defineSchema({
         .index("by_addressee", ["addresseeId"])
         .index("by_pair", ["requesterId", "addresseeId"]),
 
-    // Media entries for rating movies, books, TV shows, video games, board games
+    // Media entries for finished movies, books, TV shows, video games, board games
     mediaEntries: defineTable({
         userId: v.id("users"),
         title: v.string(),
-        type: v.union(
-            v.literal("movie"),
-            v.literal("book"),
-            v.literal("tvshow"),
-            v.literal("videogame"),
-            v.literal("boardgame")
-        ),
+        type: mediaTypeValidator,
         headRating: v.optional(v.number()), // 0-5 intellectual satisfaction
         heartRating: v.optional(v.number()), // 0-5 emotional satisfaction
         rating: v.optional(v.number()), // single-axis rating (stars_5: 1-5, score_10: 1-10, thumbs: 0|1)
         ratingSystem: v.optional(ratingSystemValidator), // scale used for this entry
-        dateWatched: v.number(), // timestamp (finishedAt)
+        dateWatched: v.number(), // timestamp (most recent finishedAt)
         wishlistedAt: v.optional(v.number()), // when first added to wishlist
         startedAt: v.optional(v.number()), // when moved to in progress
         creator: v.optional(v.string()), // director, author, creator, etc.
         notes: v.optional(v.string()),
         posterUrl: v.optional(v.string()),
         isFavorite: v.optional(v.boolean()),
+        tags: v.optional(v.array(v.string())),
+        relogs: v.optional(v.array(relogValidator)),
     })
         .index("by_user", ["userId"])
         .index("by_user_and_type", ["userId", "type"]),
@@ -119,18 +140,13 @@ export default defineSchema({
     wishlistItems: defineTable({
         userId: v.id("users"),
         title: v.string(),
-        type: v.union(
-            v.literal("movie"),
-            v.literal("book"),
-            v.literal("tvshow"),
-            v.literal("videogame"),
-            v.literal("boardgame")
-        ),
+        type: mediaTypeValidator,
         dateAdded: v.number(), // timestamp (wishlistedAt)
         startedAt: v.optional(v.number()), // preserved if previously in progress
         creator: v.optional(v.string()),
         notes: v.optional(v.string()),
         posterUrl: v.optional(v.string()),
+        tags: v.optional(v.array(v.string())),
     })
         .index("by_user", ["userId"])
         .index("by_user_and_type", ["userId", "type"]),
@@ -139,24 +155,70 @@ export default defineSchema({
     currentlyItems: defineTable({
         userId: v.id("users"),
         title: v.string(),
-        type: v.union(
-            v.literal("movie"),
-            v.literal("book"),
-            v.literal("tvshow"),
-            v.literal("videogame"),
-            v.literal("boardgame")
-        ),
+        type: mediaTypeValidator,
         dateStarted: v.number(), // timestamp (startedAt)
         wishlistedAt: v.optional(v.number()), // preserved if promoted from wishlist
         progress: v.number(), // 0-100 percentage, or current page/episode when tracked
         creator: v.optional(v.string()),
         notes: v.optional(v.string()),
-        totalPages: v.optional(v.number()), // for books: total page count
-        totalEpisodes: v.optional(v.number()), // for TV shows: total episode count
-        currentSeason: v.optional(v.number()), // for TV shows: current season
-        currentEpisode: v.optional(v.number()), // for TV shows: current episode
+        totalPages: v.optional(v.number()), // For books: total page count
+        totalEpisodes: v.optional(v.number()), // For TV shows: total episode count
+        currentSeason: v.optional(v.number()), // For TV shows: current season (S2E5 mode)
+        currentEpisode: v.optional(v.number()), // For TV shows: current episode in season
         posterUrl: v.optional(v.string()),
+        tags: v.optional(v.array(v.string())),
     })
         .index("by_user", ["userId"])
         .index("by_user_and_type", ["userId", "type"]),
+
+    // Did Not Finish (dropped) items — kept separate from Finished so stats stay clean
+    dnfItems: defineTable({
+        userId: v.id("users"),
+        title: v.string(),
+        type: mediaTypeValidator,
+        dateDropped: v.number(), // timestamp when marked DNF
+        startedAt: v.optional(v.number()),
+        wishlistedAt: v.optional(v.number()),
+        progress: v.optional(v.number()),
+        totalPages: v.optional(v.number()),
+        totalEpisodes: v.optional(v.number()),
+        currentSeason: v.optional(v.number()),
+        currentEpisode: v.optional(v.number()),
+        creator: v.optional(v.string()),
+        notes: v.optional(v.string()),
+        reason: v.optional(v.string()),
+        posterUrl: v.optional(v.string()),
+        tags: v.optional(v.array(v.string())),
+    })
+        .index("by_user", ["userId"])
+        .index("by_user_and_type", ["userId", "type"]),
+
+    // Custom cross-media lists / collections
+    lists: defineTable({
+        userId: v.id("users"),
+        name: v.string(),
+        description: v.optional(v.string()),
+        isRanked: v.boolean(),
+        createdAt: v.number(),
+        updatedAt: v.number(),
+    }).index("by_user", ["userId"]),
+
+    // Membership rows linking journal items into custom lists
+    listItems: defineTable({
+        userId: v.id("users"),
+        listId: v.id("lists"),
+        itemStatus: v.union(
+            v.literal("library"),
+            v.literal("currently"),
+            v.literal("wishlist"),
+            v.literal("dnf")
+        ),
+        itemId: v.string(),
+        position: v.number(),
+        note: v.optional(v.string()),
+        addedAt: v.number(),
+    })
+        .index("by_user", ["userId"])
+        .index("by_list", ["listId"])
+        .index("by_user_and_item", ["userId", "itemId"]),
 });

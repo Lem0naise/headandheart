@@ -25,8 +25,11 @@ import {
 import {
   COLOR_THEMES,
   getNormalizedScore,
+  normalizeTag,
+  reexperienceVerb,
   resizeAvatarFile,
   type ColorThemeId,
+  type MediaEntry,
   type MediaType,
   type CurrentlyItem,
   type SortOption,
@@ -47,6 +50,8 @@ import {
 } from "./importers";
 
 const StatsView = lazy(() => import("./Stats"));
+const WrappedView = lazy(() => import("./WrappedView"));
+const ListsPage = lazy(() => import("./ListsPage"));
 const ProfilePage = lazy(() => import("./ProfilePage"));
 const FriendsPage = lazy(() => import("./FriendsPage"));
 const ExportModal = lazy(() => import("./ExportModal"));
@@ -262,6 +267,30 @@ const Icons = {
       <path d="M16 3.13a4 4 0 0 1 0 7.75" />
     </svg>
   ),
+  list: (
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+      <line x1="8" y1="6" x2="21" y2="6" />
+      <line x1="8" y1="12" x2="21" y2="12" />
+      <line x1="8" y1="18" x2="21" y2="18" />
+      <line x1="3" y1="6" x2="3.01" y2="6" />
+      <line x1="3" y1="12" x2="3.01" y2="12" />
+      <line x1="3" y1="18" x2="3.01" y2="18" />
+    </svg>
+  ),
+  sparkles: (
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+      <path d="M12 3l1.8 5.2L19 10l-5.2 1.8L12 17l-1.8-5.2L5 10l5.2-1.8L12 3z" />
+      <path d="M19 16l.9 2.1L22 19l-2.1.9L19 22l-.9-2.1L16 19l2.1-.9L19 16z" />
+    </svg>
+  ),
+  repeat: (
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+      <polyline points="17 1 21 5 17 9" />
+      <path d="M3 11V9a4 4 0 0 1 4-4h14" />
+      <polyline points="7 23 3 19 7 15" />
+      <path d="M21 13v2a4 4 0 0 1-4 4H3" />
+    </svg>
+  ),
 };
 
 const MEDIA_TYPES: { value: MediaType; label: string; icon: JSX.Element }[] = [
@@ -316,7 +345,7 @@ const RATING_SYSTEM_OPTIONS: {
   },
 ];
 
-type View = "home" | "stats" | "profile" | "friends";
+type View = "home" | "stats" | "wrapped" | "lists" | "profile" | "friends";
 type Theme = "light" | "dark";
 
 function creatorPlaceholder(type: MediaType): string {
@@ -331,6 +360,7 @@ function statusLabel(status: StatusFilter): string {
   if (status === "all") return "All";
   if (status === "library") return "Done";
   if (status === "currently") return "In Progress";
+  if (status === "dnf") return "DNF";
   return "Wishlist";
 }
 
@@ -343,6 +373,23 @@ function formatShortDate(timestamp: number): string {
     month: "short",
     ...(sameYear ? {} : { year: "numeric" }),
   });
+}
+
+function toLocalDateInput(timestamp = Date.now()): string {
+  const d = new Date(timestamp);
+  const y = d.getFullYear();
+  const m = String(d.getMonth() + 1).padStart(2, "0");
+  const day = String(d.getDate()).padStart(2, "0");
+  return `${y}-${m}-${day}`;
+}
+
+function parseLocalDateInput(dateStr: string): number {
+  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(dateStr.trim());
+  if (match) {
+    return new Date(Number(match[1]), Number(match[2]) - 1, Number(match[3]), 12, 0, 0).getTime();
+  }
+  const parsed = new Date(dateStr).getTime();
+  return Number.isFinite(parsed) ? parsed : Date.now();
 }
 
 function formatRelativeDate(timestamp: number): string {
@@ -505,6 +552,8 @@ export default function App() {
   const { isLoading: authLoading, isAuthenticated } = useConvexAuth();
   const [route, setRoute] = useState<RoutePath>(() => readRoutePath());
   const [view, setView] = useState<View>("home");
+  const [wrappedYear, setWrappedYear] = useState<number | undefined>(undefined);
+  const [inspectingKey, setInspectingKey] = useState<{ id: string; status: AppMode } | null>(null);
   const [statusFilter, setStatusFilter] = useState<StatusFilter>("all");
   const [searchQuery, setSearchQuery] = useState("");
   const [theme, toggleTheme] = useTheme();
@@ -754,6 +803,8 @@ export default function App() {
                   showAddModal={showAddModal}
                   onOpenAddModal={() => setShowAddModal(true)}
                   onCloseAddModal={() => setShowAddModal(false)}
+                  inspectingKey={inspectingKey}
+                  onInspectKeyChange={setInspectingKey}
                   onToast={setToast}
                 />
               ) : view === "stats" ? (
@@ -764,11 +815,51 @@ export default function App() {
                         <StatsView
                           entries={workspace.library}
                           ratingSystem={ratingSystem}
+                          yearlyGoals={workspace.settings.yearlyGoals}
+                          readOnly={isReadOnly}
                           onBack={() => setView("home")}
+                          onOpenWrapped={(yr) => {
+                            setWrappedYear(yr);
+                            setView("wrapped");
+                          }}
+                          onToast={(msg) => setToast(msg)}
                         />
                       ) : (
                         <StatsLoadingSkeleton />
                       )}
+                    </Suspense>
+                  </ViewErrorBoundary>
+                </div>
+              ) : view === "wrapped" ? (
+                <div className="collection-content">
+                  <ViewErrorBoundary>
+                    <Suspense fallback={<StatsLoadingSkeleton />}>
+                      {workspace ? (
+                        <WrappedView
+                          entries={workspace.library}
+                          initialYear={wrappedYear}
+                          displayName={workspace.settings.displayName}
+                          onBack={() => setView("stats")}
+                        />
+                      ) : (
+                        <StatsLoadingSkeleton />
+                      )}
+                    </Suspense>
+                  </ViewErrorBoundary>
+                </div>
+              ) : view === "lists" ? (
+                <div className="collection-content">
+                  <ViewErrorBoundary>
+                    <Suspense fallback={<StatsLoadingSkeleton />}>
+                      <ListsPage
+                        onBack={() => setView("home")}
+                        onToast={(msg) => setToast(msg)}
+                        onInspectItem={(itemStatus, itemId) => {
+                          if (itemStatus === "dnf") setStatusFilter("dnf");
+                          setInspectingKey({ id: itemId, status: itemStatus });
+                          setView("home");
+                        }}
+                      />
                     </Suspense>
                   </ViewErrorBoundary>
                 </div>
@@ -1064,6 +1155,22 @@ function Header({
                   >
                     {Icons.chart}
                     <span>Stats</span>
+                  </button>
+                  <button
+                    type="button"
+                    className="dropdown-item"
+                    onClick={() => { onViewChange("wrapped"); setMenuOpen(false); }}
+                  >
+                    {Icons.sparkles}
+                    <span>Year in Review</span>
+                  </button>
+                  <button
+                    type="button"
+                    className="dropdown-item"
+                    onClick={() => { onViewChange("lists"); setMenuOpen(false); }}
+                  >
+                    {Icons.list}
+                    <span>Lists</span>
                   </button>
                   <button
                     type="button"
@@ -1377,6 +1484,8 @@ function Content({
   showAddModal,
   onOpenAddModal,
   onCloseAddModal,
+  inspectingKey,
+  onInspectKeyChange,
   onToast,
 }: {
   workspace: WorkspaceData | null;
@@ -1389,25 +1498,31 @@ function Content({
   showAddModal: boolean;
   onOpenAddModal: () => void;
   onCloseAddModal: () => void;
+  inspectingKey: { id: string; status: AppMode } | null;
+  onInspectKeyChange: (next: { id: string; status: AppMode } | null) => void;
   onToast: (msg: string) => void;
 }) {
   const [typeFilter, setTypeFilter] = useState<MediaType | "all">("all");
+  const [tagFilter, setTagFilter] = useState<string | null>(null);
   const [sortOption, setSortOption] = useState<SortOption>("dateNewest");
   const [headWeight, setHeadWeight] = useState(50);
   const [editingItem, setEditingItem] = useState<UnifiedMedia | null>(null);
-  const [inspectingKey, setInspectingKey] = useState<{ id: string; status: AppMode } | null>(null);
   const [completingItem, setCompletingItem] = useState<CurrentlyItem | null>(null);
+  const [droppingItem, setDroppingItem] = useState<CurrentlyItem | null>(null);
+  const [reexperiencingItem, setReexperiencingItem] = useState<MediaEntry | null>(null);
 
   const counts = useMemo(() => {
     const matchesType = (t: MediaType) => typeFilter === "all" || t === typeFilter;
     const library = (workspace?.library ?? []).filter((i) => matchesType(i.type)).length;
     const currently = (workspace?.currently ?? []).filter((i) => matchesType(i.type)).length;
     const wishlist = (workspace?.wishlist ?? []).filter((i) => matchesType(i.type)).length;
+    const dnf = (workspace?.dnf ?? []).filter((i) => matchesType(i.type)).length;
     return {
       all: library + currently + wishlist,
       library,
       currently,
       wishlist,
+      dnf,
     };
   }, [workspace, typeFilter]);
 
@@ -1429,8 +1544,25 @@ function Content({
         status: "wishlist" as const,
         activityDate: item.dateAdded,
       })),
+      ...(workspace.dnf ?? []).map((item) => ({
+        ...item,
+        status: "dnf" as const,
+        activityDate: item.dateDropped,
+      })),
     ];
   }, [workspace]);
+
+  const availableTags = useMemo(() => {
+    const countsMap = new Map<string, number>();
+    for (const item of allUnified) {
+      for (const t of item.tags ?? []) {
+        countsMap.set(t, (countsMap.get(t) ?? 0) + 1);
+      }
+    }
+    return [...countsMap.entries()]
+      .sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))
+      .map(([tag, count]) => ({ tag, count }));
+  }, [allUnified]);
 
   const inspectingItem = useMemo(
     () =>
@@ -1447,21 +1579,33 @@ function Content({
 
   const filteredItems = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
+    const qTag = q.replace(/^#+/, "");
     let list = allUnified;
 
-    if (statusFilter !== "all") {
+    if (statusFilter === "all") {
+      // Keep default All feed uncluttered: DNF items appear under the DNF tab, or when searching / filtering by tag
+      if (!q && !tagFilter) {
+        list = list.filter((item) => item.status !== "dnf");
+      }
+    } else {
       list = list.filter((item) => item.status === statusFilter);
     }
     if (typeFilter !== "all") {
       list = list.filter((item) => item.type === typeFilter);
     }
+    if (tagFilter) {
+      list = list.filter((item) => item.tags?.includes(tagFilter));
+    }
     if (q) {
       list = list.filter((item) => {
         const typeInfo = MEDIA_TYPES.find((t) => t.value === item.type);
+        const dnfReason = item.status === "dnf" ? item.reason : undefined;
         return (
           item.title.toLowerCase().includes(q) ||
           item.creator?.toLowerCase().includes(q) ||
           item.notes?.toLowerCase().includes(q) ||
+          dnfReason?.toLowerCase().includes(q) ||
+          item.tags?.some((t) => t.includes(qTag)) ||
           typeInfo?.label.toLowerCase().includes(q)
         );
       });
@@ -1496,7 +1640,7 @@ function Content({
       }
     }
     return sorted;
-  }, [allUnified, statusFilter, typeFilter, searchQuery, sortOption, headWeight]);
+  }, [allUnified, statusFilter, typeFilter, tagFilter, searchQuery, sortOption, headWeight]);
 
   // Global keyboard shortcuts: '/' or 'f' focuses search, 'n' opens quick log
   useEffect(() => {
@@ -1530,7 +1674,8 @@ function Content({
 
   const showRatingSort =
     (statusFilter === "all" || statusFilter === "library") && ratingSystem !== "none";
-  const isSortingByRating = sortOption === "rating" || sortOption === "ratingAscending";
+  const isSortingByRating =
+    showRatingSort && (sortOption === "rating" || sortOption === "ratingAscending");
 
   const defaultAddStatus: AppMode = statusFilter === "all" ? "library" : statusFilter;
 
@@ -1539,7 +1684,7 @@ function Content({
       {/* Status filter pills + controls */}
       <div className="journal-controls">
         <div className="status-pills" role="tablist" aria-label="Filter by status">
-          {(["all", "library", "currently", "wishlist"] as StatusFilter[]).map((s) => (
+          {(["all", "library", "currently", "wishlist", "dnf"] as StatusFilter[]).map((s) => (
             <button
               key={s}
               type="button"
@@ -1567,6 +1712,22 @@ function Content({
             ))}
           </select>
 
+          {availableTags.length > 0 && (
+            <select
+              className="select select-compact"
+              aria-label="Filter by tag"
+              value={tagFilter ?? ""}
+              onChange={(e) => setTagFilter(e.target.value || null)}
+            >
+              <option value="">All tags</option>
+              {availableTags.map((t) => (
+                <option key={t.tag} value={t.tag}>
+                  #{t.tag} ({t.count})
+                </option>
+              ))}
+            </select>
+          )}
+
           <select
             className="select select-compact"
             aria-label="Sort entries"
@@ -1581,6 +1742,20 @@ function Content({
             {showRatingSort && <option value="ratingAscending">Lowest rated</option>}
           </select>
         </div>
+
+        {tagFilter && (
+          <div className="w-full flex items-center gap-2 text-xs">
+            <span className="opacity-65">Filtered by tag:</span>
+            <button
+              type="button"
+              className="tag-chip is-active"
+              onClick={() => setTagFilter(null)}
+            >
+              <span>#{tagFilter}</span>
+              <span aria-hidden="true">×</span>
+            </button>
+          </div>
+        )}
 
         {isSortingByRating && hasHeadHeartEntries && (
           <div className="weight-slider w-full justify-center">
@@ -1599,12 +1774,13 @@ function Content({
         )}
       </div>
 
-      {/* Unified Add / Edit / Complete modals */}
+      {/* Unified Add / Edit / Complete / Drop / Reexperience modals */}
       {!readOnly && showAddModal && (
         <MediaModal
           initialStatus={defaultAddStatus}
           initialType={typeFilter === "all" ? undefined : typeFilter}
           ratingSystem={ratingSystem}
+          existingTags={availableTags.map((t) => t.tag)}
           onClose={onCloseAddModal}
           onSuccess={onToast}
         />
@@ -1614,6 +1790,7 @@ function Content({
         <MediaModal
           existing={editingItem}
           ratingSystem={ratingSystem}
+          existingTags={availableTags.map((t) => t.tag)}
           onClose={() => setEditingItem(null)}
           onSuccess={onToast}
         />
@@ -1623,21 +1800,43 @@ function Content({
         <MediaDetailModal
           item={inspectingItem}
           readOnly={readOnly}
-          onClose={() => setInspectingKey(null)}
+          onClose={() => onInspectKeyChange(null)}
           onEdit={() => {
             const target = inspectingItem;
-            setInspectingKey(null);
+            onInspectKeyChange(null);
             setEditingItem(target);
           }}
           onComplete={
             inspectingItem.status === "currently"
               ? () => {
                   const target = inspectingItem;
-                  setInspectingKey(null);
+                  onInspectKeyChange(null);
                   setCompletingItem(target);
                 }
               : undefined
           }
+          onDrop={
+            inspectingItem.status === "currently"
+              ? () => {
+                  const target = inspectingItem;
+                  onInspectKeyChange(null);
+                  setDroppingItem(target);
+                }
+              : undefined
+          }
+          onReexperience={
+            inspectingItem.status === "library"
+              ? () => {
+                  const target = inspectingItem;
+                  onInspectKeyChange(null);
+                  setReexperiencingItem(target);
+                }
+              : undefined
+          }
+          onSelectTag={(tag) => {
+            setTagFilter(tag);
+            onInspectKeyChange(null);
+          }}
           onToast={onToast}
         />
       )}
@@ -1651,13 +1850,30 @@ function Content({
         />
       )}
 
+      {!readOnly && droppingItem && (
+        <DropModal
+          item={droppingItem}
+          onClose={() => setDroppingItem(null)}
+          onSuccess={onToast}
+        />
+      )}
+
+      {!readOnly && reexperiencingItem && (
+        <ReexperienceModal
+          entry={reexperiencingItem}
+          ratingSystem={ratingSystem}
+          onClose={() => setReexperiencingItem(null)}
+          onSuccess={onToast}
+        />
+      )}
+
       {/* Journal list */}
       {!workspace ? (
         <LoadingSkeleton />
       ) : filteredItems.length === 0 ? (
         <div className="empty-state">
           <p className="empty-line">
-            {searchQuery.trim()
+            {searchQuery.trim() || tagFilter
               ? "No matches in this view."
               : statusFilter === "all"
               ? "Your journal is empty."
@@ -1665,18 +1881,33 @@ function Content({
               ? "Nothing finished yet."
               : statusFilter === "currently"
               ? "Nothing in progress."
+              : statusFilter === "dnf"
+              ? "No dropped titles."
               : "Your wishlist is empty."}
           </p>
           <p className="empty-sub">
-            {searchQuery.trim()
+            {tagFilter
+              ? `No entries tagged #${tagFilter} here.`
+              : searchQuery.trim()
               ? statusFilter !== "all"
                 ? "Try searching across All statuses."
                 : "Try a different title or clear the filter."
+              : statusFilter === "dnf"
+              ? "Dropped books, shows, or games live here quietly with your progress and notes intact."
               : typeFilter !== "all"
               ? "Try another media type or clear the filter."
               : "Jot down something you watched, read, or played."}
           </p>
           <div className="flex items-center justify-center gap-2 flex-wrap">
+            {tagFilter && (
+              <button
+                type="button"
+                className="btn btn-ghost btn-sm"
+                onClick={() => setTagFilter(null)}
+              >
+                Clear #{tagFilter}
+              </button>
+            )}
             {searchQuery.trim() && statusFilter !== "all" && (
               <button
                 type="button"
@@ -1704,7 +1935,7 @@ function Content({
                 All media
               </button>
             )}
-            {!readOnly && !searchQuery.trim() && typeFilter === "all" && (
+            {!readOnly && !searchQuery.trim() && !tagFilter && typeFilter === "all" && statusFilter !== "dnf" && (
               <button type="button" className="btn btn-primary btn-sm" onClick={onOpenAddModal}>
                 {Icons.plus} Log something
               </button>
@@ -1719,10 +1950,11 @@ function Content({
               item={item}
               showStatusBadge={statusFilter === "all"}
               headWeight={isSortingByRating ? headWeight : 50}
-              onInspect={() => setInspectingKey({ id: item._id, status: item.status })}
+              onInspect={() => onInspectKeyChange({ id: item._id, status: item.status })}
               onComplete={
                 item.status === "currently" ? () => setCompletingItem(item) : undefined
               }
+              onTagClick={(tag) => setTagFilter((cur) => (cur === tag ? null : tag))}
               onToast={onToast}
               readOnly={readOnly}
             />
@@ -1737,7 +1969,7 @@ function RatingBadge({
   entry,
   headWeight = 50,
 }: {
-  entry: UnifiedMedia & { status: "library" };
+  entry: MediaEntry;
   headWeight?: number;
 }) {
   const normalizedScore = getNormalizedScore(entry, headWeight);
@@ -1790,31 +2022,37 @@ function RatingBadge({
   );
 }
 
-function getCurrentlyProgress(currently: (UnifiedMedia & { status: "currently" }) | null) {
-  if (!currently) return { isSeasonEpisodeTracked: false, progressPct: 0, progressLabel: "" };
-  const isSeasonEpisodeTracked = Boolean(
-    currently.type === "tvshow" &&
-      (currently.currentSeason != null || currently.currentEpisode != null)
-  );
-  const isBookTracked = Boolean(
-    currently.type === "book" && currently.totalPages != null && currently.totalPages > 0
-  );
-  const isTVTracked = Boolean(
-    currently.type === "tvshow" && currently.totalEpisodes != null && currently.totalEpisodes > 0
-  );
+function getProgressDisplay(
+  item: {
+    type: MediaType;
+    progress?: number;
+    totalPages?: number;
+    totalEpisodes?: number;
+    currentSeason?: number;
+    currentEpisode?: number;
+  } | null
+) {
+  if (!item || item.progress === undefined) {
+    return { hasProgress: false, isSeasonEpisodeTracked: false, progressPct: 0, progressLabel: "" };
+  }
+  const isBookTracked = item.type === "book" && Boolean(item.totalPages && item.totalPages > 0);
+  const isSeasonEpisodeTracked =
+    item.type === "tvshow" && (item.currentSeason != null || item.currentEpisode != null);
+  const isTVTracked =
+    item.type === "tvshow" && !isSeasonEpisodeTracked && Boolean(item.totalEpisodes && item.totalEpisodes > 0);
   const progressPct = isBookTracked
-    ? Math.min(100, Math.round((currently.progress / (currently.totalPages || 1)) * 100))
+    ? Math.min(100, Math.round((item.progress / item.totalPages!) * 100))
     : isTVTracked
-    ? Math.min(100, Math.round((currently.progress / (currently.totalEpisodes || 1)) * 100))
-    : currently.progress;
+    ? Math.min(100, Math.round((item.progress / item.totalEpisodes!) * 100))
+    : item.progress;
   const progressLabel = isBookTracked
-    ? `p. ${currently.progress} / ${currently.totalPages}`
+    ? `p. ${item.progress} / ${item.totalPages}`
     : isSeasonEpisodeTracked
-    ? `S${currently.currentSeason ?? 1} E${currently.currentEpisode ?? currently.progress}`
+    ? `S${item.currentSeason ?? 1}E${item.currentEpisode ?? 1}`
     : isTVTracked
-    ? `Ep ${currently.progress} / ${currently.totalEpisodes}`
-    : `${currently.progress}%`;
-  return { isSeasonEpisodeTracked, progressPct, progressLabel };
+    ? `Ep ${item.progress} / ${item.totalEpisodes}`
+    : `${item.progress}%`;
+  return { hasProgress: true, isSeasonEpisodeTracked, progressPct, progressLabel };
 }
 
 function MediaCard({
@@ -1823,6 +2061,7 @@ function MediaCard({
   headWeight = 50,
   onInspect,
   onComplete,
+  onTagClick,
   onToast,
   readOnly,
 }: {
@@ -1831,16 +2070,19 @@ function MediaCard({
   headWeight?: number;
   onInspect: () => void;
   onComplete?: () => void;
+  onTagClick?: (tag: string) => void;
   onToast?: (message: string) => void;
   readOnly?: boolean;
 }) {
   const promoteToCurrently = useMutation(api.currently.promoteToCurrently);
+  const resumeDnf = useMutation(api.dnf.resumeDnf);
 
   const [busy, setBusy] = useState(false);
 
   const entry = item.status === "library" ? item : null;
   const wishlist = item.status === "wishlist" ? item : null;
   const currently = item.status === "currently" ? item : null;
+  const dnf = item.status === "dnf" ? item : null;
   const typeInfo = MEDIA_TYPES.find((t) => t.value === item.type);
 
   const effectiveSystem = entry
@@ -1848,7 +2090,9 @@ function MediaCard({
       (entry.headRating != null && entry.heartRating != null ? "head_heart" : undefined)
     : undefined;
 
-  const { isSeasonEpisodeTracked, progressPct, progressLabel } = getCurrentlyProgress(currently);
+  const { hasProgress, isSeasonEpisodeTracked, progressPct, progressLabel } = getProgressDisplay(
+    currently ?? dnf
+  );
 
   const handleStart = async () => {
     if (!wishlist) return;
@@ -1863,11 +2107,26 @@ function MediaCard({
     }
   };
 
-  const hasQuickTransition = !readOnly && (Boolean(wishlist) || Boolean(currently && onComplete));
+  const handleResumeDnf = async () => {
+    if (!dnf) return;
+    setBusy(true);
+    try {
+      await resumeDnf({ dnfItemId: dnf._id });
+      onToast?.("Picked back up in In Progress.");
+    } catch (error) {
+      console.error("Failed to resume DNF item:", error);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const relogCount = entry?.relogs?.length ?? 0;
+  const hasQuickTransition =
+    !readOnly && (Boolean(wishlist) || Boolean(currently && onComplete) || Boolean(dnf));
 
   return (
     <article
-      className={`journal-entry type-${item.type}`}
+      className={`journal-entry type-${item.type} ${dnf ? "is-dnf" : ""}`}
       onClick={onInspect}
     >
       <div className="entry-layout">
@@ -1882,10 +2141,18 @@ function MediaCard({
         )}
 
         <div className="entry-body">
-          {/* Row 1: Big Title (+ rating badge if rated) */}
+          {/* Row 1: Big Title (+ rating badge & relog badge if applicable) */}
           <div className="entry-title-row">
             <h3 className="entry-title">{item.title}</h3>
             {entry && <RatingBadge entry={entry} headWeight={headWeight} />}
+            {entry && relogCount > 0 && (
+              <span
+                className="relog-pill"
+                title={`Logged ${1 + relogCount} times`}
+              >
+                ↻ {1 + relogCount}×
+              </span>
+            )}
           </div>
 
           {/* Status tag & 1-click transition: top-right on desktop, below card content on mobile */}
@@ -1919,6 +2186,17 @@ function MediaCard({
                       <span>Finish</span>
                     </button>
                   )}
+                  {dnf && (
+                    <button
+                      type="button"
+                      className="action-btn"
+                      onClick={() => void handleResumeDnf()}
+                      disabled={busy}
+                    >
+                      {Icons.play}
+                      <span>Resume</span>
+                    </button>
+                  )}
                 </div>
               )}
             </div>
@@ -1938,7 +2216,7 @@ function MediaCard({
             )}
             <span className="meta-dot" aria-hidden="true">·</span>
             <span className="meta-date" title={formatRelativeDate(item.activityDate)}>
-              {formatShortDate(item.activityDate)}
+              {dnf ? `Dropped ${formatShortDate(item.activityDate)}` : formatShortDate(item.activityDate)}
             </span>
             <span className="meta-rel">({formatRelativeDate(item.activityDate)})</span>
             {entry && effectiveSystem === "head_heart" && entry.headRating != null && entry.heartRating != null && (
@@ -1951,21 +2229,44 @@ function MediaCard({
             )}
           </div>
 
-          {/* In Progress bar */}
-          {currently && (
+          {/* Progress bar for In Progress or saved progress on DNF */}
+          {(currently || (dnf && hasProgress && (dnf.progress ?? 0) > 0)) && (
             <div className="entry-progress">
               {!isSeasonEpisodeTracked && (
                 <div className="progress-bar">
                   <div className="progress-fill" style={{ width: `${progressPct}%` }} />
                 </div>
               )}
-              <span className="progress-text">{progressLabel}</span>
+              <span className="progress-text">
+                {dnf ? `Stopped at ${progressLabel}` : progressLabel}
+              </span>
             </div>
+          )}
+
+          {/* DNF Reason */}
+          {dnf?.reason && (
+            <p className="dnf-reason-line">Reason: {dnf.reason}</p>
           )}
 
           {/* Review / Note */}
           {item.notes && (
             <p className="entry-note">{item.notes}</p>
+          )}
+
+          {/* Clickable #tags */}
+          {item.tags && item.tags.length > 0 && (
+            <div className="entry-tags" onClick={(e) => e.stopPropagation()}>
+              {item.tags.slice(0, 5).map((tag) => (
+                <button
+                  key={tag}
+                  type="button"
+                  className="tag-chip"
+                  onClick={() => onTagClick?.(tag)}
+                >
+                  #{tag}
+                </button>
+              ))}
+            </div>
           )}
         </div>
       </div>
@@ -1980,6 +2281,9 @@ function MediaDetailModal({
   onClose,
   onEdit,
   onComplete,
+  onDrop,
+  onReexperience,
+  onSelectTag,
   onToast,
 }: {
   item: UnifiedMedia;
@@ -1987,18 +2291,35 @@ function MediaDetailModal({
   onClose: () => void;
   onEdit: () => void;
   onComplete?: () => void;
+  onDrop?: () => void;
+  onReexperience?: () => void;
+  onSelectTag?: (tag: string) => void;
   onToast?: (message: string) => void;
 }) {
   const deleteEntry = useMutation(api.mediaEntries.deleteMediaEntry);
   const deleteWishlistItem = useMutation(api.wishlist.deleteWishlistItem);
   const deleteCurrentlyItem = useMutation(api.currently.deleteCurrentlyItem);
+  const deleteDnfItem = useMutation(api.dnf.deleteDnfItem);
+  const resumeDnf = useMutation(api.dnf.resumeDnf);
+  const moveDnfToWishlist = useMutation(api.dnf.moveDnfToWishlist);
   const promoteToCurrently = useMutation(api.currently.promoteToCurrently);
   const toggleFavorite = useMutation(api.mediaEntries.toggleFavorite);
+  const deleteRelog = useMutation(api.mediaEntries.deleteRelog);
+  const addItemToList = useMutation(api.lists.addItemToList);
+  const removeItemFromList = useMutation(api.lists.removeItemFromList);
+  const createList = useMutation(api.lists.createList);
   const getGlobalRating = useAction(api.lookup.getGlobalRating);
+
+  const listMembership = useQuery(
+    api.lists.getListsForItem,
+    !readOnly ? { itemId: item._id } : "skip"
+  );
 
   const [busy, setBusy] = useState(false);
   const [closing, setClosing] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState(false);
+  const [listsExpanded, setListsExpanded] = useState(false);
+  const [quickListName, setQuickListName] = useState("");
   const [globalRating, setGlobalRating] = useState<{
     rating: number | null;
     votes: number | null;
@@ -2024,13 +2345,16 @@ function MediaDetailModal({
   const entry = item.status === "library" ? item : null;
   const wishlist = item.status === "wishlist" ? item : null;
   const currently = item.status === "currently" ? item : null;
+  const dnf = item.status === "dnf" ? item : null;
   const typeInfo = MEDIA_TYPES.find((t) => t.value === item.type);
   const normalizedScore = entry ? getNormalizedScore(entry) : null;
   const effectiveSystem = entry
     ? entry.ratingSystem ??
       (entry.headRating != null && entry.heartRating != null ? "head_heart" : undefined)
     : undefined;
-  const { isSeasonEpisodeTracked, progressPct, progressLabel } = getCurrentlyProgress(currently);
+  const { hasProgress, isSeasonEpisodeTracked, progressPct, progressLabel } = getProgressDisplay(
+    currently ?? dnf
+  );
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -2077,6 +2401,34 @@ function MediaDetailModal({
     }
   };
 
+  const handleResumeDnf = async () => {
+    if (!dnf || busy) return;
+    setBusy(true);
+    try {
+      await resumeDnf({ dnfItemId: dnf._id });
+      onToast?.("Picked back up in In Progress.");
+      onClose();
+    } catch (error) {
+      console.error("Failed to resume item:", error);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleDnfToWishlist = async () => {
+    if (!dnf || busy) return;
+    setBusy(true);
+    try {
+      await moveDnfToWishlist({ dnfItemId: dnf._id });
+      onToast?.("Moved to Wishlist.");
+      onClose();
+    } catch (error) {
+      console.error("Failed to move item to wishlist:", error);
+    } finally {
+      setBusy(false);
+    }
+  };
+
   const handleDelete = async () => {
     if (busy) return;
     setBusy(true);
@@ -2084,6 +2436,7 @@ function MediaDetailModal({
       if (entry) await deleteEntry({ id: entry._id });
       else if (wishlist) await deleteWishlistItem({ id: wishlist._id });
       else if (currently) await deleteCurrentlyItem({ id: currently._id });
+      else if (dnf) await deleteDnfItem({ id: dnf._id });
       onToast?.("Deleted.");
       onClose();
     } catch (error) {
@@ -2093,28 +2446,70 @@ function MediaDetailModal({
     }
   };
 
+  const handleToggleList = async (listId: Id<"lists">, isMember: boolean) => {
+    try {
+      if (isMember) {
+        await removeItemFromList({ listId, itemId: item._id });
+      } else {
+        await addItemToList({ listId, itemStatus: item.status, itemId: item._id });
+      }
+    } catch (error) {
+      console.error("Failed to update list membership:", error);
+      onToast?.("Could not update list.");
+    }
+  };
+
+  const handleQuickCreateList = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const trimmed = quickListName.trim();
+    if (!trimmed) return;
+    try {
+      const newId = await createList({ name: trimmed, isRanked: false });
+      await addItemToList({ listId: newId, itemStatus: item.status, itemId: item._id });
+      setQuickListName("");
+      onToast?.(`Added to "${trimmed}".`);
+    } catch (error) {
+      console.error("Failed to create list:", error);
+      onToast?.("Could not create list.");
+    }
+  };
+
+  const memberSet = new Set(listMembership?.memberListIds ?? []);
+  const relogCount = entry?.relogs?.length ?? 0;
+
   return (
     <div className={`modal-overlay ${closing ? "is-closing" : ""}`} onClick={requestClose}>
       <div className="modal-content detail-modal-content" onClick={(e) => e.stopPropagation()}>
         <div className="modal-header">
-          <div className="flex items-center gap-2 min-w-0">
+          <div className="flex items-center gap-2 min-w-0 flex-wrap">
             <span className={`status-tag status-tag-${item.status}`}>
               {statusLabel(item.status)}
             </span>
             {entry && <RatingBadge entry={entry} />}
+            {entry && relogCount > 0 && (
+              <span className="relog-pill">↻ {1 + relogCount}×</span>
+            )}
             {entry && !readOnly && (
               <button
                 type="button"
                 className={`fav-btn ${entry.isFavorite ? "is-fav" : ""}`}
+                disabled={busy}
                 onClick={() => {
                   const next = !entry.isFavorite;
-                  void toggleFavorite({ id: entry._id, isFavorite: next }).then(() => {
-                    onToast?.(next ? "Marked as favourite." : "Removed from favourites.");
-                  });
+                  setBusy(true);
+                  void toggleFavorite({ id: entry._id, isFavorite: next })
+                    .then(() => {
+                      onToast?.(next ? "Marked as favourite." : "Removed from favourites.");
+                    })
+                    .catch((err) => {
+                      console.error("Failed to toggle favourite:", err);
+                      onToast?.("Could not update favourite.");
+                    })
+                    .finally(() => setBusy(false));
                 }}
               >
                 <span>{entry.isFavorite ? "★" : "☆"}</span>
-                <span>{entry.isFavorite ? "Favourite" : "Favourite"}</span>
+                <span>Favourite</span>
               </button>
             )}
           </div>
@@ -2123,7 +2518,7 @@ function MediaDetailModal({
           </button>
         </div>
 
-        <div className="detail-body" onClick={requestClose}>
+        <div className="detail-body">
           <div className="detail-head">
             {item.posterUrl && (
               <img src={item.posterUrl} alt="" className="detail-poster" />
@@ -2145,9 +2540,13 @@ function MediaDetailModal({
               <div className="detail-dates">
                 <span>
                   {item.status === "library"
-                    ? "Finished"
+                    ? relogCount > 0
+                      ? `Latest ${reexperienceVerb(item.type).toLowerCase()}`
+                      : "Finished"
                     : item.status === "currently"
                     ? "Started"
+                    : item.status === "dnf"
+                    ? "Dropped"
                     : "Added"}{" "}
                   {formatShortDate(item.activityDate)} ({formatRelativeDate(item.activityDate)})
                 </span>
@@ -2158,21 +2557,165 @@ function MediaDetailModal({
             </div>
           </div>
 
-          {currently && (
+          {(currently || (dnf && hasProgress && (dnf.progress ?? 0) > 0)) && (
             <div className="entry-progress mt-3">
               {!isSeasonEpisodeTracked && (
                 <div className="progress-bar">
                   <div className="progress-fill" style={{ width: `${progressPct}%` }} />
                 </div>
               )}
-              <span className="progress-text">{progressLabel}</span>
+              <span className="progress-text">
+                {dnf ? `Stopped at ${progressLabel}` : progressLabel}
+              </span>
+            </div>
+          )}
+
+          {dnf?.reason && (
+            <div className="dnf-reason-box mt-3">
+              <span className="text-xs uppercase tracking-wide opacity-65 block mb-0.5">
+                Why I dropped it
+              </span>
+              <p className="text-sm m-0">{dnf.reason}</p>
             </div>
           )}
 
           {item.notes ? (
             <p className={`detail-note type-${item.type}`}>{item.notes}</p>
           ) : (
-            <p className="text-sm opacity-50 mt-3 mb-0">No notes yet.</p>
+            !dnf?.reason && <p className="text-sm opacity-50 mt-3 mb-0">No notes yet.</p>
+          )}
+
+          {item.tags && item.tags.length > 0 && (
+            <div className="entry-tags mt-3">
+              {item.tags.map((tag) => (
+                <button
+                  key={tag}
+                  type="button"
+                  className="tag-chip"
+                  onClick={() => onSelectTag?.(tag)}
+                >
+                  #{tag}
+                </button>
+              ))}
+            </div>
+          )}
+
+          {/* Rewatch / Reread / Replay History */}
+          {entry && entry.relogs && entry.relogs.length > 0 && (
+            <div className="relog-history mt-4">
+              <div className="text-xs uppercase tracking-wide opacity-65 mb-2">
+                Previous {reexperienceVerb(entry.type).toLowerCase()}s ({entry.relogs.length})
+              </div>
+              <div className="flex flex-col gap-2">
+                {entry.relogs.map((r) => {
+                  const prevEntry: MediaEntry = {
+                    ...entry,
+                    dateWatched: r.date,
+                    headRating: r.headRating,
+                    heartRating: r.heartRating,
+                    rating: r.rating,
+                    ratingSystem: r.ratingSystem,
+                    notes: r.notes,
+                  };
+                  return (
+                    <div key={r.id} className="relog-history-row">
+                      <div className="flex items-center justify-between gap-2 flex-wrap">
+                        <div className="flex items-center gap-2">
+                          <span className="text-xs opacity-75">{formatShortDate(r.date)}</span>
+                          <RatingBadge entry={prevEntry} />
+                          {r.headRating != null && r.heartRating != null && (
+                            <span className="text-xs opacity-60">
+                              Head {r.headRating} · Heart {r.heartRating}
+                            </span>
+                          )}
+                        </div>
+                        {!readOnly && (
+                          <button
+                            type="button"
+                            className="btn btn-ghost btn-sm !py-0.5 !px-1.5 text-xs opacity-60"
+                            title="Delete this past log"
+                            disabled={busy}
+                            onClick={() => {
+                              setBusy(true);
+                              void deleteRelog({ id: entry._id, relogId: r.id })
+                                .then(() => onToast?.("Removed past log."))
+                                .catch((err) => {
+                                  console.error("Failed to remove past log:", err);
+                                  onToast?.("Could not remove past log.");
+                                })
+                                .finally(() => setBusy(false));
+                            }}
+                          >
+                            ×
+                          </button>
+                        )}
+                      </div>
+                      {r.notes && <p className="text-xs opacity-80 mt-1 mb-0">{r.notes}</p>}
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+          )}
+
+          {/* Custom Lists membership drawer */}
+          {!readOnly && (
+            <div className="mt-4">
+              <button
+                type="button"
+                className="btn btn-ghost btn-sm"
+                onClick={() => setListsExpanded((o) => !o)}
+              >
+                {Icons.list}
+                <span>
+                  {memberSet.size > 0 ? `In ${memberSet.size} list${memberSet.size === 1 ? "" : "s"}` : "Add to list"}
+                </span>
+              </button>
+
+              {listsExpanded && (
+                <div className="list-picker-box mt-2">
+                  {listMembership && listMembership.lists.length > 0 ? (
+                    <div className="flex flex-col gap-1.5 mb-2">
+                      {listMembership.lists.map((l) => {
+                        const checked = memberSet.has(l._id);
+                        return (
+                          <label key={l._id} className="flex items-center justify-between gap-2 text-sm cursor-pointer">
+                            <span className="truncate">
+                              {l.name}
+                              {l.isRanked && <span className="text-xs opacity-55 ml-1.5">Ranked</span>}
+                            </span>
+                            <input
+                              type="checkbox"
+                              checked={checked}
+                              onChange={() => void handleToggleList(l._id, checked)}
+                            />
+                          </label>
+                        );
+                      })}
+                    </div>
+                  ) : (
+                    <p className="text-xs opacity-65 mb-2">No lists yet — create your first one below.</p>
+                  )}
+
+                  <form onSubmit={(e) => void handleQuickCreateList(e)} className="flex gap-1.5">
+                    <input
+                      type="text"
+                      className="input text-xs flex-1 !py-1.5"
+                      placeholder="New list name…"
+                      value={quickListName}
+                      onChange={(e) => setQuickListName(e.target.value)}
+                    />
+                    <button
+                      type="submit"
+                      className="btn btn-primary btn-sm"
+                      disabled={!quickListName.trim()}
+                    >
+                      + Add
+                    </button>
+                  </form>
+                </div>
+              )}
+            </div>
           )}
 
           {entry && normalizedScore !== null && ["movie", "tvshow", "book"].includes(entry.type) && (
@@ -2234,7 +2777,7 @@ function MediaDetailModal({
             <span />
           )}
 
-          <div className="flex items-center gap-2">
+          <div className="flex items-center gap-2 flex-wrap">
             {!readOnly && wishlist && (
               <button
                 type="button"
@@ -2246,10 +2789,42 @@ function MediaDetailModal({
                 <span>Start</span>
               </button>
             )}
+            {!readOnly && currently && onDrop && (
+              <button type="button" className="btn btn-ghost btn-sm" onClick={onDrop}>
+                Drop (DNF)
+              </button>
+            )}
             {!readOnly && currently && onComplete && (
               <button type="button" className="btn btn-accent btn-sm" onClick={onComplete}>
                 {Icons.check}
                 <span>Finish</span>
+              </button>
+            )}
+            {!readOnly && dnf && (
+              <>
+                <button
+                  type="button"
+                  className="btn btn-ghost btn-sm"
+                  onClick={() => void handleDnfToWishlist()}
+                  disabled={busy}
+                >
+                  To Wishlist
+                </button>
+                <button
+                  type="button"
+                  className="btn btn-accent btn-sm"
+                  onClick={() => void handleResumeDnf()}
+                  disabled={busy}
+                >
+                  {Icons.play}
+                  <span>Pick back up</span>
+                </button>
+              </>
+            )}
+            {!readOnly && entry && onReexperience && (
+              <button type="button" className="btn btn-ghost btn-sm" onClick={onReexperience}>
+                {Icons.repeat}
+                <span>{reexperienceVerb(entry.type)}</span>
               </button>
             )}
             {!readOnly && (
@@ -2263,6 +2838,234 @@ function MediaDetailModal({
             </button>
           </div>
         </div>
+      </div>
+    </div>
+  );
+}
+
+/** Modal for dropping an In Progress item to DNF with an optional reason. */
+function DropModal({
+  item,
+  onClose,
+  onSuccess,
+}: {
+  item: CurrentlyItem;
+  onClose: () => void;
+  onSuccess?: (msg: string) => void;
+}) {
+  const dropCurrently = useMutation(api.dnf.dropCurrently);
+  const [reason, setReason] = useState("");
+  const [dateStr, setDateStr] = useState(() => toLocalDateInput());
+  const [saving, setSaving] = useState(false);
+
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") onClose();
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [onClose]);
+
+  const handleSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (saving) return;
+    setSaving(true);
+    try {
+      await dropCurrently({
+        currentlyItemId: item._id,
+        reason: reason.trim() || undefined,
+        dateDropped: parseLocalDateInput(dateStr),
+      });
+      onSuccess?.(`Moved "${item.title}" to DNF.`);
+      onClose();
+    } catch (err) {
+      console.error("Failed to drop item:", err);
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  return (
+    <div className="modal-overlay" onClick={onClose}>
+      <div className="modal-content" onClick={(e) => e.stopPropagation()}>
+        <div className="modal-header">
+          <h2>Mark as Did Not Finish</h2>
+          <button type="button" className="icon-close-btn" onClick={onClose} aria-label="Close">
+            {Icons.close}
+          </button>
+        </div>
+
+        <p className="text-sm opacity-75 mb-3">
+          <strong>{item.title}</strong> — your progress and notes will be preserved quietly in DNF (excluded from Finished stats).
+        </p>
+
+        <form onSubmit={(e) => void handleSubmit(e)} className="flex flex-col gap-3">
+          <input
+            type="date"
+            className="input w-full"
+            value={dateStr}
+            onChange={(e) => setDateStr(e.target.value)}
+          />
+          <textarea
+            className="input w-full resize-none"
+            rows={3}
+            value={reason}
+            onChange={(e) => setReason(e.target.value)}
+            placeholder="Why did you stop? (optional — e.g. pacing dragged, not in the mood right now)"
+            autoFocus
+          />
+          <div className="flex justify-end gap-2">
+            <button type="button" className="btn btn-ghost btn-sm" onClick={onClose}>
+              Cancel
+            </button>
+            <button type="submit" className="btn btn-primary btn-sm" disabled={saving}>
+              {saving ? "Saving…" : "Move to DNF"}
+            </button>
+          </div>
+        </form>
+      </div>
+    </div>
+  );
+}
+
+/** Modal for logging a rewatch / reread / replay on a finished entry. */
+function ReexperienceModal({
+  entry,
+  ratingSystem,
+  onClose,
+  onSuccess,
+}: {
+  entry: MediaEntry;
+  ratingSystem: RatingSystem;
+  onClose: () => void;
+  onSuccess?: (msg: string) => void;
+}) {
+  const logReexperience = useMutation(api.mediaEntries.logReexperience);
+  const verb = reexperienceVerb(entry.type);
+
+  const activeSystem: RatingSystem =
+    entry.ratingSystem ??
+    (entry.headRating != null && entry.heartRating != null ? "head_heart" : ratingSystem);
+
+  const [dateStr, setDateStr] = useState(() => toLocalDateInput());
+  const [hasRating, setHasRating] = useState(
+    (entry.headRating != null && entry.heartRating != null) || entry.rating != null
+  );
+  const [headRating, setHeadRating] = useState(entry.headRating ?? 3);
+  const [heartRating, setHeartRating] = useState(entry.heartRating ?? 3);
+  const [simpleRating, setSimpleRating] = useState(
+    entry.rating ?? (activeSystem === "score_10" ? 7 : activeSystem === "thumbs" ? 1 : 4)
+  );
+  const [notes, setNotes] = useState("");
+  const [saving, setSaving] = useState(false);
+
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") onClose();
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [onClose]);
+
+  const handleSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (saving) return;
+    setSaving(true);
+    try {
+      const payload =
+        !hasRating || activeSystem === "none"
+          ? { clearRating: true }
+          : activeSystem === "head_heart"
+          ? { ratingSystem: "head_heart" as const, headRating, heartRating }
+          : { ratingSystem: activeSystem, rating: simpleRating };
+
+      await logReexperience({
+        id: entry._id,
+        dateWatched: parseLocalDateInput(dateStr),
+        ...payload,
+        notes: notes.trim() || undefined,
+      });
+      onSuccess?.(`${verb} logged for "${entry.title}".`);
+      onClose();
+    } catch (err) {
+      console.error("Failed to log re-experience:", err);
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  return (
+    <div className="modal-overlay" onClick={onClose}>
+      <div className="modal-content" onClick={(e) => e.stopPropagation()}>
+        <div className="modal-header">
+          <h2>Log {verb}</h2>
+          <button type="button" className="icon-close-btn" onClick={onClose} aria-label="Close">
+            {Icons.close}
+          </button>
+        </div>
+
+        <p className="text-sm opacity-75 mb-3">
+          <strong>{entry.title}</strong> — your previous log ({formatShortDate(entry.dateWatched)}) will be saved in History so you can compare how your thoughts evolved.
+        </p>
+
+        <form onSubmit={(e) => void handleSubmit(e)} className="flex flex-col gap-3">
+          <div className="flex items-center gap-2 flex-wrap">
+            <input
+              type="date"
+              className="input flex-1 min-w-[140px]"
+              value={dateStr}
+              onChange={(e) => setDateStr(e.target.value)}
+            />
+            <div className="quick-picks">
+              <button type="button" onClick={() => setDateStr(toLocalDateInput())}>
+                Today
+              </button>
+              <button
+                type="button"
+                onClick={() => setDateStr(toLocalDateInput(Date.now() - 86_400_000))}
+              >
+                Yesterday
+              </button>
+            </div>
+          </div>
+
+          {activeSystem !== "none" && (
+            <FlexibleRatingPicker
+              system={activeSystem}
+              hasRating={hasRating}
+              headRating={headRating}
+              heartRating={heartRating}
+              simpleRating={simpleRating}
+              onChangeHeadHeart={(h, hr) => {
+                setHeadRating(h);
+                setHeartRating(hr);
+                setHasRating(true);
+              }}
+              onChangeSimple={(val) => {
+                setSimpleRating(val);
+                setHasRating(true);
+              }}
+              onClear={() => setHasRating(false)}
+            />
+          )}
+
+          <textarea
+            className="input input-note w-full resize-none"
+            rows={3}
+            value={notes}
+            onChange={(e) => setNotes(e.target.value)}
+            placeholder={`Fresh thoughts on this ${verb.toLowerCase()} (optional)…`}
+          />
+
+          <div className="flex justify-end gap-2">
+            <button type="button" className="btn btn-ghost btn-sm" onClick={onClose}>
+              Cancel
+            </button>
+            <button type="submit" className="btn btn-primary btn-sm" disabled={saving}>
+              {saving ? "Saving…" : `Save ${verb}`}
+            </button>
+          </div>
+        </form>
       </div>
     </div>
   );
@@ -2411,6 +3214,7 @@ function MediaModal({
   initialStatus = "library",
   initialType,
   ratingSystem,
+  existingTags = [],
   onClose,
   onSuccess,
 }: {
@@ -2418,6 +3222,7 @@ function MediaModal({
   initialStatus?: AppMode;
   initialType?: MediaType;
   ratingSystem: RatingSystem;
+  existingTags?: string[];
   onClose: () => void;
   onSuccess?: (message: string) => void;
 }) {
@@ -2429,18 +3234,21 @@ function MediaModal({
   const addWishlist = useMutation(api.wishlist.addWishlistItem);
   const updateWishlist = useMutation(api.wishlist.updateWishlistItem);
   const bulkAddWishlist = useMutation(api.wishlist.bulkAddWishlistItems);
+  const addDnf = useMutation(api.dnf.addDnfItem);
+  const updateDnf = useMutation(api.dnf.updateDnfItem);
   const moveItemStatus = useMutation(api.mediaEntries.moveItemStatus);
   const getMediaCreator = useAction(api.lookup.getMediaCreator);
 
   const isEditing = Boolean(existing);
   const existingEntry = existing?.status === "library" ? existing : undefined;
   const existingCurrently = existing?.status === "currently" ? existing : undefined;
+  const existingDnf = existing?.status === "dnf" ? existing : undefined;
 
   const [status, setStatus] = useState<AppMode>(() => {
     if (existing) return existing.status;
     try {
       const remembered = localStorage.getItem("headandheart_last_status") as AppMode | null;
-      if (remembered && ["library", "currently", "wishlist"].includes(remembered)) return remembered;
+      if (remembered && ["library", "currently", "wishlist", "dnf"].includes(remembered)) return remembered;
     } catch {
       /* ignore */
     }
@@ -2459,13 +3267,13 @@ function MediaModal({
     }
     return initialType ?? "movie";
   });
-  const [dateStr, setDateStr] = useState(() => {
-    const ts = existing?.activityDate ?? Date.now();
-    return new Date(ts).toISOString().split("T")[0];
-  });
+  const [dateStr, setDateStr] = useState(() => toLocalDateInput(existing?.activityDate ?? Date.now()));
   const [notes, setNotes] = useState(existing?.notes ?? "");
+  const [reason, setReason] = useState(existingDnf?.reason ?? "");
   const [posterUrl, setPosterUrl] = useState(existing?.posterUrl);
   const [isFavorite, setIsFavorite] = useState<boolean>(existingEntry?.isFavorite ?? false);
+  const [tags, setTags] = useState<string[]>(existing?.tags ?? []);
+  const [tagInput, setTagInput] = useState("");
 
   // Rating state — optional on every entry
   const activeRatingSystem: RatingSystem =
@@ -2487,15 +3295,16 @@ function MediaModal({
     existingEntry?.rating ?? (activeRatingSystem === "score_10" ? 7 : activeRatingSystem === "thumbs" ? 1 : 4)
   );
 
-  // Progress state for In Progress
-  const [progress, setProgress] = useState(existingCurrently?.progress ?? 0);
-  const [totalPages, setTotalPages] = useState(existingCurrently?.totalPages ?? 0);
-  const [totalEpisodes, setTotalEpisodes] = useState(existingCurrently?.totalEpisodes ?? 0);
-  const [currentSeason, setCurrentSeason] = useState(existingCurrently?.currentSeason ?? 0);
-  const [currentEpisode, setCurrentEpisode] = useState(existingCurrently?.currentEpisode ?? 0);
+  // Progress state for In Progress / DNF
+  const [progress, setProgress] = useState(existingCurrently?.progress ?? existingDnf?.progress ?? 0);
+  const [totalPages, setTotalPages] = useState(existingCurrently?.totalPages ?? existingDnf?.totalPages ?? 0);
+  const [totalEpisodes, setTotalEpisodes] = useState(existingCurrently?.totalEpisodes ?? existingDnf?.totalEpisodes ?? 0);
+  const [currentSeason, setCurrentSeason] = useState(existingCurrently?.currentSeason ?? existingDnf?.currentSeason ?? 0);
+  const [currentEpisode, setCurrentEpisode] = useState(existingCurrently?.currentEpisode ?? existingDnf?.currentEpisode ?? 0);
   const [useSeasonEpisode, setUseSeasonEpisode] = useState(() => {
-    if (existingCurrently) {
-      return existingCurrently.currentSeason != null || existingCurrently.currentEpisode != null;
+    const src = existingCurrently ?? existingDnf;
+    if (src) {
+      return src.currentSeason != null || src.currentEpisode != null;
     }
     try {
       return localStorage.getItem("headandheart_last_tv_season_ep") === "1";
@@ -2503,6 +3312,13 @@ function MediaModal({
       return false;
     }
   });
+
+  const commitTag = (raw: string) => {
+    const cleaned = normalizeTag(raw);
+    if (!cleaned) return;
+    setTags((prev) => (prev.includes(cleaned) || prev.length >= 10 ? prev : [...prev, cleaned]));
+    setTagInput("");
+  };
 
   const [bulkMode, setBulkMode] = useState(false);
   const [bulkText, setBulkText] = useState("");
@@ -2550,9 +3366,15 @@ function MediaModal({
     const trimmedTitle = title.trim();
     if (!trimmedTitle || loading) return;
     setLoading(true);
-    const timestamp = new Date(dateStr).getTime();
+    const timestamp = parseLocalDateInput(dateStr);
     const trimmedCreator = creator.trim() || undefined;
     const trimmedNotes = notes.trim() || undefined;
+    const trimmedReason = reason.trim() || undefined;
+    const pendingTag = normalizeTag(tagInput);
+    const finalTags =
+      pendingTag && !tags.includes(pendingTag) && tags.length < 10
+        ? [...tags, pendingTag]
+        : tags;
 
     try {
       if (isEditing && existing) {
@@ -2564,11 +3386,13 @@ function MediaModal({
             libraryId: existing.status === "library" ? existing._id : undefined,
             currentlyId: existing.status === "currently" ? existing._id : undefined,
             wishlistId: existing.status === "wishlist" ? existing._id : undefined,
+            dnfId: existing.status === "dnf" ? existing._id : undefined,
             title: trimmedTitle,
             type,
             date: timestamp,
             creator: trimmedCreator,
             notes: trimmedNotes,
+            reason: status === "dnf" ? trimmedReason : undefined,
             posterUrl,
             headRating: r.headRating,
             heartRating: r.heartRating,
@@ -2580,6 +3404,7 @@ function MediaModal({
             totalEpisodes: type === "tvshow" && totalEpisodes > 0 ? totalEpisodes : undefined,
             currentSeason: type === "tvshow" && useSeasonEpisode && currentSeason > 0 ? currentSeason : undefined,
             currentEpisode: type === "tvshow" && useSeasonEpisode && currentEpisode > 0 ? currentEpisode : undefined,
+            tags: finalTags,
           });
           onSuccess?.(`Moved to ${statusLabel(status)}.`);
         } else if (existing.status === "library") {
@@ -2598,6 +3423,7 @@ function MediaModal({
             ratingSystem: r.ratingSystem,
             clearRating: r.clearRating,
             isFavorite,
+            tags: finalTags,
           });
           onSuccess?.("Saved.");
         } else if (existing.status === "currently") {
@@ -2614,6 +3440,25 @@ function MediaModal({
             totalEpisodes: type === "tvshow" && totalEpisodes > 0 ? totalEpisodes : undefined,
             currentSeason: type === "tvshow" && useSeasonEpisode && currentSeason > 0 ? currentSeason : undefined,
             currentEpisode: type === "tvshow" && useSeasonEpisode && currentEpisode > 0 ? currentEpisode : undefined,
+            tags: finalTags,
+          });
+          onSuccess?.("Saved.");
+        } else if (existing.status === "dnf") {
+          await updateDnf({
+            id: existing._id,
+            title: trimmedTitle,
+            type,
+            dateDropped: timestamp,
+            progress,
+            creator: trimmedCreator ?? "",
+            notes: trimmedNotes ?? "",
+            reason: trimmedReason ?? "",
+            posterUrl,
+            totalPages: type === "book" && totalPages > 0 ? totalPages : undefined,
+            totalEpisodes: type === "tvshow" && totalEpisodes > 0 ? totalEpisodes : undefined,
+            currentSeason: type === "tvshow" && useSeasonEpisode && currentSeason > 0 ? currentSeason : undefined,
+            currentEpisode: type === "tvshow" && useSeasonEpisode && currentEpisode > 0 ? currentEpisode : undefined,
+            tags: finalTags,
           });
           onSuccess?.("Saved.");
         } else {
@@ -2625,6 +3470,7 @@ function MediaModal({
             creator: trimmedCreator ?? "",
             notes: trimmedNotes ?? "",
             posterUrl,
+            tags: finalTags,
           });
           onSuccess?.("Saved.");
         }
@@ -2643,6 +3489,7 @@ function MediaModal({
             rating: r.rating,
             ratingSystem: r.ratingSystem,
             isFavorite: isFavorite || undefined,
+            tags: finalTags.length > 0 ? finalTags : undefined,
           });
         } else if (status === "currently") {
           await addCurrently({
@@ -2657,6 +3504,23 @@ function MediaModal({
             totalEpisodes: type === "tvshow" && totalEpisodes > 0 ? totalEpisodes : undefined,
             currentSeason: type === "tvshow" && useSeasonEpisode && currentSeason > 0 ? currentSeason : undefined,
             currentEpisode: type === "tvshow" && useSeasonEpisode && currentEpisode > 0 ? currentEpisode : undefined,
+            tags: finalTags.length > 0 ? finalTags : undefined,
+          });
+        } else if (status === "dnf") {
+          await addDnf({
+            title: trimmedTitle,
+            type,
+            dateDropped: timestamp,
+            progress: progress > 0 ? progress : undefined,
+            creator: trimmedCreator,
+            notes: trimmedNotes,
+            reason: trimmedReason,
+            posterUrl,
+            totalPages: type === "book" && totalPages > 0 ? totalPages : undefined,
+            totalEpisodes: type === "tvshow" && totalEpisodes > 0 ? totalEpisodes : undefined,
+            currentSeason: type === "tvshow" && useSeasonEpisode && currentSeason > 0 ? currentSeason : undefined,
+            currentEpisode: type === "tvshow" && useSeasonEpisode && currentEpisode > 0 ? currentEpisode : undefined,
+            tags: finalTags.length > 0 ? finalTags : undefined,
           });
         } else {
           await addWishlist({
@@ -2666,6 +3530,7 @@ function MediaModal({
             creator: trimmedCreator,
             notes: trimmedNotes,
             posterUrl,
+            tags: finalTags.length > 0 ? finalTags : undefined,
           });
         }
         onSuccess?.("Added.");
@@ -2695,7 +3560,7 @@ function MediaModal({
       .filter((l) => l.length > 0);
     if (lines.length === 0 || loading) return;
     setLoading(true);
-    const timestamp = new Date(dateStr).getTime();
+    const timestamp = parseLocalDateInput(dateStr);
     try {
       if (status === "wishlist") {
         await bulkAddWishlist({
@@ -2746,7 +3611,7 @@ function MediaModal({
 
         {/* Status segmented picker */}
         <div className="segmented-control mb-3" role="radiogroup" aria-label="Status">
-          {(["library", "currently", "wishlist"] as AppMode[]).map((s) => (
+          {(["library", "currently", "wishlist", "dnf"] as AppMode[]).map((s) => (
             <button
               key={s}
               type="button"
@@ -2755,13 +3620,22 @@ function MediaModal({
               className={`segment-btn ${status === s ? `active segment-${s}` : ""}`}
               onClick={() => {
                 setStatus(s);
-                if (s === "library") setBulkMode(false);
+                if (s === "library" || s === "dnf") setBulkMode(false);
               }}
             >
               {statusLabel(s)}
             </button>
           ))}
         </div>
+
+        {isEditing && existingEntry?.relogs && existingEntry.relogs.length > 0 && status !== "library" && (
+          <div className="error-banner mb-3 text-xs">
+            Moving this entry out of Done will remove its {existingEntry.relogs.length} saved{" "}
+            {reexperienceVerb(existingEntry.type).toLowerCase()} history log
+            {existingEntry.relogs.length === 1 ? "" : "s"}. To log another{" "}
+            {reexperienceVerb(existingEntry.type).toLowerCase()}, use the {reexperienceVerb(existingEntry.type)} button on the detail card instead.
+          </div>
+        )}
 
         {bulkMode && canBulk ? (
           <div className="flex flex-col gap-3">
@@ -2858,12 +3732,12 @@ function MediaModal({
                 onChange={(e) => setDateStr(e.target.value)}
               />
               <div className="quick-picks">
-                <button type="button" onClick={() => setDateStr(new Date().toISOString().split("T")[0])}>
+                <button type="button" onClick={() => setDateStr(toLocalDateInput())}>
                   Today
                 </button>
                 <button
                   type="button"
-                  onClick={() => setDateStr(new Date(Date.now() - 86_400_000).toISOString().split("T")[0])}
+                  onClick={() => setDateStr(toLocalDateInput(Date.now() - 86_400_000))}
                 >
                   Yesterday
                 </button>
@@ -2902,8 +3776,8 @@ function MediaModal({
               </label>
             )}
 
-            {/* Progress section for In Progress items */}
-            {status === "currently" && (
+            {/* Progress section for In Progress or DNF items */}
+            {(status === "currently" || status === "dnf") && (
               <ProgressInputs
                 type={type}
                 progress={progress}
@@ -2921,6 +3795,16 @@ function MediaModal({
               />
             )}
 
+            {status === "dnf" && (
+              <input
+                className="input w-full"
+                type="text"
+                value={reason}
+                onChange={(e) => setReason(e.target.value)}
+                placeholder="Why did you stop? (optional)"
+              />
+            )}
+
             {/* Notes / Review */}
             <textarea
               className="input input-note w-full resize-none"
@@ -2929,6 +3813,75 @@ function MediaModal({
               onChange={(e) => setNotes(e.target.value)}
               placeholder={status === "library" ? "Jot a short review or thought (optional)…" : "Notes (optional)…"}
             />
+
+            {/* Optional #tags input */}
+            <div className="tag-editor">
+              {tags.length > 0 && (
+                <div className="entry-tags mb-1.5">
+                  {tags.map((tag) => (
+                    <button
+                      key={tag}
+                      type="button"
+                      className="tag-chip is-active"
+                      onClick={() => setTags((prev) => prev.filter((t) => t !== tag))}
+                      title="Remove tag"
+                    >
+                      <span>#{tag}</span>
+                      <span aria-hidden="true">×</span>
+                    </button>
+                  ))}
+                </div>
+              )}
+              <div className="flex gap-1.5">
+                <input
+                  className="input text-xs flex-1 !py-1.5"
+                  type="text"
+                  value={tagInput}
+                  disabled={tags.length >= 10}
+                  onChange={(e) => {
+                    const val = e.target.value;
+                    if (val.endsWith(",")) {
+                      commitTag(val.slice(0, -1));
+                    } else {
+                      setTagInput(val);
+                    }
+                  }}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter") {
+                      e.preventDefault();
+                      commitTag(tagInput);
+                    }
+                  }}
+                  placeholder={tags.length >= 10 ? "Max 10 tags" : "Add #tag (press Enter or comma)…"}
+                />
+                {tagInput.trim() && (
+                  <button
+                    type="button"
+                    className="btn btn-ghost btn-sm"
+                    onClick={() => commitTag(tagInput)}
+                  >
+                    + Tag
+                  </button>
+                )}
+              </div>
+              {existingTags.filter((t) => !tags.includes(t)).length > 0 && tags.length < 10 && (
+                <div className="entry-tags mt-1.5">
+                  {existingTags
+                    .filter((t) => !tags.includes(t))
+                    .slice(0, 6)
+                    .map((sug) => (
+                      <button
+                        key={sug}
+                        type="button"
+                        className="tag-chip opacity-65"
+                        onClick={() => commitTag(sug)}
+                      >
+                        + #{sug}
+                      </button>
+                    ))}
+                </div>
+              )}
+            </div>
 
             <div className="flex gap-2 justify-end pt-1">
               <button type="button" className="btn btn-ghost btn-sm" onClick={onClose}>
@@ -3191,7 +4144,7 @@ function CompleteModal({
   const [simpleRating, setSimpleRating] = useState(
     ratingSystem === "score_10" ? 7 : ratingSystem === "thumbs" ? 1 : 4
   );
-  const [dateWatched, setDateWatched] = useState(new Date().toISOString().split("T")[0]);
+  const [dateWatched, setDateWatched] = useState(() => toLocalDateInput());
   const [notes, setNotes] = useState(item.notes ?? "");
   const [loading, setLoading] = useState(false);
 
@@ -3215,7 +4168,7 @@ function CompleteModal({
             ? simpleRating
             : undefined,
         ratingSystem: hasRating && ratingSystem !== "none" ? ratingSystem : undefined,
-        dateWatched: new Date(dateWatched).getTime(),
+        dateWatched: parseLocalDateInput(dateWatched),
         notes: notes.trim() || undefined,
       });
       onSuccess?.("Finished!");
@@ -3266,12 +4219,12 @@ function CompleteModal({
               onChange={(e) => setDateWatched(e.target.value)}
             />
             <div className="quick-picks">
-              <button type="button" onClick={() => setDateWatched(new Date().toISOString().split("T")[0])}>
+              <button type="button" onClick={() => setDateWatched(toLocalDateInput())}>
                 Today
               </button>
               <button
                 type="button"
-                onClick={() => setDateWatched(new Date(Date.now() - 86_400_000).toISOString().split("T")[0])}
+                onClick={() => setDateWatched(toLocalDateInput(Date.now() - 86_400_000))}
               >
                 Yesterday
               </button>
@@ -3500,7 +4453,7 @@ function RatingGrid({
 
 interface BackfillTarget {
   id: string;
-  status: "library" | "currently" | "wishlist";
+  status: "library" | "currently" | "wishlist" | "dnf";
   title: string;
   type: MediaType;
   needsPoster: boolean;
@@ -3598,6 +4551,7 @@ function ImportModal({
     workspace.library.forEach((i) => set.add(`library|${i.type}|${normalizeTitleKey(i.title)}`));
     workspace.currently.forEach((i) => set.add(`currently|${i.type}|${normalizeTitleKey(i.title)}`));
     workspace.wishlist.forEach((i) => set.add(`wishlist|${i.type}|${normalizeTitleKey(i.title)}`));
+    (workspace.dnf ?? []).forEach((i) => set.add(`dnf|${i.type}|${normalizeTitleKey(i.title)}`));
     return set;
   }, [workspace]);
 
@@ -3640,6 +4594,20 @@ function ImportModal({
         list.push({
           id: i._id,
           status: "wishlist",
+          title: i.title,
+          type: i.type,
+          needsPoster,
+          needsCreator,
+        });
+      }
+    });
+    (workspace.dnf ?? []).forEach((i) => {
+      const needsPoster = !i.posterUrl;
+      const needsCreator = supportsCreator(i.type) && !i.creator;
+      if (needsPoster || needsCreator) {
+        list.push({
+          id: i._id,
+          status: "dnf",
           title: i.title,
           type: i.type,
           needsPoster,
@@ -3898,6 +4866,8 @@ function ImportModal({
                 ? { status: "library" as const, id: item.id as Id<"mediaEntries"> }
                 : item.status === "currently"
                 ? { status: "currently" as const, id: item.id as Id<"currentlyItems"> }
+                : item.status === "dnf"
+                ? { status: "dnf" as const, id: item.id as Id<"dnfItems"> }
                 : { status: "wishlist" as const, id: item.id as Id<"wishlistItems"> };
             const changed = await patchMetadata({
               target: targetArg,
@@ -4126,6 +5096,7 @@ function ImportModal({
                       <span><strong>{summary.library}</strong> Done</span>
                       {summary.currently > 0 && <span><strong>{summary.currently}</strong> In Progress</span>}
                       {summary.wishlist > 0 && <span><strong>{summary.wishlist}</strong> Wishlist</span>}
+                      {summary.dnf > 0 && <span><strong>{summary.dnf}</strong> DNF</span>}
                       {summary.rated > 0 && <span><strong>{summary.rated}</strong> Rated</span>}
                       {summary.withNotes > 0 && <span><strong>{summary.withNotes}</strong> Notes</span>}
                     </div>
@@ -4175,6 +5146,7 @@ function ImportModal({
                           <option value="library">Done</option>
                           <option value="currently">In Progress</option>
                           <option value="wishlist">Wishlist</option>
+                          <option value="dnf">Did Not Finish</option>
                         </select>
                       </label>
                     </div>

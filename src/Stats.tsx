@@ -1,24 +1,158 @@
 import { useEffect, useMemo, useState } from "react";
-import { useAction } from "convex/react";
+import { useAction, useMutation } from "convex/react";
+import { ConvexError } from "convex/values";
 import { api } from "../convex/_generated/api";
 import {
     computeJournalStats,
+    computeYearLongestWeekStreak,
     friendlyType,
+    getAvailableYears,
+    getEntriesForYear,
     getNormalizedScore,
     type HeadHeartEntry,
     type MediaEntry,
+    type MediaType,
     type RatingSystem,
+    type YearlyGoal,
 } from "./types";
 
 interface StatsProps {
     entries: MediaEntry[];
     ratingSystem?: RatingSystem;
+    yearlyGoals?: YearlyGoal[];
+    readOnly?: boolean;
     onBack: () => void;
+    onOpenWrapped?: (year: number) => void;
+    onToast?: (msg: string) => void;
 }
 
-export default function StatsView({ entries, onBack }: StatsProps) {
-    const stats = useMemo(() => computeJournalStats(entries), [entries]);
-    const worldComparison = useWorldComparison(entries);
+const GOAL_TYPE_OPTIONS: { value: "" | MediaType; label: string }[] = [
+    { value: "", label: "All media" },
+    { value: "movie", label: "Movies" },
+    { value: "book", label: "Books" },
+    { value: "tvshow", label: "TV Shows" },
+    { value: "videogame", label: "Video Games" },
+    { value: "boardgame", label: "Board Games" },
+];
+
+function mediaAccentColor(type?: MediaType): string {
+    switch (type) {
+        case "movie":
+            return "var(--accent-movie)";
+        case "book":
+            return "var(--accent-book)";
+        case "tvshow":
+            return "var(--accent-tvshow)";
+        case "videogame":
+            return "var(--accent-videogame)";
+        case "boardgame":
+            return "var(--accent-boardgame)";
+        default:
+            return "var(--color-primary)";
+    }
+}
+
+export default function StatsView({
+    entries,
+    yearlyGoals,
+    readOnly = false,
+    onBack,
+    onOpenWrapped,
+    onToast,
+}: StatsProps) {
+    const currentYear = new Date().getFullYear();
+    const availableYears = useMemo(() => getAvailableYears(entries), [entries]);
+    const [selectedYear, setSelectedYear] = useState<number | null>(null);
+    const activeYear =
+        selectedYear !== null && availableYears.includes(selectedYear) ? selectedYear : null;
+
+    const filteredEntries = useMemo(
+        () => (activeYear === null ? entries : getEntriesForYear(entries, activeYear)),
+        [entries, activeYear]
+    );
+
+    const stats = useMemo(() => computeJournalStats(filteredEntries), [filteredEntries]);
+    const worldComparison = useWorldComparison(filteredEntries);
+
+    const wrappedYear = activeYear ?? availableYears[0];
+    const goalYear = activeYear ?? new Date().getFullYear();
+
+    const goalYearEntries = useMemo(
+        () => (activeYear === goalYear ? filteredEntries : getEntriesForYear(entries, goalYear)),
+        [activeYear, goalYear, filteredEntries, entries]
+    );
+
+    const allGoals = useMemo(() => yearlyGoals ?? [], [yearlyGoals]);
+    const activeYearGoals = useMemo(
+        () => allGoals.filter((g) => g.year === goalYear),
+        [allGoals, goalYear]
+    );
+
+    const updateYearlyGoals = useMutation(api.users.updateYearlyGoals);
+    const [addingGoal, setAddingGoal] = useState(false);
+    const [goalType, setGoalType] = useState<"" | MediaType>("");
+    const [goalTarget, setGoalTarget] = useState("24");
+    const [savingGoal, setSavingGoal] = useState(false);
+    const [goalError, setGoalError] = useState<string | null>(null);
+
+    const handleSaveGoal = async (e: React.FormEvent) => {
+        e.preventDefault();
+        setGoalError(null);
+        const parsedTarget = Number.parseInt(goalTarget, 10);
+        if (!Number.isInteger(parsedTarget) || parsedTarget < 1 || parsedTarget > 9999) {
+            setGoalError("Enter a whole number between 1 and 9999.");
+            return;
+        }
+        const typeVal = goalType === "" ? undefined : goalType;
+        const nextGoals: YearlyGoal[] = [
+            ...allGoals.filter((g) => !(g.year === goalYear && g.type === typeVal)),
+            { year: goalYear, target: parsedTarget, ...(typeVal ? { type: typeVal } : {}) },
+        ];
+        if (nextGoals.length > 24) {
+            setGoalError("You can save up to 24 goals across all years.");
+            return;
+        }
+        setSavingGoal(true);
+        try {
+            await updateYearlyGoals({ yearlyGoals: nextGoals });
+            setAddingGoal(false);
+            setGoalType("");
+            setGoalTarget("24");
+            onToast?.(`Goal saved for ${goalYear}`);
+        } catch (err) {
+            const msg =
+                err instanceof ConvexError
+                    ? String(err.data)
+                    : err instanceof Error
+                    ? err.message
+                    : "Couldn't save goal.";
+            setGoalError(msg);
+        } finally {
+            setSavingGoal(false);
+        }
+    };
+
+    const handleDeleteGoal = async (goal: YearlyGoal) => {
+        setSavingGoal(true);
+        setGoalError(null);
+        try {
+            const nextGoals = allGoals.filter(
+                (g) => !(g.year === goal.year && g.type === goal.type)
+            );
+            await updateYearlyGoals({ yearlyGoals: nextGoals });
+            onToast?.("Goal removed");
+        } catch (err) {
+            const msg =
+                err instanceof ConvexError
+                    ? String(err.data)
+                    : err instanceof Error
+                    ? err.message
+                    : "Couldn't remove goal.";
+            setGoalError(msg);
+        } finally {
+            setSavingGoal(false);
+        }
+    };
 
     const scaleDistributions = useMemo(() => {
         const starBuckets = Array.from({ length: 10 }, (_, idx) => ({
@@ -31,7 +165,7 @@ export default function StatsView({ entries, onBack }: StatsProps) {
         }));
         let starTotal = 0;
         let score10Total = 0;
-        for (const e of entries) {
+        for (const e of filteredEntries) {
             if (e.ratingSystem === "stars_5" && e.rating != null && e.rating > 0) {
                 const slot = Math.min(9, Math.max(0, Math.round(e.rating * 2) - 1));
                 starBuckets[slot].count++;
@@ -43,28 +177,244 @@ export default function StatsView({ entries, onBack }: StatsProps) {
             }
         }
         return { starBuckets, starTotal, score10Buckets, score10Total };
-    }, [entries]);
+    }, [filteredEntries]);
+
+    const showGoalsSection = !readOnly || activeYearGoals.length > 0;
 
     return (
         <div className="flex flex-col gap-5 pb-12">
             <section className="page-sheet">
-                <div className="flex flex-wrap items-center justify-between gap-4">
+                <div className="flex flex-wrap items-center justify-between gap-3">
                     <h1 className="text-4xl">Journal Stats</h1>
-                    <button onClick={onBack} className="btn btn-ghost btn-sm">← Back</button>
+                    <div className="flex flex-wrap items-center gap-2">
+                        {onOpenWrapped && availableYears.length > 0 && wrappedYear !== undefined && (
+                            <button
+                                type="button"
+                                onClick={() => onOpenWrapped(wrappedYear)}
+                                className="btn btn-primary btn-sm"
+                            >
+                                ✨ {wrappedYear} Wrapped
+                            </button>
+                        )}
+                        <button type="button" onClick={onBack} className="btn btn-ghost btn-sm">
+                            ← Back
+                        </button>
+                    </div>
                 </div>
+
+                {availableYears.length > 0 && (
+                    <div
+                        className="lb-type-bar mt-4 !mb-0"
+                        role="tablist"
+                        aria-label="Filter stats by year"
+                    >
+                        <button
+                            type="button"
+                            role="tab"
+                            aria-selected={activeYear === null}
+                            onClick={() => setSelectedYear(null)}
+                            className={`lb-type-pill ${activeYear === null ? "active" : ""}`}
+                        >
+                            All Time
+                        </button>
+                        {availableYears.map((yr) => (
+                            <button
+                                key={yr}
+                                type="button"
+                                role="tab"
+                                aria-selected={activeYear === yr}
+                                onClick={() => setSelectedYear(yr)}
+                                className={`lb-type-pill ${activeYear === yr ? "active" : ""}`}
+                            >
+                                {yr}
+                            </button>
+                        ))}
+                    </div>
+                )}
+
                 <div className="stats-grid mt-5">
-                    <StatCard label="Finished" value={stats.total.toString()} detail="entries" />
+                    <StatCard
+                        label="Finished"
+                        value={stats.total.toString()}
+                        detail={activeYear !== null ? `in ${activeYear}` : "entries"}
+                    />
                     <StatCard
                         label="Average"
                         value={stats.ratedCount > 0 ? stats.averageRating.toFixed(1) : "—"}
                         detail={stats.ratedCount > 0 ? `across ${stats.ratedCount} rated` : "no ratings yet"}
                     />
                     <StatCard label="Top type" value={stats.topTypeLabel} detail={`${stats.topTypeCount} logged`} />
-                    <StatCard label="Streak" value={`${stats.currentStreak}`} detail="weeks" />
+                    <StatCard
+                        label={activeYear !== null && activeYear !== currentYear ? "Best streak" : "Streak"}
+                        value={`${
+                            activeYear !== null && activeYear !== currentYear
+                                ? computeYearLongestWeekStreak(entries, activeYear)
+                                : stats.currentStreak
+                        }`}
+                        detail="weeks"
+                    />
                 </div>
             </section>
 
-            {entries.length === 0 ? (
+            {showGoalsSection && (
+                <Section title={`${goalYear} Goals`}>
+                    <div className="flex flex-col gap-3.5">
+                        {activeYearGoals.length === 0 ? (
+                            <p className="margin-note">
+                                Set a calm, zero-guilt pace for {goalYear} — track a media type or your total journal.
+                            </p>
+                        ) : (
+                            <div className="flex flex-col gap-3">
+                                {activeYearGoals.map((goal) => {
+                                    const current = goal.type
+                                        ? goalYearEntries.filter((e) => e.type === goal.type).length
+                                        : goalYearEntries.length;
+                                    const label = goal.type ? friendlyType(goal.type) : "total titles";
+                                    const pct = Math.min(100, Math.round((current / Math.max(1, goal.target)) * 100));
+                                    const reached = current >= goal.target;
+                                    const accent = mediaAccentColor(goal.type);
+
+                                    return (
+                                        <div
+                                            key={`${goal.year}-${goal.type ?? "all"}`}
+                                            className="rounded-lg px-3.5 py-3"
+                                            style={{
+                                                background: "var(--paper-raised)",
+                                                border: "1px solid var(--app-border)",
+                                            }}
+                                        >
+                                            <div className="flex items-center justify-between gap-2 mb-2">
+                                                <div className="flex flex-wrap items-baseline gap-2 min-w-0">
+                                                    <span className="text-base font-medium">
+                                                        <strong>{current}</strong> / {goal.target} {label} in {goal.year}
+                                                    </span>
+                                                    {reached ? (
+                                                        <span
+                                                            className="text-xs px-2 py-0.5 rounded-full"
+                                                            style={{
+                                                                background: "color-mix(in srgb, var(--color-accent) 20%, transparent)",
+                                                                color: "var(--accent-videogame)",
+                                                            }}
+                                                        >
+                                                            ✓ Goal reached
+                                                        </span>
+                                                    ) : (
+                                                        <span className="text-xs opacity-60">{pct}%</span>
+                                                    )}
+                                                </div>
+                                                {!readOnly && (
+                                                    <button
+                                                        type="button"
+                                                        onClick={() => void handleDeleteGoal(goal)}
+                                                        disabled={savingGoal}
+                                                        className="action-btn action-btn-danger text-base leading-none px-2 py-0.5"
+                                                        title={`Remove ${label} goal`}
+                                                        aria-label={`Remove ${label} goal`}
+                                                    >
+                                                        ×
+                                                    </button>
+                                                )}
+                                            </div>
+                                            <div className="chart-bar-track !h-2">
+                                                <div
+                                                    className="chart-bar-fill transition-all duration-300"
+                                                    style={{
+                                                        width: `${pct}%`,
+                                                        background: reached ? "var(--color-accent)" : accent,
+                                                    }}
+                                                />
+                                            </div>
+                                        </div>
+                                    );
+                                })}
+                            </div>
+                        )}
+
+                        {!readOnly && (
+                            <div className="pt-1">
+                                {!addingGoal ? (
+                                    <button
+                                        type="button"
+                                        onClick={() => {
+                                            setAddingGoal(true);
+                                            setGoalError(null);
+                                        }}
+                                        className="btn btn-ghost btn-sm"
+                                    >
+                                        + Add goal
+                                    </button>
+                                ) : (
+                                    <form
+                                        onSubmit={(e) => void handleSaveGoal(e)}
+                                        className="flex flex-wrap items-end gap-2.5 rounded-lg p-3"
+                                        style={{
+                                            background: "var(--desk)",
+                                            border: "1px solid var(--app-border)",
+                                        }}
+                                    >
+                                        <label className="flex flex-col gap-1 text-xs" style={{ color: "var(--app-muted)" }}>
+                                            <span>Media type</span>
+                                            <select
+                                                className="select"
+                                                value={goalType}
+                                                onChange={(e) => setGoalType(e.target.value as "" | MediaType)}
+                                                disabled={savingGoal}
+                                            >
+                                                {GOAL_TYPE_OPTIONS.map((opt) => (
+                                                    <option key={opt.value || "all"} value={opt.value}>
+                                                        {opt.label}
+                                                    </option>
+                                                ))}
+                                            </select>
+                                        </label>
+                                        <label className="flex flex-col gap-1 text-xs" style={{ color: "var(--app-muted)" }}>
+                                            <span>Target in {goalYear}</span>
+                                            <input
+                                                type="number"
+                                                min={1}
+                                                max={9999}
+                                                step={1}
+                                                className="input w-28"
+                                                value={goalTarget}
+                                                onChange={(e) => setGoalTarget(e.target.value)}
+                                                disabled={savingGoal}
+                                                required
+                                            />
+                                        </label>
+                                        <div className="flex items-center gap-2">
+                                            <button
+                                                type="submit"
+                                                className="btn btn-primary btn-sm"
+                                                disabled={savingGoal}
+                                            >
+                                                {savingGoal ? "Saving…" : "Save"}
+                                            </button>
+                                            <button
+                                                type="button"
+                                                className="btn btn-ghost btn-sm"
+                                                disabled={savingGoal}
+                                                onClick={() => {
+                                                    setAddingGoal(false);
+                                                    setGoalError(null);
+                                                }}
+                                            >
+                                                Cancel
+                                            </button>
+                                        </div>
+                                        {goalError && (
+                                            <p className="w-full text-xs mt-1" style={{ color: "var(--color-negative)" }}>
+                                                {goalError}
+                                            </p>
+                                        )}
+                                    </form>
+                                )}
+                            </div>
+                        )}
+                    </div>
+                </Section>
+            )}
+
+            {filteredEntries.length === 0 ? (
                 <div className="empty-state">
                     <p className="empty-line">No stats yet.</p>
                     <p className="empty-sub">Log a finished title first.</p>
@@ -229,8 +579,8 @@ export default function StatsView({ entries, onBack }: StatsProps) {
                         </Section>
                     )}
 
-                    <Section title="Activity">
-                        <ContributionGraph entries={entries} />
+                    <Section title={activeYear !== null ? `Activity in ${activeYear}` : "Activity"}>
+                        <ContributionGraph entries={entries} year={activeYear ?? undefined} />
                     </Section>
 
                     {stats.ratedCount > 0 && (
@@ -284,56 +634,98 @@ export function StatCard({ label, value, detail }: { label: string; value: strin
     );
 }
 
-export function ContributionGraph({ entries }: { entries: MediaEntry[] }) {
+export function ContributionGraph({ entries, year }: { entries: MediaEntry[]; year?: number }) {
     const { weeks, monthLabels, totalInYear, maxDayCount } = useMemo(() => {
         const dayCounts = new Map<string, number>();
         const toDateKey = (d: Date) =>
             `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
 
         entries.forEach((entry) => {
-            const key = toDateKey(new Date(entry.dateWatched));
-            dayCounts.set(key, (dayCounts.get(key) ?? 0) + 1);
+            const primaryKey = toDateKey(new Date(entry.dateWatched));
+            dayCounts.set(primaryKey, (dayCounts.get(primaryKey) ?? 0) + 1);
+            if (entry.relogs) {
+                entry.relogs.forEach((relog) => {
+                    const relogKey = toDateKey(new Date(relog.date));
+                    dayCounts.set(relogKey, (dayCounts.get(relogKey) ?? 0) + 1);
+                });
+            }
         });
 
         const today = new Date();
         today.setHours(0, 0, 0, 0);
-        // Align end to Saturday of the current week, or start 52 weeks back from Sunday of current week
-        const start = new Date(today);
-        start.setDate(today.getDate() - today.getDay() - 52 * 7);
 
         const weekColumns: { date: Date; key: string; count: number; isFuture: boolean }[][] = [];
         const months: { colIndex: number; label: string }[] = [];
-        let lastMonth = -1;
         let total = 0;
         let maxCount = 0;
 
-        const cursor = new Date(start);
-        for (let w = 0; w < 53; w++) {
-            const col: { date: Date; key: string; count: number; isFuture: boolean }[] = [];
-            for (let d = 0; d < 7; d++) {
-                const cellDate = new Date(cursor);
-                const key = toDateKey(cellDate);
-                const isFuture = cellDate > today;
-                const count = isFuture ? 0 : (dayCounts.get(key) ?? 0);
-                if (!isFuture) {
-                    total += count;
-                    if (count > maxCount) maxCount = count;
+        if (year !== undefined) {
+            const jan1 = new Date(year, 0, 1);
+            const dec31 = new Date(year, 11, 31);
+            const gridStart = new Date(jan1);
+            gridStart.setDate(jan1.getDate() - jan1.getDay());
+            const gridEnd = new Date(dec31);
+            gridEnd.setDate(dec31.getDate() + (6 - dec31.getDay()));
+
+            const cursor = new Date(gridStart);
+            let w = 0;
+            while (cursor <= gridEnd) {
+                const col: { date: Date; key: string; count: number; isFuture: boolean }[] = [];
+                for (let d = 0; d < 7; d++) {
+                    const cellDate = new Date(cursor);
+                    const key = toDateKey(cellDate);
+                    const isOutOfYear = cellDate.getFullYear() !== year;
+                    const count = isOutOfYear ? 0 : (dayCounts.get(key) ?? 0);
+                    if (!isOutOfYear) {
+                        total += count;
+                        if (count > maxCount) maxCount = count;
+                        if (cellDate.getDate() === 1) {
+                            months.push({
+                                colIndex: w,
+                                label: cellDate.toLocaleDateString(undefined, { month: "short" }),
+                            });
+                        }
+                    }
+                    col.push({ date: cellDate, key, count, isFuture: isOutOfYear });
+                    cursor.setDate(cursor.getDate() + 1);
                 }
-                if (d === 0 && cellDate.getMonth() !== lastMonth && !isFuture) {
-                    months.push({
-                        colIndex: w,
-                        label: cellDate.toLocaleDateString(undefined, { month: "short" }),
-                    });
-                    lastMonth = cellDate.getMonth();
-                }
-                col.push({ date: cellDate, key, count, isFuture });
-                cursor.setDate(cursor.getDate() + 1);
+                weekColumns.push(col);
+                w++;
             }
-            weekColumns.push(col);
+        } else {
+            // Rolling 52 weeks back from Sunday of current week
+            const start = new Date(today);
+            start.setDate(today.getDate() - today.getDay() - 52 * 7);
+
+            let lastMonth = -1;
+            const cursor = new Date(start);
+            for (let w = 0; w < 53; w++) {
+                const col: { date: Date; key: string; count: number; isFuture: boolean }[] = [];
+                for (let d = 0; d < 7; d++) {
+                    const cellDate = new Date(cursor);
+                    const key = toDateKey(cellDate);
+                    const isFuture = cellDate > today;
+                    const count = isFuture ? 0 : (dayCounts.get(key) ?? 0);
+                    if (!isFuture) {
+                        total += count;
+                        if (count > maxCount) maxCount = count;
+                    }
+                    if (d === 0 && cellDate.getMonth() !== lastMonth && !isFuture) {
+                        months.push({
+                            colIndex: w,
+                            label: cellDate.toLocaleDateString(undefined, { month: "short" }),
+                        });
+                        lastMonth = cellDate.getMonth();
+                    }
+                    col.push({ date: cellDate, key, count, isFuture });
+                    cursor.setDate(cursor.getDate() + 1);
+                }
+                weekColumns.push(col);
+            }
         }
 
         return { weeks: weekColumns, monthLabels: months, totalInYear: total, maxDayCount: maxCount };
-    }, [entries]);
+    }, [entries, year]);
 
     const getLevel = (count: number) => {
         if (count <= 0) return 0;
@@ -345,12 +737,15 @@ export function ContributionGraph({ entries }: { entries: MediaEntry[] }) {
         return 4;
     };
 
+    const summaryText =
+        year !== undefined
+            ? `${totalInYear} logged in ${year}`
+            : `${totalInYear} ${totalInYear === 1 ? "entry" : "entries"} logged in the last year`;
+
     return (
         <div className="contrib-wrapper">
             <div className="flex flex-wrap items-baseline justify-between gap-2 mb-3">
-                <p className="margin-note">
-                    {totalInYear} {totalInYear === 1 ? "entry" : "entries"} logged in the last year
-                </p>
+                <p className="margin-note">{summaryText}</p>
                 <div className="contrib-legend" aria-hidden="true">
                     <span>Less</span>
                     {[0, 1, 2, 3, 4].map((lvl) => (
