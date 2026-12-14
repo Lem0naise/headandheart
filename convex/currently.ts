@@ -2,14 +2,12 @@ import { v } from "convex/values";
 import { query, mutation } from "./_generated/server";
 import { getAuthUserId } from "@convex-dev/auth/server";
 import { ratingSystemValidator } from "./users";
-
-const mediaTypeValidator = v.union(
-  v.literal("movie"),
-  v.literal("book"),
-  v.literal("tvshow"),
-  v.literal("videogame"),
-  v.literal("boardgame")
-);
+import {
+  mediaTypeValidator,
+  migrateListItems,
+  normalizeTags,
+  removeListItemsForItem,
+} from "./listHelpers";
 
 export const addCurrentlyItem = mutation({
   args: {
@@ -24,6 +22,7 @@ export const addCurrentlyItem = mutation({
     currentSeason: v.optional(v.number()),
     currentEpisode: v.optional(v.number()),
     posterUrl: v.optional(v.string()),
+    tags: v.optional(v.array(v.string())),
   },
   handler: async (ctx, args) => {
     const userId = await getAuthUserId(ctx);
@@ -41,6 +40,7 @@ export const addCurrentlyItem = mutation({
       currentSeason: args.currentSeason,
       currentEpisode: args.currentEpisode,
       posterUrl: args.posterUrl,
+      tags: normalizeTags(args.tags),
     });
   },
 });
@@ -82,6 +82,7 @@ export const updateCurrentlyItem = mutation({
     currentSeason: v.optional(v.number()),
     currentEpisode: v.optional(v.number()),
     posterUrl: v.optional(v.string()),
+    tags: v.optional(v.array(v.string())),
   },
   handler: async (ctx, args) => {
     const userId = await getAuthUserId(ctx);
@@ -101,6 +102,7 @@ export const updateCurrentlyItem = mutation({
     if (args.currentSeason !== undefined) updates.currentSeason = args.currentSeason;
     if (args.currentEpisode !== undefined) updates.currentEpisode = args.currentEpisode;
     if (args.posterUrl !== undefined) updates.posterUrl = args.posterUrl;
+    if (args.tags !== undefined) updates.tags = normalizeTags(args.tags);
     await ctx.db.patch("currentlyItems", args.id, updates);
   },
 });
@@ -113,6 +115,7 @@ export const deleteCurrentlyItem = mutation({
     const item = await ctx.db.get("currentlyItems", args.id);
     if (!item) throw new Error("Item not found");
     if (item.userId !== userId) throw new Error("Not authorized");
+    await removeListItemsForItem(ctx, userId, args.id);
     await ctx.db.delete("currentlyItems", args.id);
   },
 });
@@ -125,7 +128,7 @@ export const promoteToCurrently = mutation({
     const wishlistItem = await ctx.db.get("wishlistItems", args.wishlistItemId);
     if (!wishlistItem) throw new Error("Wishlist item not found");
     if (wishlistItem.userId !== userId) throw new Error("Not authorized");
-    await ctx.db.insert("currentlyItems", {
+    const newId = await ctx.db.insert("currentlyItems", {
       userId,
       title: wishlistItem.title,
       type: wishlistItem.type,
@@ -135,7 +138,9 @@ export const promoteToCurrently = mutation({
       creator: wishlistItem.creator,
       notes: wishlistItem.notes,
       posterUrl: wishlistItem.posterUrl,
+      tags: wishlistItem.tags,
     });
+    await migrateListItems(ctx, userId, args.wishlistItemId, "currently", newId);
     await ctx.db.delete("wishlistItems", args.wishlistItemId);
   },
 });
@@ -162,7 +167,7 @@ export const completeCurrently = mutation({
     if (args.heartRating !== undefined && (!Number.isInteger(args.heartRating) || args.heartRating < 0 || args.heartRating > 5)) {
       throw new Error("Heart rating must be an integer from 0-5");
     }
-    await ctx.db.insert("mediaEntries", {
+    const newId = await ctx.db.insert("mediaEntries", {
       userId,
       title: currentlyItem.title,
       type: currentlyItem.type,
@@ -176,7 +181,9 @@ export const completeCurrently = mutation({
       creator: currentlyItem.creator,
       notes: args.notes ?? currentlyItem.notes,
       posterUrl: currentlyItem.posterUrl,
+      tags: currentlyItem.tags,
     });
+    await migrateListItems(ctx, userId, args.currentlyItemId, "library", newId);
     await ctx.db.delete("currentlyItems", args.currentlyItemId);
   },
 });
@@ -189,7 +196,7 @@ export const demoteCurrently = mutation({
     const currentlyItem = await ctx.db.get("currentlyItems", args.currentlyItemId);
     if (!currentlyItem) throw new Error("Item not found");
     if (currentlyItem.userId !== userId) throw new Error("Not authorized");
-    await ctx.db.insert("wishlistItems", {
+    const newId = await ctx.db.insert("wishlistItems", {
       userId,
       title: currentlyItem.title,
       type: currentlyItem.type,
@@ -198,7 +205,9 @@ export const demoteCurrently = mutation({
       creator: currentlyItem.creator,
       notes: currentlyItem.notes,
       posterUrl: currentlyItem.posterUrl,
+      tags: currentlyItem.tags,
     });
+    await migrateListItems(ctx, userId, args.currentlyItemId, "wishlist", newId);
     await ctx.db.delete("currentlyItems", args.currentlyItemId);
   },
 });

@@ -2,14 +2,7 @@ import { v } from "convex/values";
 import { mutation } from "./_generated/server";
 import { getAuthUserId } from "@convex-dev/auth/server";
 import { ratingSystemValidator } from "./users";
-
-const mediaTypeValidator = v.union(
-  v.literal("movie"),
-  v.literal("book"),
-  v.literal("tvshow"),
-  v.literal("videogame"),
-  v.literal("boardgame"),
-);
+import { mediaTypeValidator, normalizeTags, relogValidator } from "./listHelpers";
 
 const commonFields = {
   title: v.string(),
@@ -20,6 +13,7 @@ const commonFields = {
   creator: v.optional(v.string()),
   notes: v.optional(v.string()),
   posterUrl: v.optional(v.string()),
+  tags: v.optional(v.array(v.string())),
 };
 
 const importedRowValidator = v.union(
@@ -31,6 +25,7 @@ const importedRowValidator = v.union(
     rating: v.optional(v.number()),
     ratingSystem: v.optional(ratingSystemValidator),
     isFavorite: v.optional(v.boolean()),
+    relogs: v.optional(v.array(relogValidator)),
   }),
   v.object({
     status: v.literal("wishlist"),
@@ -40,6 +35,16 @@ const importedRowValidator = v.union(
     status: v.literal("currently"),
     ...commonFields,
     progress: v.number(),
+    totalPages: v.optional(v.number()),
+    totalEpisodes: v.optional(v.number()),
+    currentSeason: v.optional(v.number()),
+    currentEpisode: v.optional(v.number()),
+  }),
+  v.object({
+    status: v.literal("dnf"),
+    ...commonFields,
+    reason: v.optional(v.string()),
+    progress: v.optional(v.number()),
     totalPages: v.optional(v.number()),
     totalEpisodes: v.optional(v.number()),
     currentSeason: v.optional(v.number()),
@@ -106,21 +111,29 @@ export const importMediaRows = mutation({
 
     const strategy = args.duplicateStrategy ?? (args.mode === "replace" ? "allow" : "skip");
 
-    const [existingLibrary, existingWishlist, existingCurrently] = await Promise.all([
+    const [existingLibrary, existingWishlist, existingCurrently, existingDnf] = await Promise.all([
       ctx.db.query("mediaEntries").withIndex("by_user", (q) => q.eq("userId", userId)).collect(),
       ctx.db.query("wishlistItems").withIndex("by_user", (q) => q.eq("userId", userId)).collect(),
       ctx.db.query("currentlyItems").withIndex("by_user", (q) => q.eq("userId", userId)).collect(),
+      ctx.db.query("dnfItems").withIndex("by_user", (q) => q.eq("userId", userId)).collect(),
     ]);
 
     if (args.mode === "replace") {
+      const existingListItems = await ctx.db
+        .query("listItems")
+        .withIndex("by_user", (q) => q.eq("userId", userId))
+        .collect();
+      for (const item of existingListItems) await ctx.db.delete("listItems", item._id);
       for (const item of existingLibrary) await ctx.db.delete("mediaEntries", item._id);
       for (const item of existingWishlist) await ctx.db.delete("wishlistItems", item._id);
       for (const item of existingCurrently) await ctx.db.delete("currentlyItems", item._id);
+      for (const item of existingDnf) await ctx.db.delete("dnfItems", item._id);
     }
 
     const libraryByKey = new Map<string, (typeof existingLibrary)[number]>();
     const wishlistByKey = new Map<string, (typeof existingWishlist)[number]>();
     const currentlyByKey = new Map<string, (typeof existingCurrently)[number]>();
+    const dnfByKey = new Map<string, (typeof existingDnf)[number]>();
 
     if (args.mode !== "replace") {
       for (const item of existingLibrary) {
@@ -132,6 +145,9 @@ export const importMediaRows = mutation({
       for (const item of existingCurrently) {
         currentlyByKey.set(`${item.type}|${normalizeTitleKey(item.title)}`, item);
       }
+      for (const item of existingDnf) {
+        dnfByKey.set(`${item.type}|${normalizeTitleKey(item.title)}`, item);
+      }
     }
 
     const seenInBatch = new Set<string>();
@@ -140,7 +156,7 @@ export const importMediaRows = mutation({
     let skipped = 0;
     const backfillTargets: {
       id: string;
-      status: "library" | "currently" | "wishlist";
+      status: "library" | "currently" | "wishlist" | "dnf";
       title: string;
       type: MediaType;
       needsPoster: boolean;
@@ -163,8 +179,13 @@ export const importMediaRows = mutation({
       }
       seenInBatch.add(batchKey);
 
+      const cleanTags = normalizeTags(row.tags);
+
       if (row.status === "library") {
         validateImportedRatings(row);
+        if (row.relogs) {
+          for (const r of row.relogs) validateImportedRatings(r);
+        }
         const match = libraryByKey.get(key);
 
         if (match && strategy === "skip") {
@@ -173,19 +194,7 @@ export const importMediaRows = mutation({
         }
 
         if (match && strategy === "update") {
-          const patch: Partial<{
-            dateWatched: number;
-            wishlistedAt: number;
-            startedAt: number;
-            headRating: number;
-            heartRating: number;
-            rating: number;
-            ratingSystem: RatingSystem;
-            creator: string;
-            notes: string;
-            posterUrl: string;
-            isFavorite: boolean;
-          }> = {};
+          const patch: Record<string, unknown> = {};
 
           const hasExistingRating =
             (match.headRating !== undefined && match.heartRating !== undefined) ||
@@ -206,6 +215,10 @@ export const importMediaRows = mutation({
           if (row.wishlistedAt && !match.wishlistedAt) patch.wishlistedAt = row.wishlistedAt;
           if (row.startedAt && !match.startedAt) patch.startedAt = row.startedAt;
           if (row.isFavorite === true && !match.isFavorite) patch.isFavorite = true;
+          if (cleanTags && (!match.tags || match.tags.length === 0)) patch.tags = cleanTags;
+          if (row.relogs && row.relogs.length > 0 && (!match.relogs || match.relogs.length === 0)) {
+            patch.relogs = row.relogs;
+          }
 
           if (Object.keys(patch).length > 0) {
             await ctx.db.patch("mediaEntries", match._id, patch);
@@ -246,21 +259,21 @@ export const importMediaRows = mutation({
           notes: row.notes,
           posterUrl: row.posterUrl,
           isFavorite: row.isFavorite === true ? true : undefined,
+          tags: cleanTags,
+          relogs: row.relogs && row.relogs.length > 0 ? row.relogs : undefined,
         });
         imported++;
-        {
-          const needsPoster = !row.posterUrl;
-          const needsCreator = canLookupCreator(row.type) && !row.creator;
-          if (needsPoster || needsCreator) {
-            backfillTargets.push({
-              id,
-              status: "library",
-              title: trimmedTitle,
-              type: row.type,
-              needsPoster,
-              needsCreator,
-            });
-          }
+        const needsPoster = !row.posterUrl;
+        const needsCreator = canLookupCreator(row.type) && !row.creator;
+        if (needsPoster || needsCreator) {
+          backfillTargets.push({
+            id,
+            status: "library",
+            title: trimmedTitle,
+            type: row.type,
+            needsPoster,
+            needsCreator,
+          });
         }
       } else if (row.status === "wishlist") {
         const match = wishlistByKey.get(key);
@@ -269,16 +282,12 @@ export const importMediaRows = mutation({
           continue;
         }
         if (match && strategy === "update") {
-          const patch: Partial<{
-            creator: string;
-            notes: string;
-            posterUrl: string;
-            startedAt: number;
-          }> = {};
+          const patch: Record<string, unknown> = {};
           if (row.creator && !match.creator) patch.creator = row.creator;
           if (row.notes && !match.notes) patch.notes = row.notes;
           if (row.posterUrl && !match.posterUrl) patch.posterUrl = row.posterUrl;
           if (row.startedAt && !match.startedAt) patch.startedAt = row.startedAt;
+          if (cleanTags && (!match.tags || match.tags.length === 0)) patch.tags = cleanTags;
           if (Object.keys(patch).length > 0) {
             await ctx.db.patch("wishlistItems", match._id, patch);
             updated++;
@@ -312,43 +321,36 @@ export const importMediaRows = mutation({
           creator: row.creator,
           notes: row.notes,
           posterUrl: row.posterUrl,
+          tags: cleanTags,
         });
         imported++;
-        {
-          const needsPoster = !row.posterUrl;
-          const needsCreator = canLookupCreator(row.type) && !row.creator;
-          if (needsPoster || needsCreator) {
-            backfillTargets.push({
-              id,
-              status: "wishlist",
-              title: trimmedTitle,
-              type: row.type,
-              needsPoster,
-              needsCreator,
-            });
-          }
+        const needsPoster = !row.posterUrl;
+        const needsCreator = canLookupCreator(row.type) && !row.creator;
+        if (needsPoster || needsCreator) {
+          backfillTargets.push({
+            id,
+            status: "wishlist",
+            title: trimmedTitle,
+            type: row.type,
+            needsPoster,
+            needsCreator,
+          });
         }
-      } else {
+      } else if (row.status === "currently") {
         const match = currentlyByKey.get(key);
         if (match && strategy === "skip") {
           skipped++;
           continue;
         }
         if (match && strategy === "update") {
-          const patch: Partial<{
-            creator: string;
-            notes: string;
-            posterUrl: string;
-            totalPages: number;
-            totalEpisodes: number;
-            wishlistedAt: number;
-          }> = {};
+          const patch: Record<string, unknown> = {};
           if (row.creator && !match.creator) patch.creator = row.creator;
           if (row.notes && !match.notes) patch.notes = row.notes;
           if (row.posterUrl && !match.posterUrl) patch.posterUrl = row.posterUrl;
           if (row.totalPages && !match.totalPages) patch.totalPages = row.totalPages;
           if (row.totalEpisodes && !match.totalEpisodes) patch.totalEpisodes = row.totalEpisodes;
           if (row.wishlistedAt && !match.wishlistedAt) patch.wishlistedAt = row.wishlistedAt;
+          if (cleanTags && (!match.tags || match.tags.length === 0)) patch.tags = cleanTags;
           if (Object.keys(patch).length > 0) {
             await ctx.db.patch("currentlyItems", match._id, patch);
             updated++;
@@ -387,21 +389,90 @@ export const importMediaRows = mutation({
           creator: row.creator,
           notes: row.notes,
           posterUrl: row.posterUrl,
+          tags: cleanTags,
         });
         imported++;
-        {
-          const needsPoster = !row.posterUrl;
-          const needsCreator = canLookupCreator(row.type) && !row.creator;
+        const needsPoster = !row.posterUrl;
+        const needsCreator = canLookupCreator(row.type) && !row.creator;
+        if (needsPoster || needsCreator) {
+          backfillTargets.push({
+            id,
+            status: "currently",
+            title: trimmedTitle,
+            type: row.type,
+            needsPoster,
+            needsCreator,
+          });
+        }
+      } else {
+        // dnf
+        const match = dnfByKey.get(key);
+        if (match && strategy === "skip") {
+          skipped++;
+          continue;
+        }
+        if (match && strategy === "update") {
+          const patch: Record<string, unknown> = {};
+          if (row.creator && !match.creator) patch.creator = row.creator;
+          if (row.notes && !match.notes) patch.notes = row.notes;
+          const trimmedReason = row.reason?.trim();
+          if (trimmedReason && !match.reason) patch.reason = trimmedReason;
+          if (row.posterUrl && !match.posterUrl) patch.posterUrl = row.posterUrl;
+          if (cleanTags && (!match.tags || match.tags.length === 0)) patch.tags = cleanTags;
+          if (Object.keys(patch).length > 0) {
+            await ctx.db.patch("dnfItems", match._id, patch);
+            updated++;
+          } else {
+            skipped++;
+          }
+
+          const finalPoster = match.posterUrl || row.posterUrl;
+          const finalCreator = match.creator || row.creator;
+          const needsPoster = !finalPoster;
+          const needsCreator = canLookupCreator(row.type) && !finalCreator;
           if (needsPoster || needsCreator) {
             backfillTargets.push({
-              id,
-              status: "currently",
+              id: match._id,
+              status: "dnf",
               title: trimmedTitle,
               type: row.type,
               needsPoster,
               needsCreator,
             });
           }
+          continue;
+        }
+
+        const id = await ctx.db.insert("dnfItems", {
+          userId,
+          title: trimmedTitle,
+          type: row.type,
+          dateDropped: row.date,
+          startedAt: row.startedAt,
+          wishlistedAt: row.wishlistedAt,
+          progress: row.progress,
+          totalPages: row.totalPages,
+          totalEpisodes: row.totalEpisodes,
+          currentSeason: row.currentSeason,
+          currentEpisode: row.currentEpisode,
+          creator: row.creator,
+          notes: row.notes,
+          reason: row.reason?.trim() || undefined,
+          posterUrl: row.posterUrl,
+          tags: cleanTags,
+        });
+        imported++;
+        const needsPoster = !row.posterUrl;
+        const needsCreator = canLookupCreator(row.type) && !row.creator;
+        if (needsPoster || needsCreator) {
+          backfillTargets.push({
+            id,
+            status: "dnf",
+            title: trimmedTitle,
+            type: row.type,
+            needsPoster,
+            needsCreator,
+          });
         }
       }
     }
@@ -416,6 +487,7 @@ export const patchImportedMetadata = mutation({
       v.object({ status: v.literal("library"), id: v.id("mediaEntries") }),
       v.object({ status: v.literal("currently"), id: v.id("currentlyItems") }),
       v.object({ status: v.literal("wishlist"), id: v.id("wishlistItems") }),
+      v.object({ status: v.literal("dnf"), id: v.id("dnfItems") }),
     ),
     posterUrl: v.optional(v.string()),
     creator: v.optional(v.string()),
@@ -450,13 +522,24 @@ export const patchImportedMetadata = mutation({
       return true;
     }
 
-    const doc = await ctx.db.get("wishlistItems", args.target.id);
+    if (args.target.status === "wishlist") {
+      const doc = await ctx.db.get("wishlistItems", args.target.id);
+      if (!doc || doc.userId !== userId) return false;
+      const patch: Partial<{ posterUrl: string; creator: string }> = {};
+      if (poster && !doc.posterUrl) patch.posterUrl = poster;
+      if (creator && !doc.creator) patch.creator = creator;
+      if (Object.keys(patch).length === 0) return false;
+      await ctx.db.patch("wishlistItems", args.target.id, patch);
+      return true;
+    }
+
+    const doc = await ctx.db.get("dnfItems", args.target.id);
     if (!doc || doc.userId !== userId) return false;
     const patch: Partial<{ posterUrl: string; creator: string }> = {};
     if (poster && !doc.posterUrl) patch.posterUrl = poster;
     if (creator && !doc.creator) patch.creator = creator;
     if (Object.keys(patch).length === 0) return false;
-    await ctx.db.patch("wishlistItems", args.target.id, patch);
+    await ctx.db.patch("dnfItems", args.target.id, patch);
     return true;
   },
 });

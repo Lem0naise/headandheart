@@ -11,6 +11,7 @@ import {
   friendlyType,
   getNormalizedScore,
   isHeadHeartEntry,
+  reexperienceVerb,
   resizeAvatarFile,
   type MediaEntry,
   type MediaType,
@@ -160,6 +161,8 @@ function ProfileEntryModal({
     return () => window.removeEventListener("keydown", handleKeyDown);
   }, [onClose]);
 
+  const relogCount = entry.relogs?.length ?? 0;
+
   return (
     <div className="modal-overlay" onClick={onClose}>
       <div className="modal-content" onClick={(e) => e.stopPropagation()}>
@@ -188,8 +191,21 @@ function ProfileEntryModal({
               {friendlyType(entry.type)}
               {entry.creator ? ` · ${entry.creator}` : ""}
             </p>
-            <div className="text-base">
+            <div className="text-base flex flex-wrap items-center gap-2">
               <CompactPosterRating entry={entry} />
+              {relogCount > 0 && (
+                <span
+                  className="inline-flex items-center px-2 py-0.5 rounded-full text-xs"
+                  style={{
+                    background: "var(--paper-raised)",
+                    border: "1px solid var(--app-border)",
+                    color: "var(--app-muted)",
+                  }}
+                  title={`${1 + relogCount} logs (${reexperienceVerb(entry.type)} ×${relogCount})`}
+                >
+                  ↻ {1 + relogCount}×
+                </span>
+              )}
             </div>
             {entry.headRating != null && entry.heartRating != null && (
               <p className="text-xs opacity-70">
@@ -472,7 +488,7 @@ export default function ProfilePage({
   const initials = computeInitials(settings.displayName || "?");
   const editInitials = computeInitials(displayName.trim() || settings.displayName || "?");
 
-  if (activityOpen) {
+  if (activityOpen && !locked) {
     return (
       <div className="flex flex-col gap-4 pb-12">
         <section className="page-sheet">

@@ -1,5 +1,5 @@
 import { strFromU8, unzipSync } from "fflate";
-import type { MediaType, RatingSystem } from "./types";
+import { normalizeTag, type MediaType, type RatingSystem, type RelogEntry } from "./types";
 
 export type ImportSourceId =
   | "headandheart"
@@ -22,11 +22,13 @@ export type ImportedRow =
       creator?: string;
       notes?: string;
       posterUrl?: string;
+      tags?: string[];
       headRating?: number;
       heartRating?: number;
       rating?: number;
       ratingSystem?: RatingSystem;
       isFavorite?: boolean;
+      relogs?: RelogEntry[];
     }
   | {
       status: "wishlist";
@@ -37,6 +39,7 @@ export type ImportedRow =
       creator?: string;
       notes?: string;
       posterUrl?: string;
+      tags?: string[];
     }
   | {
       status: "currently";
@@ -47,7 +50,26 @@ export type ImportedRow =
       creator?: string;
       notes?: string;
       posterUrl?: string;
+      tags?: string[];
       progress: number;
+      totalPages?: number;
+      totalEpisodes?: number;
+      currentSeason?: number;
+      currentEpisode?: number;
+    }
+  | {
+      status: "dnf";
+      title: string;
+      type: MediaType;
+      date: number;
+      wishlistedAt?: number;
+      startedAt?: number;
+      creator?: string;
+      notes?: string;
+      reason?: string;
+      posterUrl?: string;
+      tags?: string[];
+      progress?: number;
       totalPages?: number;
       totalEpisodes?: number;
       currentSeason?: number;
@@ -59,6 +81,7 @@ export interface ImportSummary {
   library: number;
   currently: number;
   wishlist: number;
+  dnf: number;
   rated: number;
   withNotes: number;
   missingPosters: number;
@@ -75,7 +98,7 @@ export interface ParseResult {
 
 export interface GenericImportOptions {
   defaultType: MediaType;
-  defaultStatus: "library" | "currently" | "wishlist";
+  defaultStatus: "library" | "currently" | "wishlist" | "dnf";
 }
 
 const VALID_MEDIA_TYPES: readonly MediaType[] = [
@@ -263,6 +286,7 @@ export function summarizeRows(rows: ImportedRow[]): ImportSummary {
   let library = 0;
   let currently = 0;
   let wishlist = 0;
+  let dnf = 0;
   let rated = 0;
   let withNotes = 0;
   let missingPosters = 0;
@@ -278,6 +302,8 @@ export function summarizeRows(rows: ImportedRow[]): ImportSummary {
       }
     } else if (row.status === "currently") {
       currently++;
+    } else if (row.status === "dnf") {
+      dnf++;
     } else {
       wishlist++;
     }
@@ -290,10 +316,85 @@ export function summarizeRows(rows: ImportedRow[]): ImportSummary {
     library,
     currently,
     wishlist,
+    dnf,
     rated,
     withNotes,
     missingPosters,
   };
+}
+
+function parseTagList(raw: string): string[] | undefined {
+  if (!raw.trim()) return undefined;
+  const parts = raw
+    .split(/[|,]/)
+    .map((t) => normalizeTag(t))
+    .filter(Boolean);
+  const unique = Array.from(new Set(parts)).slice(0, 10);
+  return unique.length > 0 ? unique : undefined;
+}
+
+function parseCanonicalRelogs(raw: string): RelogEntry[] | undefined {
+  if (!raw.trim()) return undefined;
+  try {
+    const parsed: unknown = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return undefined;
+    const valid: RelogEntry[] = [];
+    for (const item of parsed) {
+      if (!item || typeof item !== "object") continue;
+      const obj = item as Record<string, unknown>;
+      const date = typeof obj.date === "number" && Number.isFinite(obj.date) ? obj.date : undefined;
+      if (date === undefined) continue;
+
+      const ratingSystem =
+        typeof obj.ratingSystem === "string" &&
+        VALID_RATING_SYSTEMS.includes(obj.ratingSystem as RatingSystem)
+          ? (obj.ratingSystem as RatingSystem)
+          : undefined;
+
+      const headRating =
+        typeof obj.headRating === "number" &&
+        Number.isInteger(obj.headRating) &&
+        obj.headRating >= 0 &&
+        obj.headRating <= 5
+          ? obj.headRating
+          : undefined;
+      const heartRating =
+        typeof obj.heartRating === "number" &&
+        Number.isInteger(obj.heartRating) &&
+        obj.heartRating >= 0 &&
+        obj.heartRating <= 5
+          ? obj.heartRating
+          : undefined;
+
+      let rating: number | undefined;
+      if (typeof obj.rating === "number" && Number.isFinite(obj.rating)) {
+        if (ratingSystem === "score_10") {
+          rating = clampScore10(obj.rating);
+        } else if (ratingSystem === "stars_5") {
+          rating = Math.max(0, Math.min(5, obj.rating));
+        } else if (ratingSystem === "thumbs") {
+          rating = obj.rating ? 1 : 0;
+        }
+      }
+
+      valid.push({
+        id:
+          typeof obj.id === "string" && obj.id
+            ? obj.id
+            : `relog-${date}-${valid.length}`,
+        date,
+        headRating,
+        heartRating,
+        rating,
+        ratingSystem,
+        notes: typeof obj.notes === "string" && obj.notes.trim() ? obj.notes.trim() : undefined,
+      });
+    }
+    valid.sort((a, b) => b.date - a.date);
+    return valid.length > 0 ? valid : undefined;
+  } catch {
+    return undefined;
+  }
 }
 
 function parseCanonicalTable(table: CsvTable): ParseResult {
@@ -307,7 +408,7 @@ function parseCanonicalTable(table: CsvTable): ParseResult {
     const type = table.col(row, "type") as MediaType;
     if (
       !title ||
-      !["library", "wishlist", "currently"].includes(status) ||
+      !["library", "wishlist", "currently", "dnf"].includes(status) ||
       !VALID_MEDIA_TYPES.includes(type)
     ) {
       skippedInvalid++;
@@ -324,6 +425,7 @@ function parseCanonicalTable(table: CsvTable): ParseResult {
       creator: table.col(row, "creator") || undefined,
       notes: table.col(row, "notes") || undefined,
       posterUrl: table.col(row, "posterUrl") || undefined,
+      tags: parseTagList(table.col(row, "tags")),
     };
 
     if (status === "library") {
@@ -357,6 +459,7 @@ function parseCanonicalTable(table: CsvTable): ParseResult {
 
       const favRaw = table.col(row, "isFavorite").toLowerCase();
       const isFavorite = favRaw === "true" || favRaw === "1" ? true : undefined;
+      const relogs = parseCanonicalRelogs(table.col(row, "relogs"));
 
       rows.push({
         status: "library",
@@ -368,6 +471,7 @@ function parseCanonicalTable(table: CsvTable): ParseResult {
         rating,
         ratingSystem,
         isFavorite,
+        relogs,
       });
     } else if (status === "currently") {
       const numOrUndef = (key: string) => {
@@ -381,6 +485,25 @@ function parseCanonicalTable(table: CsvTable): ParseResult {
         ...common,
         wishlistedAt,
         progress: numOrUndef("progress") ?? 0,
+        totalPages: numOrUndef("totalPages"),
+        totalEpisodes: numOrUndef("totalEpisodes"),
+        currentSeason: numOrUndef("currentSeason"),
+        currentEpisode: numOrUndef("currentEpisode"),
+      });
+    } else if (status === "dnf") {
+      const numOrUndef = (key: string) => {
+        const raw = table.col(row, key);
+        if (!raw) return undefined;
+        const n = Number(raw);
+        return Number.isFinite(n) ? n : undefined;
+      };
+      rows.push({
+        status: "dnf",
+        ...common,
+        wishlistedAt,
+        startedAt,
+        reason: table.col(row, "reason") || undefined,
+        progress: numOrUndef("progress"),
         totalPages: numOrUndef("totalPages"),
         totalEpisodes: numOrUndef("totalEpisodes"),
         currentSeason: numOrUndef("currentSeason"),
@@ -513,7 +636,6 @@ function parseStoryGraphDatesRead(raw: string): { startedAt?: number; finishedAt
 
 function parseStoryGraphTable(table: CsvTable): ParseResult {
   const rows: ImportedRow[] = [];
-  const dnfRows: ImportedRow[] = [];
   const warnings: string[] = [];
   let roundedQuarterStars = 0;
 
@@ -531,6 +653,7 @@ function parseStoryGraphTable(table: CsvTable): ParseResult {
     const review = cleanHtmlNotes(table.col(row, "Review"));
     const moods = table.col(row, "Moods");
     const pace = table.col(row, "Pace");
+    const tags = parseTagList(table.col(row, "Tags"));
     const metaParts: string[] = [];
     if (moods) metaParts.push(`Moods: ${moods}`);
     if (pace) metaParts.push(`Pace: ${pace}`);
@@ -538,13 +661,16 @@ function parseStoryGraphTable(table: CsvTable): ParseResult {
     const notes = noteParts.join("\n\n") || undefined;
 
     if (statusRaw === "did-not-finish") {
-      dnfRows.push({
-        status: "wishlist",
+      rows.push({
+        status: "dnf",
         title,
         type: "book",
         date: lastDateRead ?? dateAdded ?? Date.now(),
+        startedAt: parsedRange.startedAt,
+        wishlistedAt: dateAdded,
         creator: author,
-        notes: notes ? `[DNF] ${notes}` : "[DNF]",
+        notes,
+        tags,
       });
       continue;
     }
@@ -558,6 +684,7 @@ function parseStoryGraphTable(table: CsvTable): ParseResult {
         wishlistedAt: dateAdded,
         creator: author,
         notes,
+        tags,
         progress: 0,
       });
     } else if (statusRaw === "to-read") {
@@ -568,6 +695,7 @@ function parseStoryGraphTable(table: CsvTable): ParseResult {
         date: dateAdded ?? Date.now(),
         creator: author,
         notes,
+        tags,
       });
     } else {
       const starRaw = table.col(row, "Star Rating");
@@ -591,6 +719,7 @@ function parseStoryGraphTable(table: CsvTable): ParseResult {
         wishlistedAt: dateAdded && dateAdded < finishedDate ? dateAdded : undefined,
         creator: author,
         notes,
+        tags,
         rating: roundedRating,
         ratingSystem: roundedRating !== undefined ? "stars_5" : undefined,
       });
@@ -602,17 +731,12 @@ function parseStoryGraphTable(table: CsvTable): ParseResult {
       `Rounded ${roundedQuarterStars} quarter-star rating${roundedQuarterStars === 1 ? "" : "s"} to the nearest half-star.`
     );
   }
-  if (dnfRows.length > 0) {
-    warnings.push(
-      `Found ${dnfRows.length} "Did Not Finish" book${dnfRows.length === 1 ? "" : "s"} (toggle below to include as Wishlist with [DNF] note).`
-    );
-  }
 
   return {
     source: "storygraph",
     sourceLabel: "The StoryGraph Export",
     rows,
-    dnfRows,
+    dnfRows: [],
     warnings,
     summary: summarizeRows(rows),
   };
@@ -762,8 +886,10 @@ interface LetterboxdMergedFilm {
   ratingDate?: number;
   creator?: string;
   review?: string;
+  reviewDate?: number;
   tags?: string;
   rewatch?: boolean;
+  diaryLogs: { date: number; rating?: number; review?: string }[];
 }
 
 function letterboxdFilmKey(name: string, year: string, uri?: string): string {
@@ -784,17 +910,34 @@ function mergeLetterboxdCsvIntoMap(
     const uri = table.col(row, "Letterboxd URI", "LetterboxdURI");
     const key = letterboxdFilmKey(name, year, uri);
 
-    const existing = films.get(key) ?? { title: name, year: year || undefined };
+    const existing = films.get(key) ?? {
+      title: name,
+      year: year || undefined,
+      diaryLogs: [],
+    };
     const logDate = parseFlexibleDate(table.col(row, "Date"));
     const watchedDate = parseFlexibleDate(table.col(row, "Watched Date", "WatchedDate"));
     const effectiveDate = watchedDate ?? logDate;
     const ratingRaw = table.col(row, "Rating");
     const ratingNum = ratingRaw ? Number(ratingRaw) : NaN;
     const hasRating = Number.isFinite(ratingNum) && ratingNum > 0 && ratingNum <= 5;
+    const rounded = hasRating ? roundHalfStar(ratingNum) : undefined;
     const directors = table.col(row, "Directors") || undefined;
     const review = cleanHtmlNotes(table.col(row, "Review"));
     const tags = table.col(row, "Tags") || undefined;
     const rewatch = table.col(row, "Rewatch").toLowerCase() === "yes";
+
+    if (kind === "diary" && effectiveDate !== undefined) {
+      existing.diaryLogs.push({ date: effectiveDate, rating: rounded, review });
+    } else if (kind === "reviews" && effectiveDate !== undefined) {
+      const sameDayLog = existing.diaryLogs.find((l) => Math.abs(l.date - effectiveDate) < 86_400_000);
+      if (sameDayLog) {
+        if (review && !sameDayLog.review) sameDayLog.review = review;
+        if (rounded !== undefined && sameDayLog.rating === undefined) sameDayLog.rating = rounded;
+      } else {
+        existing.diaryLogs.push({ date: effectiveDate, rating: rounded, review });
+      }
+    }
 
     // Prefer the most recent Watched Date from diary/reviews over generic Date
     if (watchedDate && (!existing.watchedDate || watchedDate > existing.watchedDate)) {
@@ -803,7 +946,7 @@ function mergeLetterboxdCsvIntoMap(
     if (logDate && (!existing.date || logDate > existing.date)) {
       existing.date = logDate;
     }
-    if (hasRating) {
+    if (rounded !== undefined) {
       // ratings.csv always wins (represents current overall film rating);
       // otherwise prefer the newest watch/review rating
       if (
@@ -812,18 +955,25 @@ function mergeLetterboxdCsvIntoMap(
         (effectiveDate !== undefined &&
           (existing.ratingDate === undefined || effectiveDate >= existing.ratingDate))
       ) {
-        existing.rating = roundHalfStar(ratingNum);
+        existing.rating = rounded;
         existing.ratingDate = effectiveDate ?? existing.ratingDate;
       }
     }
     if (directors && !existing.creator) {
       existing.creator = directors;
     }
-    if (review && (!existing.review || review.length > existing.review.length)) {
-      existing.review = review;
+    if (review) {
+      if (
+        !existing.review ||
+        (effectiveDate !== undefined &&
+          (existing.reviewDate === undefined || effectiveDate >= existing.reviewDate))
+      ) {
+        existing.review = review;
+        existing.reviewDate = effectiveDate ?? existing.reviewDate;
+      }
     }
-    if (tags && !existing.tags) {
-      existing.tags = tags;
+    if (tags) {
+      existing.tags = existing.tags ? `${existing.tags},${tags}` : tags;
     }
     if (rewatch) {
       existing.rewatch = true;
@@ -831,6 +981,20 @@ function mergeLetterboxdCsvIntoMap(
 
     films.set(key, existing);
   }
+}
+
+function buildLetterboxdRelogs(film: LetterboxdMergedFilm): RelogEntry[] | undefined {
+  if (film.diaryLogs.length <= 1) return undefined;
+  // Sort newest first; index 0 corresponds to the top-level dateWatched, indices 1..N are prior watches
+  const sorted = film.diaryLogs.slice().sort((a, b) => b.date - a.date);
+  const prior = sorted.slice(1).map((log, idx) => ({
+    id: `lb-relog-${log.date}-${idx}`,
+    date: log.date,
+    rating: log.rating,
+    ratingSystem: log.rating !== undefined ? ("stars_5" as const) : undefined,
+    notes: log.review,
+  }));
+  return prior.length > 0 ? prior : undefined;
 }
 
 const IGNORED_LETTERBOXD_DIRS = new Set(["__macosx", "deleted", "orphaned", "lists", "likes"]);
@@ -894,18 +1058,17 @@ export function parseLetterboxdZip(bytes: Uint8Array): ParseResult {
   for (const [key, film] of films.entries()) {
     watchedKeys.add(key);
     if (!film.year) watchedTitlesWithoutYear.add(normalizeTitleKey(film.title));
-    const noteParts: string[] = [];
-    if (film.review) noteParts.push(film.review);
-    if (film.tags) noteParts.push(`Tags: ${film.tags}`);
     rows.push({
       status: "library",
       title: film.title,
       type: "movie",
       date: film.watchedDate ?? film.date ?? Date.now(),
       creator: film.creator,
-      notes: noteParts.join("\n\n") || undefined,
+      notes: film.review,
+      tags: film.tags ? parseTagList(film.tags) : undefined,
       rating: film.rating,
       ratingSystem: film.rating !== undefined ? "stars_5" : undefined,
+      relogs: buildLetterboxdRelogs(film),
     });
   }
 
@@ -986,18 +1149,17 @@ function parseLetterboxdCsvTable(table: CsvTable, fileName?: string): ParseResul
 
   const rows: ImportedRow[] = [];
   for (const film of films.values()) {
-    const noteParts: string[] = [];
-    if (film.review) noteParts.push(film.review);
-    if (film.tags) noteParts.push(`Tags: ${film.tags}`);
     rows.push({
       status: "library",
       title: film.title,
       type: "movie",
       date: film.watchedDate ?? film.date ?? Date.now(),
       creator: film.creator,
-      notes: noteParts.join("\n\n") || undefined,
+      notes: film.review,
+      tags: film.tags ? parseTagList(film.tags) : undefined,
       rating: film.rating,
       ratingSystem: film.rating !== undefined ? "stars_5" : undefined,
+      relogs: buildLetterboxdRelogs(film),
     });
   }
 
@@ -1033,8 +1195,8 @@ function mapGenericType(raw: string, fallback: MediaType): MediaType {
 
 function mapGenericStatus(
   raw: string,
-  fallback: "library" | "currently" | "wishlist"
-): "library" | "currently" | "wishlist" {
+  fallback: "library" | "currently" | "wishlist" | "dnf"
+): "library" | "currently" | "wishlist" | "dnf" {
   const v = raw.trim().toLowerCase();
   if (!v) return fallback;
   if (["done", "finished", "library", "watched", "read", "played", "completed"].includes(v)) {
@@ -1042,6 +1204,9 @@ function mapGenericStatus(
   }
   if (["currently", "in progress", "inprogress", "reading", "watching", "playing"].includes(v)) {
     return "currently";
+  }
+  if (["dnf", "did not finish", "did-not-finish", "dropped", "abandoned"].includes(v)) {
+    return "dnf";
   }
   if (["wishlist", "watchlist", "to-read", "toread", "backlog", "planned", "want"].includes(v)) {
     return "wishlist";
@@ -1113,6 +1278,15 @@ function parseGenericTable(table: CsvTable, options: GenericImportOptions): Pars
         creator,
         notes,
         progress: 0,
+      });
+    } else if (status === "dnf") {
+      rows.push({
+        status: "dnf",
+        title,
+        type,
+        date,
+        creator,
+        notes,
       });
     } else {
       rows.push({

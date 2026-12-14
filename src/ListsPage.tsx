@@ -1,0 +1,1052 @@
+import { useMemo, useState, type FormEvent } from "react";
+import { useMutation, useQuery } from "convex/react";
+import { ConvexError } from "convex/values";
+import { api } from "../convex/_generated/api";
+import type { Id } from "../convex/_generated/dataModel";
+import {
+  getNormalizedScore,
+  type AppMode,
+  type HydratedList,
+  type HydratedListItem,
+  type MediaType,
+} from "./types";
+
+export interface ListsPageProps {
+  onBack: () => void;
+  onToast: (msg: string) => void;
+  onInspectItem?: (itemStatus: AppMode, itemId: string) => void;
+}
+
+const MEDIA_TYPE_ORDER: MediaType[] = [
+  "movie",
+  "tvshow",
+  "book",
+  "videogame",
+  "boardgame",
+];
+
+function errorMessage(err: unknown, fallback: string): string {
+  if (err instanceof ConvexError && typeof err.data === "string") return err.data;
+  return fallback;
+}
+
+function mediaShortLabel(type: MediaType): string {
+  switch (type) {
+    case "movie":
+      return "Movie";
+    case "tvshow":
+      return "TV";
+    case "book":
+      return "Book";
+    case "videogame":
+      return "Game";
+    case "boardgame":
+      return "Board";
+  }
+}
+
+function mediaCountLabel(type: MediaType, count: number): string {
+  switch (type) {
+    case "movie":
+      return count === 1 ? "1 movie" : `${count} movies`;
+    case "tvshow":
+      return `${count} TV`;
+    case "book":
+      return count === 1 ? "1 book" : `${count} books`;
+    case "videogame":
+      return count === 1 ? "1 game" : `${count} games`;
+    case "boardgame":
+      return count === 1 ? "1 board" : `${count} board`;
+  }
+}
+
+function mediaFallbackEmoji(type: MediaType): string {
+  switch (type) {
+    case "movie":
+      return "🎬";
+    case "tvshow":
+      return "📺";
+    case "book":
+      return "📖";
+    case "videogame":
+      return "🎮";
+    case "boardgame":
+      return "🎲";
+  }
+}
+
+function statusLabel(status: AppMode): string {
+  switch (status) {
+    case "library":
+      return "Done";
+    case "currently":
+      return "In Progress";
+    case "wishlist":
+      return "Wishlist";
+    case "dnf":
+      return "DNF";
+  }
+}
+
+function formatListItemRating(
+  item: HydratedListItem
+): { label: string; title: string } | null {
+  const score = getNormalizedScore({
+    _id: item.itemId as Id<"mediaEntries">,
+    title: item.title,
+    type: item.type,
+    dateWatched: item.activityDate,
+    headRating: item.headRating,
+    heartRating: item.heartRating,
+    rating: item.rating,
+    ratingSystem: item.ratingSystem,
+  });
+  if (score === null) return null;
+
+  const sys =
+    item.ratingSystem ??
+    (item.headRating != null && item.heartRating != null ? "head_heart" : undefined);
+
+  if (sys === "thumbs" && item.rating != null) {
+    return {
+      label: item.rating === 1 ? "👍" : "👎",
+      title: item.rating === 1 ? "Liked" : "Disliked",
+    };
+  }
+  if (sys === "score_10" && item.rating != null) {
+    return {
+      label: `${item.rating}/10`,
+      title: `${item.rating}/10`,
+    };
+  }
+  if (sys === "head_heart" && item.headRating != null && item.heartRating != null) {
+    return {
+      label: `★ ${score.toFixed(1)}`,
+      title: `Head ${item.headRating}/5 · Heart ${item.heartRating}/5`,
+    };
+  }
+  return {
+    label: `★ ${score.toFixed(1)}`,
+    title: `${score.toFixed(1)}/5`,
+  };
+}
+
+function getMediaMix(items: HydratedListItem[]): { type: MediaType; count: number }[] {
+  const counts: Record<MediaType, number> = {
+    movie: 0,
+    tvshow: 0,
+    book: 0,
+    videogame: 0,
+    boardgame: 0,
+  };
+  for (const item of items) {
+    counts[item.type]++;
+  }
+  return MEDIA_TYPE_ORDER.filter((t) => counts[t] > 0).map((type) => ({
+    type,
+    count: counts[type],
+  }));
+}
+
+function ListCollage({ items }: { items: HydratedListItem[] }) {
+  const slots = [0, 1, 2, 3];
+  return (
+    <div className="grid grid-cols-4 gap-1.5 w-full" aria-hidden="true">
+      {slots.map((idx) => {
+        const item = items[idx];
+        if (!item) {
+          return (
+            <div
+              key={idx}
+              className="rounded-md flex items-center justify-center"
+              style={{
+                aspectRatio: "2 / 3",
+                background: "color-mix(in srgb, var(--desk) 55%, var(--paper-surface))",
+                border: "1px dashed var(--app-border)",
+              }}
+            >
+              <span className="text-xs opacity-20">·</span>
+            </div>
+          );
+        }
+        if (item.posterUrl) {
+          return (
+            <div
+              key={item.listItemId}
+              className="rounded-md overflow-hidden"
+              style={{
+                aspectRatio: "2 / 3",
+                border: "1px solid var(--app-border)",
+                background: "var(--paper-surface)",
+              }}
+            >
+              <img
+                src={item.posterUrl}
+                alt=""
+                className="w-full h-full object-cover block"
+                loading="lazy"
+              />
+            </div>
+          );
+        }
+        return (
+          <div
+            key={item.listItemId}
+            className={`type-${item.type} rounded-md flex flex-col items-center justify-center p-1 text-center overflow-hidden`}
+            style={{
+              aspectRatio: "2 / 3",
+              border: "1px solid var(--app-border)",
+              background:
+                "linear-gradient(145deg, color-mix(in srgb, var(--type-accent, var(--color-primary)) 22%, var(--paper-raised)), var(--desk))",
+            }}
+          >
+            <span className="text-lg leading-none">{mediaFallbackEmoji(item.type)}</span>
+            <span
+              className="mt-1 text-[0.65rem] leading-tight opacity-80 w-full truncate"
+              style={{ color: "var(--app-text)" }}
+            >
+              {item.title}
+            </span>
+          </div>
+        );
+      })}
+    </div>
+  );
+}
+
+function RankedBadge() {
+  return (
+    <span
+      className="inline-flex items-center px-2 py-0.5 rounded-full text-xs shrink-0"
+      style={{
+        background: "color-mix(in srgb, var(--color-primary) 18%, var(--paper-surface))",
+        border: "1px solid color-mix(in srgb, var(--color-primary) 45%, var(--app-border))",
+        color: "var(--color-primary)",
+      }}
+    >
+      # Ranked
+    </span>
+  );
+}
+
+function StatusTag({ status }: { status: AppMode }) {
+  return <span className={`status-tag status-tag-${status}`}>{statusLabel(status)}</span>;
+}
+
+export default function ListsPage({
+  onBack,
+  onToast,
+  onInspectItem,
+}: ListsPageProps) {
+  const liveLists = useQuery(api.lists.getLists, {});
+  const createList = useMutation(api.lists.createList);
+  const updateList = useMutation(api.lists.updateList);
+  const deleteList = useMutation(api.lists.deleteList);
+  const removeItemFromList = useMutation(api.lists.removeItemFromList);
+  const reorderListItems = useMutation(api.lists.reorderListItems);
+  const updateListItemNote = useMutation(api.lists.updateListItemNote);
+
+  const lists: HydratedList[] = useMemo(
+    () => (liveLists ?? []) as HydratedList[],
+    [liveLists]
+  );
+
+  const [selectedListId, setSelectedListId] = useState<Id<"lists"> | null>(null);
+
+  // Create form state
+  const [creating, setCreating] = useState(false);
+  const [newName, setNewName] = useState("");
+  const [newDescription, setNewDescription] = useState("");
+  const [newIsRanked, setNewIsRanked] = useState(false);
+  const [createError, setCreateError] = useState<string | null>(null);
+  const [savingCreate, setSavingCreate] = useState(false);
+
+  // Edit list state
+  const [editingList, setEditingList] = useState(false);
+  const [editName, setEditName] = useState("");
+  const [editDescription, setEditDescription] = useState("");
+  const [editIsRanked, setEditIsRanked] = useState(false);
+  const [editError, setEditError] = useState<string | null>(null);
+  const [savingEdit, setSavingEdit] = useState(false);
+  const [confirmingDelete, setConfirmingDelete] = useState(false);
+  const [deletingList, setDeletingList] = useState(false);
+
+  // Item actions & inline note editing
+  const [editingNoteId, setEditingNoteId] = useState<Id<"listItems"> | null>(null);
+  const [noteDraft, setNoteDraft] = useState("");
+  const [savingNote, setSavingNote] = useState(false);
+  const [reordering, setReordering] = useState(false);
+  const [removingItemId, setRemovingItemId] = useState<string | null>(null);
+
+  const selectedList = useMemo(
+    () => (selectedListId ? lists.find((l) => l._id === selectedListId) ?? null : null),
+    [lists, selectedListId]
+  );
+
+  const openList = (list: HydratedList) => {
+    setSelectedListId(list._id);
+    setEditingList(false);
+    setConfirmingDelete(false);
+    setEditError(null);
+    setEditingNoteId(null);
+    window.scrollTo({ top: 0, behavior: "smooth" });
+  };
+
+  const closeList = () => {
+    setSelectedListId(null);
+    setEditingList(false);
+    setConfirmingDelete(false);
+    setEditError(null);
+    setEditingNoteId(null);
+  };
+
+  const openCreateForm = () => {
+    setNewName("");
+    setNewDescription("");
+    setNewIsRanked(false);
+    setCreateError(null);
+    setCreating(true);
+  };
+
+  const handleCreateList = async (e: FormEvent) => {
+    e.preventDefault();
+    const trimmed = newName.trim();
+    if (!trimmed) {
+      setCreateError("List name is required.");
+      return;
+    }
+    setSavingCreate(true);
+    setCreateError(null);
+    try {
+      await createList({
+        name: trimmed,
+        description: newDescription.trim() || undefined,
+        isRanked: newIsRanked,
+      });
+      setCreating(false);
+      setNewName("");
+      setNewDescription("");
+      setNewIsRanked(false);
+      onToast(`Created "${trimmed}".`);
+    } catch (err) {
+      console.error("Failed to create list:", err);
+      setCreateError(errorMessage(err, "Could not create list. Please try again."));
+    } finally {
+      setSavingCreate(false);
+    }
+  };
+
+  const toggleEditList = (list: HydratedList) => {
+    if (editingList) {
+      setEditingList(false);
+      setConfirmingDelete(false);
+      setEditError(null);
+      return;
+    }
+    setEditName(list.name);
+    setEditDescription(list.description ?? "");
+    setEditIsRanked(list.isRanked);
+    setEditError(null);
+    setConfirmingDelete(false);
+    setEditingList(true);
+  };
+
+  const handleUpdateList = async (e: FormEvent, listId: Id<"lists">) => {
+    e.preventDefault();
+    const trimmed = editName.trim();
+    if (!trimmed) {
+      setEditError("List name is required.");
+      return;
+    }
+    setSavingEdit(true);
+    setEditError(null);
+    try {
+      await updateList({
+        id: listId,
+        name: trimmed,
+        description: editDescription.trim(),
+        isRanked: editIsRanked,
+      });
+      setEditingList(false);
+      setConfirmingDelete(false);
+      onToast("List updated.");
+    } catch (err) {
+      console.error("Failed to update list:", err);
+      setEditError(errorMessage(err, "Could not update list."));
+    } finally {
+      setSavingEdit(false);
+    }
+  };
+
+  const handleDeleteList = async (list: HydratedList) => {
+    setDeletingList(true);
+    setEditError(null);
+    try {
+      await deleteList({ id: list._id });
+      closeList();
+      onToast(`Deleted "${list.name}".`);
+    } catch (err) {
+      console.error("Failed to delete list:", err);
+      setEditError(errorMessage(err, "Could not delete list."));
+    } finally {
+      setDeletingList(false);
+    }
+  };
+
+  const handleMoveItem = async (
+    list: HydratedList,
+    index: number,
+    direction: -1 | 1
+  ) => {
+    const targetIdx = index + direction;
+    if (targetIdx < 0 || targetIdx >= list.items.length || reordering) return;
+    const orderedIds = list.items.map((item) => item.listItemId);
+    const [moved] = orderedIds.splice(index, 1);
+    orderedIds.splice(targetIdx, 0, moved);
+
+    setReordering(true);
+    try {
+      await reorderListItems({
+        listId: list._id,
+        orderedListItemIds: orderedIds,
+      });
+    } catch (err) {
+      console.error("Failed to reorder list items:", err);
+      onToast(errorMessage(err, "Could not reorder items."));
+    } finally {
+      setReordering(false);
+    }
+  };
+
+  const handleRemoveItem = async (listId: Id<"lists">, item: HydratedListItem) => {
+    setRemovingItemId(item.itemId);
+    try {
+      await removeItemFromList({ listId, itemId: item.itemId });
+      if (editingNoteId === item.listItemId) {
+        setEditingNoteId(null);
+      }
+      onToast(`Removed "${item.title}" from list.`);
+    } catch (err) {
+      console.error("Failed to remove item from list:", err);
+      onToast(errorMessage(err, "Could not remove item from list."));
+    } finally {
+      setRemovingItemId(null);
+    }
+  };
+
+  const startEditNote = (item: HydratedListItem) => {
+    setEditingNoteId(item.listItemId);
+    setNoteDraft(item.note ?? "");
+  };
+
+  const handleSaveNote = async (listItemId: Id<"listItems">) => {
+    setSavingNote(true);
+    try {
+      await updateListItemNote({ listItemId, note: noteDraft });
+      setEditingNoteId(null);
+      onToast(noteDraft.trim() ? "Note saved." : "Note cleared.");
+    } catch (err) {
+      console.error("Failed to update list item note:", err);
+      onToast(errorMessage(err, "Could not save note."));
+    } finally {
+      setSavingNote(false);
+    }
+  };
+
+  // =========================================================================
+  // Detail View (opened list)
+  // =========================================================================
+  if (selectedList) {
+    const mix = getMediaMix(selectedList.items);
+
+    return (
+      <div className="flex flex-col gap-5 pb-12">
+        <section className="page-sheet">
+          <div className="flex flex-wrap items-center justify-between gap-2 mb-4">
+            <button
+              type="button"
+              onClick={closeList}
+              className="btn btn-ghost btn-sm"
+            >
+              ← All lists
+            </button>
+            <button
+              type="button"
+              onClick={() => toggleEditList(selectedList)}
+              className={`btn btn-sm ${editingList ? "btn-primary" : "btn-ghost"}`}
+            >
+              {editingList ? "Close edit" : "Edit list"}
+            </button>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2.5">
+            <h1 className="text-3xl sm:text-4xl break-words">{selectedList.name}</h1>
+            {selectedList.isRanked && <RankedBadge />}
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2 mt-1.5 text-sm opacity-75">
+            <span>
+              {selectedList.items.length}{" "}
+              {selectedList.items.length === 1 ? "item" : "items"}
+            </span>
+            {mix.length > 0 && (
+              <>
+                <span aria-hidden="true">·</span>
+                <span className="flex flex-wrap items-center gap-2">
+                  {mix.map(({ type, count }) => (
+                    <span
+                      key={type}
+                      className={`type-${type} inline-flex items-center gap-1`}
+                    >
+                      <span
+                        className="lb-type-dot"
+                        style={{ background: "var(--type-accent)" }}
+                        aria-hidden="true"
+                      />
+                      <span>{mediaCountLabel(type, count)}</span>
+                    </span>
+                  ))}
+                </span>
+              </>
+            )}
+          </div>
+
+          {selectedList.description && !editingList && (
+            <p className="margin-note mt-3 whitespace-pre-line">
+              {selectedList.description}
+            </p>
+          )}
+
+          {editingList && (
+            <form
+              onSubmit={(e) => void handleUpdateList(e, selectedList._id)}
+              className="mt-4 pt-4 flex flex-col gap-3"
+              style={{ borderTop: "1px solid var(--app-rule)" }}
+            >
+              <div>
+                <label className="block text-xs opacity-75 mb-1">List name *</label>
+                <input
+                  type="text"
+                  className="input w-full"
+                  maxLength={80}
+                  value={editName}
+                  onChange={(e) => setEditName(e.target.value)}
+                  placeholder="List name"
+                  required
+                />
+              </div>
+
+              <div>
+                <label className="block text-xs opacity-75 mb-1">
+                  Description (optional)
+                </label>
+                <textarea
+                  className="input w-full resize-none"
+                  rows={2}
+                  value={editDescription}
+                  onChange={(e) => setEditDescription(e.target.value)}
+                  placeholder="What ties these picks together?"
+                />
+              </div>
+
+              <label className="inline-flex items-center gap-2 text-sm cursor-pointer select-none w-fit">
+                <input
+                  type="checkbox"
+                  checked={editIsRanked}
+                  onChange={(e) => setEditIsRanked(e.target.checked)}
+                />
+                <span>Ranked list (#1, #2, #3…)</span>
+              </label>
+
+              {editError && <div className="error-banner">{editError}</div>}
+
+              <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+                <div>
+                  {!confirmingDelete ? (
+                    <button
+                      type="button"
+                      className="btn btn-ghost btn-sm"
+                      style={{ color: "var(--color-negative)" }}
+                      disabled={savingEdit || deletingList}
+                      onClick={() => setConfirmingDelete(true)}
+                    >
+                      Delete list
+                    </button>
+                  ) : (
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className="text-xs opacity-80">
+                        Delete list? Items stay in your journal.
+                      </span>
+                      <button
+                        type="button"
+                        className="btn btn-danger btn-sm"
+                        disabled={deletingList}
+                        onClick={() => void handleDeleteList(selectedList)}
+                      >
+                        {deletingList ? "Deleting…" : "Confirm delete"}
+                      </button>
+                      <button
+                        type="button"
+                        className="btn btn-ghost btn-sm"
+                        disabled={deletingList}
+                        onClick={() => setConfirmingDelete(false)}
+                      >
+                        Keep
+                      </button>
+                    </div>
+                  )}
+                </div>
+
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    className="btn btn-ghost btn-sm"
+                    disabled={savingEdit || deletingList}
+                    onClick={() => toggleEditList(selectedList)}
+                  >
+                    Cancel
+                  </button>
+                  <button
+                    type="submit"
+                    className="btn btn-primary btn-sm"
+                    disabled={savingEdit || deletingList}
+                  >
+                    {savingEdit ? "Saving…" : "Save changes"}
+                  </button>
+                </div>
+              </div>
+            </form>
+          )}
+        </section>
+
+        <section className="page-sheet">
+          {selectedList.items.length === 0 ? (
+            <div className="py-8 text-center flex flex-col items-center gap-2">
+              <p className="text-lg">This list is empty.</p>
+              <p className="margin-note max-w-md">
+                Open any item in your journal and tap &apos;Lists&apos; to add it here.
+              </p>
+            </div>
+          ) : (
+            <div className="flex flex-col gap-3">
+              {selectedList.items.map((item, idx) => {
+                const rating = formatListItemRating(item);
+                const isEditingNote = editingNoteId === item.listItemId;
+                const isRemoving = removingItemId === item.itemId;
+                const canInspect = Boolean(onInspectItem);
+
+                return (
+                  <div
+                    key={item.listItemId}
+                    className="rounded-xl p-3 flex flex-col gap-2"
+                    style={{
+                      background: "var(--paper-raised)",
+                      border: "1px solid var(--app-border)",
+                    }}
+                  >
+                    <div className="flex items-start gap-3">
+                      {selectedList.isRanked && (
+                        <span
+                          className="shrink-0 w-8 pt-1 text-center text-lg leading-none"
+                          style={{
+                            color: idx < 3 ? "var(--color-primary)" : "var(--app-muted)",
+                            fontFamily: "var(--font-hand)",
+                          }}
+                          aria-label={`Rank ${idx + 1}`}
+                        >
+                          #{idx + 1}
+                        </span>
+                      )}
+
+                      <button
+                        type="button"
+                        disabled={!canInspect}
+                        onClick={() => onInspectItem?.(item.itemStatus, item.itemId)}
+                        className={`flex items-start gap-3 min-w-0 flex-1 text-left bg-transparent border-0 p-0 text-inherit ${
+                          canInspect ? "cursor-pointer hover:opacity-90" : "cursor-default"
+                        }`}
+                        style={{ font: "inherit" }}
+                      >
+                        <div
+                          className={`type-${item.type} w-11 shrink-0 rounded-md overflow-hidden flex items-center justify-center`}
+                          style={{
+                            aspectRatio: "2 / 3",
+                            border: "1px solid var(--app-border)",
+                            background: item.posterUrl
+                              ? "var(--paper-surface)"
+                              : "linear-gradient(145deg, color-mix(in srgb, var(--type-accent, var(--color-primary)) 22%, var(--paper-surface)), var(--desk))",
+                          }}
+                        >
+                          {item.posterUrl ? (
+                            <img
+                              src={item.posterUrl}
+                              alt={item.title}
+                              className="w-full h-full object-cover block"
+                              loading="lazy"
+                            />
+                          ) : (
+                            <span className="text-lg" aria-hidden="true">
+                              {mediaFallbackEmoji(item.type)}
+                            </span>
+                          )}
+                        </div>
+
+                        <div className="min-w-0 flex-1">
+                          <div className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5">
+                            <span className="text-lg leading-snug break-words">
+                              {item.title}
+                            </span>
+                            {item.creator && (
+                              <span className="text-sm opacity-65 truncate max-w-full">
+                                {item.creator}
+                              </span>
+                            )}
+                          </div>
+
+                          <div className="flex flex-wrap items-center gap-1.5 mt-1.5">
+                            <span
+                              className={`type-${item.type} inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-xs`}
+                              style={{
+                                background: "var(--paper-surface)",
+                                border: "1px solid var(--app-border)",
+                                color: "var(--app-muted)",
+                              }}
+                            >
+                              <span
+                                className="lb-type-dot"
+                                style={{ background: "var(--type-accent)" }}
+                                aria-hidden="true"
+                              />
+                              {mediaShortLabel(item.type)}
+                            </span>
+
+                            <StatusTag status={item.itemStatus} />
+
+                            {rating && (
+                              <span
+                                className="inline-flex items-center px-2 py-0.5 rounded-full text-xs"
+                                style={{
+                                  background: "var(--paper-surface)",
+                                  border: "1px solid var(--app-border)",
+                                  color: "var(--app-text)",
+                                }}
+                                title={rating.title}
+                              >
+                                {rating.label}
+                              </span>
+                            )}
+                          </div>
+                        </div>
+                      </button>
+
+                      <div className="flex items-center gap-1 shrink-0">
+                        <button
+                          type="button"
+                          className="btn btn-ghost btn-sm"
+                          style={{ padding: "0.2rem 0.45rem" }}
+                          disabled={idx === 0 || reordering || isRemoving}
+                          onClick={() => void handleMoveItem(selectedList, idx, -1)}
+                          aria-label={`Move ${item.title} up`}
+                          title="Move up"
+                        >
+                          ↑
+                        </button>
+                        <button
+                          type="button"
+                          className="btn btn-ghost btn-sm"
+                          style={{ padding: "0.2rem 0.45rem" }}
+                          disabled={
+                            idx === selectedList.items.length - 1 ||
+                            reordering ||
+                            isRemoving
+                          }
+                          onClick={() => void handleMoveItem(selectedList, idx, 1)}
+                          aria-label={`Move ${item.title} down`}
+                          title="Move down"
+                        >
+                          ↓
+                        </button>
+                        <button
+                          type="button"
+                          className="btn btn-ghost btn-sm"
+                          style={{
+                            padding: "0.2rem 0.5rem",
+                            color: "var(--color-negative)",
+                          }}
+                          disabled={isRemoving}
+                          onClick={() => void handleRemoveItem(selectedList._id, item)}
+                          aria-label={`Remove ${item.title} from list`}
+                          title="Remove from list"
+                        >
+                          ×
+                        </button>
+                      </div>
+                    </div>
+
+                    {/* Per-list note row */}
+                    <div
+                      className={selectedList.isRanked ? "pl-11 sm:pl-[6.25rem]" : "pl-14"}
+                    >
+                      {isEditingNote ? (
+                        <form
+                          onSubmit={(e) => {
+                            e.preventDefault();
+                            void handleSaveNote(item.listItemId);
+                          }}
+                          className="flex flex-wrap items-center gap-2"
+                        >
+                          <input
+                            type="text"
+                            className="input flex-1 min-w-[12rem]"
+                            style={{ padding: "0.32rem 0.6rem", fontSize: "0.86rem" }}
+                            value={noteDraft}
+                            onChange={(e) => setNoteDraft(e.target.value)}
+                            onKeyDown={(e) => {
+                              if (e.key === "Escape") {
+                                setEditingNoteId(null);
+                              }
+                            }}
+                            placeholder="Add a note about why this belongs here…"
+                            autoFocus
+                          />
+                          <button
+                            type="submit"
+                            className="btn btn-primary btn-sm"
+                            disabled={savingNote}
+                          >
+                            {savingNote ? "Saving…" : "Save"}
+                          </button>
+                          <button
+                            type="button"
+                            className="btn btn-ghost btn-sm"
+                            disabled={savingNote}
+                            onClick={() => setEditingNoteId(null)}
+                          >
+                            Cancel
+                          </button>
+                        </form>
+                      ) : item.note ? (
+                        <div className="flex flex-wrap items-baseline justify-between gap-2">
+                          <p
+                            className="text-sm italic break-words flex-1 min-w-0"
+                            style={{ color: "var(--app-muted)" }}
+                          >
+                            “{item.note}”
+                          </p>
+                          <button
+                            type="button"
+                            className="text-xs opacity-65 hover:opacity-100 underline bg-transparent border-0 cursor-pointer p-0 text-inherit shrink-0"
+                            onClick={() => startEditNote(item)}
+                          >
+                            Edit note
+                          </button>
+                        </div>
+                      ) : (
+                        <button
+                          type="button"
+                          className="text-xs opacity-55 hover:opacity-100 bg-transparent border-0 cursor-pointer p-0 text-inherit"
+                          onClick={() => startEditNote(item)}
+                        >
+                          + Add list note
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          )}
+        </section>
+      </div>
+    );
+  }
+
+  // =========================================================================
+  // Overview Grid View
+  // =========================================================================
+  return (
+    <div className="flex flex-col gap-5 pb-12">
+      <section className="page-sheet">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <h1 className="text-4xl">Lists</h1>
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={() => (creating ? setCreating(false) : openCreateForm())}
+              className="btn btn-primary btn-sm"
+            >
+              {creating ? "Cancel" : "+ New list"}
+            </button>
+            <button type="button" onClick={onBack} className="btn btn-ghost btn-sm">
+              ← Back
+            </button>
+          </div>
+        </div>
+
+        <p className="margin-note mt-2">
+          Group movies, books, shows, and games into curated collections or ranked shelves.
+        </p>
+
+        {creating && (
+          <form
+            onSubmit={(e) => void handleCreateList(e)}
+            className="mt-4 p-4 rounded-xl flex flex-col gap-3"
+            style={{
+              background: "var(--paper-raised)",
+              border: "1px solid var(--app-border)",
+            }}
+          >
+            <h2 className="text-xl">New list</h2>
+
+            <div>
+              <label className="block text-xs opacity-75 mb-1">Name *</label>
+              <input
+                type="text"
+                className="input w-full"
+                maxLength={80}
+                value={newName}
+                onChange={(e) => setNewName(e.target.value)}
+                placeholder='e.g. "Autumn Comfort", "Best of 2026", "Co-op Nights"'
+                autoFocus
+                required
+              />
+            </div>
+
+            <div>
+              <label className="block text-xs opacity-75 mb-1">
+                Description (optional)
+              </label>
+              <textarea
+                className="input w-full resize-none"
+                rows={2}
+                value={newDescription}
+                onChange={(e) => setNewDescription(e.target.value)}
+                placeholder="A short note about the mood, theme, or rules for this list…"
+              />
+            </div>
+
+            <label className="inline-flex items-center gap-2 text-sm cursor-pointer select-none w-fit">
+              <input
+                type="checkbox"
+                checked={newIsRanked}
+                onChange={(e) => setNewIsRanked(e.target.checked)}
+              />
+              <span>Ranked list (#1, #2, #3…)</span>
+            </label>
+
+            {createError && <div className="error-banner">{createError}</div>}
+
+            <div className="flex justify-end gap-2">
+              <button
+                type="button"
+                className="btn btn-ghost btn-sm"
+                disabled={savingCreate}
+                onClick={() => setCreating(false)}
+              >
+                Cancel
+              </button>
+              <button
+                type="submit"
+                className="btn btn-primary btn-sm"
+                disabled={savingCreate}
+              >
+                {savingCreate ? "Creating…" : "Create list"}
+              </button>
+            </div>
+          </form>
+        )}
+      </section>
+
+      {liveLists === undefined ? (
+        <section className="page-sheet">
+          <p className="margin-note">Loading lists…</p>
+        </section>
+      ) : lists.length === 0 ? (
+        <section className="page-sheet py-10 text-center flex flex-col items-center gap-3">
+          <div className="text-3xl" aria-hidden="true">
+            📚✨
+          </div>
+          <h2 className="text-2xl">Start your first cross-media list</h2>
+          <p className="margin-note max-w-md">
+            Mix movies, TV shows, books, video games, and board games in one place — try{" "}
+            <em>“Autumn Comfort”</em>, <em>“Best of 2026”</em>, or{" "}
+            <em>“Co-op Nights”</em>.
+          </p>
+          {!creating && (
+            <button
+              type="button"
+              onClick={openCreateForm}
+              className="btn btn-primary btn-sm mt-1"
+            >
+              + Create your first list
+            </button>
+          )}
+        </section>
+      ) : (
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+          {lists.map((list) => {
+            const mix = getMediaMix(list.items);
+            return (
+              <button
+                key={list._id}
+                type="button"
+                onClick={() => openList(list)}
+                className="page-sheet text-left flex flex-col gap-3 cursor-pointer transition-transform hover:-translate-y-0.5"
+                style={{
+                  font: "inherit",
+                  color: "inherit",
+                }}
+              >
+                <ListCollage items={list.items} />
+
+                <div className="flex flex-col gap-1 min-w-0 w-full">
+                  <div className="flex items-center justify-between gap-2">
+                    <h2 className="text-2xl truncate">{list.name}</h2>
+                    {list.isRanked && <RankedBadge />}
+                  </div>
+
+                  <div className="text-sm opacity-75">
+                    {list.items.length}{" "}
+                    {list.items.length === 1 ? "item" : "items"}
+                  </div>
+
+                  {list.description && (
+                    <p
+                      className="text-sm opacity-75 overflow-hidden"
+                      style={{
+                        display: "-webkit-box",
+                        WebkitLineClamp: 2,
+                        WebkitBoxOrient: "vertical",
+                        color: "var(--app-muted)",
+                      }}
+                    >
+                      {list.description}
+                    </p>
+                  )}
+
+                  {mix.length > 0 && (
+                    <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 mt-1 text-xs opacity-80">
+                      {mix.map(({ type, count }) => (
+                        <span
+                          key={type}
+                          className={`type-${type} inline-flex items-center gap-1`}
+                        >
+                          <span
+                            className="lb-type-dot"
+                            style={{ background: "var(--type-accent)" }}
+                            aria-hidden="true"
+                          />
+                          <span>{mediaCountLabel(type, count)}</span>
+                        </span>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              </button>
+            );
+          })}
+        </div>
+      )}
+    </div>
+  );
+}

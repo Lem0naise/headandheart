@@ -1,14 +1,11 @@
 import { v } from "convex/values";
 import { query, mutation } from "./_generated/server";
 import { getAuthUserId } from "@convex-dev/auth/server";
-
-const mediaTypeValidator = v.union(
-  v.literal("movie"),
-  v.literal("book"),
-  v.literal("tvshow"),
-  v.literal("videogame"),
-  v.literal("boardgame")
-);
+import {
+  mediaTypeValidator,
+  normalizeTags,
+  removeListItemsForItem,
+} from "./listHelpers";
 
 // Add a new wishlist item
 export const addWishlistItem = mutation({
@@ -19,6 +16,7 @@ export const addWishlistItem = mutation({
     creator: v.optional(v.string()),
     notes: v.optional(v.string()),
     posterUrl: v.optional(v.string()),
+    tags: v.optional(v.array(v.string())),
   },
   handler: async (ctx, args) => {
     const userId = await getAuthUserId(ctx);
@@ -34,6 +32,7 @@ export const addWishlistItem = mutation({
       creator: args.creator,
       notes: args.notes,
       posterUrl: args.posterUrl,
+      tags: normalizeTags(args.tags),
     });
   },
 });
@@ -76,6 +75,7 @@ export const updateWishlistItem = mutation({
     creator: v.optional(v.string()),
     notes: v.optional(v.string()),
     posterUrl: v.optional(v.string()),
+    tags: v.optional(v.array(v.string())),
   },
   handler: async (ctx, args) => {
     const userId = await getAuthUserId(ctx);
@@ -98,6 +98,7 @@ export const updateWishlistItem = mutation({
     if (args.creator !== undefined) updates.creator = args.creator || undefined;
     if (args.notes !== undefined) updates.notes = args.notes || undefined;
     if (args.posterUrl !== undefined) updates.posterUrl = args.posterUrl;
+    if (args.tags !== undefined) updates.tags = normalizeTags(args.tags);
 
     await ctx.db.patch("wishlistItems", args.id, updates);
   },
@@ -120,6 +121,7 @@ export const deleteWishlistItem = mutation({
       throw new Error("Not authorized to delete this item");
     }
 
+    await removeListItemsForItem(ctx, userId, args.id);
     await ctx.db.delete("wishlistItems", args.id);
   },
 });

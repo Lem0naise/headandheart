@@ -10,7 +10,10 @@
 
 import type * as auth from "../auth.js";
 import type * as currently from "../currently.js";
+import type * as dnf from "../dnf.js";
 import type * as http from "../http.js";
+import type * as listHelpers from "../listHelpers.js";
+import type * as lists from "../lists.js";
 import type * as lookup from "../lookup.js";
 import type * as mediaEntries from "../mediaEntries.js";
 import type * as mediaImport from "../mediaImport.js";
@@ -26,7 +29,10 @@ import type {
 declare const fullApi: ApiFromModules<{
   auth: typeof auth;
   currently: typeof currently;
+  dnf: typeof dnf;
   http: typeof http;
+  listHelpers: typeof listHelpers;
+  lists: typeof lists;
   lookup: typeof lookup;
   mediaEntries: typeof mediaEntries;
   mediaImport: typeof mediaImport;

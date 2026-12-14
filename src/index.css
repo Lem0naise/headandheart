@@ -365,6 +365,7 @@ textarea:focus-visible {
 .status-pill-library.active { border-color: var(--color-secondary); }
 .status-pill-currently.active { border-color: var(--color-accent); }
 .status-pill-wishlist.active { border-color: var(--color-primary); }
+.status-pill-dnf.active { border-color: var(--app-muted); }
 
 .pill-count {
   font-size: 0.86rem;
@@ -541,6 +542,11 @@ textarea:focus-visible {
 .status-tag-wishlist {
   background: color-mix(in srgb, var(--color-primary) 22%, transparent);
   color: var(--accent-movie);
+}
+
+.status-tag-dnf {
+  background: color-mix(in srgb, var(--app-muted) 20%, transparent);
+  color: var(--app-muted);
 }
 
 /* Subtitle: Media type · Creator · Date · optional Head/Heart */
@@ -1018,12 +1024,18 @@ textarea:focus-visible {
 /* Segmented status control inside modal */
 .segmented-control {
   display: grid;
-  grid-template-columns: repeat(3, 1fr);
+  grid-template-columns: repeat(4, 1fr);
   gap: 0.25rem;
   padding: 0.22rem;
   border-radius: 10px;
   background: var(--desk);
   border: 1px solid var(--app-border);
+}
+
+@media (max-width: 420px) {
+  .segmented-control {
+    grid-template-columns: repeat(2, 1fr);
+  }
 }
 
 .segment-btn {
@@ -1051,6 +1063,7 @@ textarea:focus-visible {
 .segment-btn.segment-library { color: var(--accent-tvshow); }
 .segment-btn.segment-currently { color: var(--accent-videogame); }
 .segment-btn.segment-wishlist { color: var(--accent-movie); }
+.segment-btn.segment-dnf { color: var(--app-muted); }
 
 /* Media type chips inside modal */
 .type-chips {
@@ -2983,4 +2996,89 @@ textarea:focus-visible {
   border-radius: 999px;
   background: var(--tape);
   overflow: hidden;
+}
+
+/* DNF, Rewatches/Rereads/Replays, Tags & List Picker */
+.journal-entry.is-dnf {
+  opacity: 0.88;
+}
+
+.dnf-reason-line {
+  margin: 0.35rem 0 0;
+  font-size: 0.85rem;
+  color: var(--app-muted);
+  font-style: italic;
+}
+
+.dnf-reason-box {
+  padding: 0.6rem 0.8rem;
+  border-radius: 0.55rem;
+  border: 1px solid var(--app-border);
+  background: color-mix(in srgb, var(--app-muted) 10%, var(--paper-raised));
+}
+
+.relog-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.15rem;
+  padding: 0.12rem 0.48rem;
+  border-radius: 999px;
+  font-size: 0.74rem;
+  line-height: 1.2;
+  border: 1px solid var(--app-border);
+  background: color-mix(in srgb, var(--color-secondary) 14%, transparent);
+  color: var(--app-text);
+  white-space: nowrap;
+}
+
+.relog-history {
+  padding-top: 0.65rem;
+  border-top: 1px dashed var(--app-rule);
+}
+
+.relog-history-row {
+  padding: 0.55rem 0.7rem;
+  border-radius: 0.55rem;
+  border: 1px solid var(--app-border);
+  background: color-mix(in srgb, var(--paper-raised) 70%, transparent);
+}
+
+.entry-tags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.35rem;
+  margin-top: 0.45rem;
+}
+
+.tag-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.25rem;
+  padding: 0.12rem 0.5rem;
+  border-radius: 999px;
+  font-size: 0.75rem;
+  line-height: 1.25;
+  border: 1px solid var(--app-border);
+  background: color-mix(in srgb, var(--paper-raised) 80%, transparent);
+  color: var(--app-muted);
+  cursor: pointer;
+  transition: border-color 0.12s ease, color 0.12s ease, background-color 0.12s ease;
+}
+
+.tag-chip:hover {
+  border-color: var(--color-primary);
+  color: var(--app-text);
+}
+
+.tag-chip.is-active {
+  border-color: var(--color-primary);
+  color: var(--color-primary);
+  background: color-mix(in srgb, var(--color-primary) 14%, transparent);
+}
+
+.list-picker-box {
+  padding: 0.7rem 0.85rem;
+  border-radius: 0.65rem;
+  border: 1px solid var(--app-border);
+  background: color-mix(in srgb, var(--paper-raised) 78%, transparent);
 }

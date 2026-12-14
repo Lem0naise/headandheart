@@ -1,4 +1,4 @@
-import { Id } from "../convex/_generated/dataModel";
+import type { Id } from "../convex/_generated/dataModel";
 
 export type MediaType = "movie" | "book" | "tvshow" | "videogame" | "boardgame";
 
@@ -59,6 +59,22 @@ export const DEFAULT_PROFILE_VISIBILITY: ProfileVisibility = {
   showHeatmapAndScatter: true,
 };
 
+export interface YearlyGoal {
+  year: number;
+  target: number;
+  type?: MediaType;
+}
+
+export interface RelogEntry {
+  id: string;
+  date: number;
+  headRating?: number;
+  heartRating?: number;
+  rating?: number;
+  ratingSystem?: RatingSystem;
+  notes?: string;
+}
+
 export interface UserSettings {
   ratingSystem: RatingSystem;
   colorTheme?: string;
@@ -71,6 +87,7 @@ export interface UserSettings {
   avatarUrl?: string;
   profileShowcase?: ProfileShowcaseMode;
   profileVisibility?: ProfileVisibility;
+  yearlyGoals?: YearlyGoal[];
 }
 
 /** Who can open a user's full profile: only them, accepted friends, or any signed-in user. */
@@ -125,6 +142,8 @@ export interface MediaEntry {
   notes?: string;
   posterUrl?: string;
   isFavorite?: boolean;
+  tags?: string[];
+  relogs?: RelogEntry[];
 }
 
 export interface WishlistItem {
@@ -136,6 +155,7 @@ export interface WishlistItem {
   creator?: string;
   notes?: string;
   posterUrl?: string;
+  tags?: string[];
 }
 
 export interface CurrentlyItem {
@@ -152,6 +172,55 @@ export interface CurrentlyItem {
   currentSeason?: number;
   currentEpisode?: number;
   posterUrl?: string;
+  tags?: string[];
+}
+
+export interface DnfItem {
+  _id: Id<"dnfItems">;
+  title: string;
+  type: MediaType;
+  dateDropped: number;
+  startedAt?: number;
+  wishlistedAt?: number;
+  progress?: number;
+  totalPages?: number;
+  totalEpisodes?: number;
+  currentSeason?: number;
+  currentEpisode?: number;
+  creator?: string;
+  notes?: string;
+  reason?: string;
+  posterUrl?: string;
+  tags?: string[];
+}
+
+export interface HydratedListItem {
+  listItemId: Id<"listItems">;
+  listId: Id<"lists">;
+  itemId: string;
+  itemStatus: AppMode;
+  position: number;
+  note?: string;
+  addedAt: number;
+  title: string;
+  type: MediaType;
+  creator?: string;
+  posterUrl?: string;
+  activityDate: number;
+  headRating?: number;
+  heartRating?: number;
+  rating?: number;
+  ratingSystem?: RatingSystem;
+}
+
+export interface HydratedList {
+  _id: Id<"lists">;
+  name: string;
+  description?: string;
+  isRanked: boolean;
+  createdAt: number;
+  updatedAt: number;
+  items: HydratedListItem[];
 }
 
 export type SortOption =
@@ -162,20 +231,38 @@ export type SortOption =
   | "rating"
   | "ratingAscending";
 
-export type AppMode = "library" | "currently" | "wishlist";
+export type AppMode = "library" | "currently" | "wishlist" | "dnf";
 export type StatusFilter = "all" | AppMode;
 
 export type UnifiedMedia =
   | (MediaEntry & { status: "library"; activityDate: number })
   | (CurrentlyItem & { status: "currently"; activityDate: number })
-  | (WishlistItem & { status: "wishlist"; activityDate: number });
+  | (WishlistItem & { status: "wishlist"; activityDate: number })
+  | (DnfItem & { status: "dnf"; activityDate: number });
 
 export interface WorkspaceData {
   userId: string;
   library: MediaEntry[];
   currently: CurrentlyItem[];
   wishlist: WishlistItem[];
+  dnf?: DnfItem[];
   settings: UserSettings;
+}
+
+export function reexperienceVerb(type: MediaType): "Rewatch" | "Reread" | "Replay" {
+  if (type === "book") return "Reread";
+  if (type === "videogame" || type === "boardgame") return "Replay";
+  return "Rewatch";
+}
+
+export function normalizeTag(raw: string): string {
+  return raw
+    .trim()
+    .toLowerCase()
+    .replace(/^#+/, "")
+    .replace(/\s+/g, "-")
+    .replace(/[^a-z0-9_-]/g, "")
+    .slice(0, 32);
 }
 
 /**
@@ -316,7 +403,11 @@ export function computeJournalStats(entries: MediaEntry[]) {
     monday.setDate(monday.getDate() - ((monday.getDay() + 6) % 7));
     return `${monday.getFullYear()}-${String(monday.getMonth() + 1).padStart(2, "0")}-${String(monday.getDate()).padStart(2, "0")}`;
   };
-  const loggedWeeks = new Set(entries.map((entry) => weekKey(new Date(entry.dateWatched))));
+  const loggedWeeks = new Set<string>();
+  entries.forEach((entry) => {
+    loggedWeeks.add(weekKey(new Date(entry.dateWatched)));
+    entry.relogs?.forEach((r) => loggedWeeks.add(weekKey(new Date(r.date))));
+  });
   let currentStreak = 0;
   const week = new Date();
   while (loggedWeeks.has(weekKey(week))) {
@@ -404,6 +495,242 @@ export function computeJournalStats(entries: MediaEntry[]) {
     headHeartInsight,
     favorites,
     journey,
+  };
+}
+
+/** Collects all calendar years that contain at least one watch/read/play (including relogs), newest first. */
+export function getAvailableYears(entries: MediaEntry[]): number[] {
+  const years = new Set<number>();
+  for (const e of entries) {
+    const y = new Date(e.dateWatched).getFullYear();
+    if (Number.isFinite(y) && y >= 1970 && y <= 2100) years.add(y);
+    if (e.relogs) {
+      for (const r of e.relogs) {
+        const ry = new Date(r.date).getFullYear();
+        if (Number.isFinite(ry) && ry >= 1970 && ry <= 2100) years.add(ry);
+      }
+    }
+  }
+  return Array.from(years).sort((a, b) => b - a);
+}
+
+/**
+ * Returns entries experienced during `year` (using the matching relog snapshot if the
+ * entry's top-level `dateWatched` was in a different year).
+ */
+export function getEntriesForYear(
+  entries: MediaEntry[],
+  year: number
+): (MediaEntry & { isReexperienceInYear?: boolean })[] {
+  const out: (MediaEntry & { isReexperienceInYear?: boolean })[] = [];
+  for (const e of entries) {
+    const topYear = new Date(e.dateWatched).getFullYear();
+    if (topYear === year) {
+      const hadEarlierLog = (e.relogs ?? []).some((r) => r.date < e.dateWatched);
+      out.push({ ...e, isReexperienceInYear: hadEarlierLog });
+      continue;
+    }
+    const matchingRelogs = (e.relogs ?? [])
+      .filter((r) => new Date(r.date).getFullYear() === year)
+      .sort((a, b) => b.date - a.date);
+    if (matchingRelogs.length > 0) {
+      const latest = matchingRelogs[0];
+      const hadEarlierLog = (e.relogs ?? []).some((r) => r.date < latest.date);
+      out.push({
+        ...e,
+        dateWatched: latest.date,
+        headRating: latest.headRating,
+        heartRating: latest.heartRating,
+        rating: latest.rating,
+        ratingSystem: latest.ratingSystem,
+        notes: latest.notes,
+        isReexperienceInYear: hadEarlierLog,
+      });
+    }
+  }
+  return out.sort((a, b) => b.dateWatched - a.dateWatched);
+}
+
+const MONTH_NAMES = [
+  "January", "February", "March", "April", "May", "June",
+  "July", "August", "September", "October", "November", "December",
+];
+
+/** Computes the longest consecutive active-week streak inside `year` (including all relogs, DST-safe). */
+export function computeYearLongestWeekStreak(allEntries: MediaEntry[], year: number): number {
+  const weekSet = new Set<number>();
+  const jan1Utc = Date.UTC(year, 0, 1);
+
+  for (const e of allEntries) {
+    const dates = [e.dateWatched, ...(e.relogs ?? []).map((r) => r.date)];
+    for (const ts of dates) {
+      const d = new Date(ts);
+      if (d.getFullYear() !== year) continue;
+      const dayOfYear = Math.round(
+        (Date.UTC(d.getFullYear(), d.getMonth(), d.getDate()) - jan1Utc) / 86_400_000
+      );
+      weekSet.add(Math.floor(dayOfYear / 7));
+    }
+  }
+
+  const sortedWeeks = Array.from(weekSet).sort((a, b) => a - b);
+  let longestWeekStreak = 0;
+  let curRun = 0;
+  let prevWeek = -99;
+  for (const w of sortedWeeks) {
+    curRun = w === prevWeek + 1 ? curRun + 1 : 1;
+    if (curRun > longestWeekStreak) longestWeekStreak = curRun;
+    prevWeek = w;
+  }
+  return longestWeekStreak;
+}
+
+/** Computes rich Year in Review ("Wrapped") highlights for a specific year. */
+export function computeWrappedStats(allEntries: MediaEntry[], year: number) {
+  const yearEntries = getEntriesForYear(allEntries, year);
+  const yearStats = computeJournalStats(yearEntries);
+  const allTimeStats = computeJournalStats(allEntries);
+
+  // Count total log events in this year (including multiple rewatches of same title in same year)
+  let totalLogEvents = 0;
+  let reexperienceCount = 0;
+  const monthCounts = Array.from({ length: 12 }, () => 0);
+  const activeDayKeys = new Set<string>();
+
+  for (const e of allEntries) {
+    const logs: { date: number; isPrior: boolean }[] = [
+      { date: e.dateWatched, isPrior: false },
+      ...(e.relogs ?? []).map((r) => ({ date: r.date, isPrior: true })),
+    ].sort((a, b) => a.date - b.date);
+
+    logs.forEach((log, idx) => {
+      const d = new Date(log.date);
+      if (d.getFullYear() !== year) return;
+      totalLogEvents++;
+      if (idx > 0) reexperienceCount++;
+      monthCounts[d.getMonth()]++;
+      activeDayKeys.add(`${d.getFullYear()}-${d.getMonth() + 1}-${d.getDate()}`);
+    });
+  }
+
+  let busiestMonthIdx = 0;
+  for (let i = 1; i < 12; i++) {
+    if (monthCounts[i] > monthCounts[busiestMonthIdx]) busiestMonthIdx = i;
+  }
+  const busiestMonth =
+    monthCounts[busiestMonthIdx] > 0
+      ? { name: MONTH_NAMES[busiestMonthIdx], count: monthCounts[busiestMonthIdx] }
+      : null;
+
+  const longestWeekStreak = computeYearLongestWeekStreak(allEntries, year);
+
+  // Podium: #1 highest-rated entry per media type in that year
+  const podium = (["movie", "book", "tvshow", "videogame", "boardgame"] as MediaType[])
+    .map((type) => {
+      const subset = yearEntries
+        .filter((e) => e.type === type)
+        .map((entry) => ({ entry, score: getNormalizedScore(entry) }))
+        .sort(
+          (a, b) =>
+            (b.score ?? -1) - (a.score ?? -1) ||
+            (b.entry.isFavorite ? 1 : 0) - (a.entry.isFavorite ? 1 : 0) ||
+            b.entry.dateWatched - a.entry.dateWatched
+        );
+      if (subset.length === 0) return null;
+      return { type, count: subset.length, winner: subset[0].entry, score: subset[0].score };
+    })
+    .filter((x): x is NonNullable<typeof x> => x !== null);
+
+  // Head vs Heart splits (requires Head & Heart ratings)
+  const hhEntries = yearEntries.filter(isHeadHeartEntry);
+  let biggestHeadOverHeart: { entry: HeadHeartEntry; gap: number } | null = null;
+  let biggestHeartOverHead: { entry: HeadHeartEntry; gap: number } | null = null;
+  for (const e of hhEntries) {
+    const headMinusHeart = e.headRating - e.heartRating;
+    if (headMinusHeart > 0 && (!biggestHeadOverHeart || headMinusHeart > biggestHeadOverHeart.gap)) {
+      biggestHeadOverHeart = { entry: e, gap: headMinusHeart };
+    }
+    const heartMinusHead = e.heartRating - e.headRating;
+    if (heartMinusHead > 0 && (!biggestHeartOverHead || heartMinusHead > biggestHeartOverHead.gap)) {
+      biggestHeartOverHead = { entry: e, gap: heartMinusHead };
+    }
+  }
+
+  // Biggest rewatch / reread glow-up (score increased compared to an earlier relog)
+  let biggestGlowUp: {
+    entry: MediaEntry;
+    previousScore: number;
+    currentScore: number;
+    delta: number;
+  } | null = null;
+  for (const e of yearEntries) {
+    if (!e.relogs || e.relogs.length === 0) continue;
+    const curScore = getNormalizedScore(e);
+    if (curScore === null) continue;
+    for (const r of e.relogs) {
+      if (r.date >= e.dateWatched) continue;
+      const prevScore = getNormalizedScore({
+        ...e,
+        headRating: r.headRating,
+        heartRating: r.heartRating,
+        rating: r.rating,
+        ratingSystem: r.ratingSystem,
+      });
+      if (prevScore === null) continue;
+      const delta = curScore - prevScore;
+      if (delta > 0 && (!biggestGlowUp || delta > biggestGlowUp.delta)) {
+        biggestGlowUp = { entry: e, previousScore: prevScore, currentScore: curScore, delta };
+      }
+    }
+  }
+
+  // Top creators & top tags in this year
+  const creatorCounts = new Map<string, number>();
+  const tagCounts = new Map<string, number>();
+  for (const e of yearEntries) {
+    const c = e.creator?.trim();
+    if (c) creatorCounts.set(c, (creatorCounts.get(c) ?? 0) + 1);
+    for (const t of e.tags ?? []) {
+      tagCounts.set(t, (tagCounts.get(t) ?? 0) + 1);
+    }
+  }
+  const topCreators = [...creatorCounts.entries()]
+    .sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))
+    .slice(0, 5)
+    .map(([name, count]) => ({ name, count }));
+  const topTags = [...tagCounts.entries()]
+    .sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))
+    .slice(0, 8)
+    .map(([tag, count]) => ({ tag, count }));
+
+  const headDeltaVsAllTime =
+    yearStats.hhEntries.length > 0 && allTimeStats.hhEntries.length > 0
+      ? yearStats.averageHead - allTimeStats.averageHead
+      : null;
+  const heartDeltaVsAllTime =
+    yearStats.hhEntries.length > 0 && allTimeStats.hhEntries.length > 0
+      ? yearStats.averageHeart - allTimeStats.averageHeart
+      : null;
+
+  return {
+    year,
+    entries: yearEntries,
+    stats: yearStats,
+    totalLogEvents,
+    uniqueCount: yearEntries.length,
+    reexperienceCount,
+    activeDays: activeDayKeys.size,
+    monthCounts,
+    busiestMonth,
+    longestWeekStreak,
+    podium,
+    biggestHeadOverHeart,
+    biggestHeartOverHead,
+    biggestGlowUp,
+    topCreators,
+    topTags,
+    headDeltaVsAllTime,
+    heartDeltaVsAllTime,
   };
 }
 
