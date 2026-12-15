@@ -7,7 +7,6 @@ import type { FriendRelation, FriendSummary, PublicProfileData } from "./types";
 import ProfilePage from "./ProfilePage";
 
 interface FriendsPageProps {
-  onOpenProfile?: () => void;
   onToast: (msg: string) => void;
   onOpenUsernameProfile?: (username: string) => void;
 }
@@ -49,7 +48,6 @@ function errorMessage(err: unknown, fallback: string): string {
 }
 
 export default function FriendsPage({
-  onOpenProfile,
   onToast,
   onOpenUsernameProfile,
 }: FriendsPageProps) {
@@ -201,7 +199,7 @@ export default function FriendsPage({
       }
       if (rel === "pending_incoming") {
         return (
-          <div className="flex items-center gap-2">
+          <>
             <button
               type="button"
               className="btn btn-primary btn-sm"
@@ -218,7 +216,7 @@ export default function FriendsPage({
             >
               Decline
             </button>
-          </div>
+          </>
         );
       }
       return (
@@ -237,7 +235,6 @@ export default function FriendsPage({
       <ProfilePage
         entries={profile.library}
         settings={profile.settings}
-        friendCount={profile.friendCount}
         readOnly
         locked={!profile.canViewFull}
         lockedMessage={
@@ -260,37 +257,14 @@ export default function FriendsPage({
   return (
     <div className="flex flex-col gap-5 pb-12">
       <section className="page-sheet">
-        {onOpenProfile && (
-          <div className="profile-subnav" role="tablist" aria-label="Profile sections">
-            <button
-              type="button"
-              role="tab"
-              aria-selected="false"
-              className="status-pill"
-              onClick={onOpenProfile}
-            >
-              Profile
-            </button>
-            <button
-              type="button"
-              role="tab"
-              aria-selected="true"
-              className="status-pill active"
-            >
-              Friends{friends.length > 0 ? ` (${friends.length})` : ""}
-            </button>
-          </div>
-        )}
-        {/* Search for people */}
-        <div className="mt-4">
-          <input
-            type="text"
-            className="input w-full"
-            placeholder="Find people by name or @username…"
-            value={searchText}
-            onChange={(e) => setSearchText(e.target.value)}
-          />
-        </div>
+        <input
+          type="search"
+          className="input w-full"
+          aria-label="Find people by name or username"
+          placeholder="Find people by name or @username…"
+          value={searchText}
+          onChange={(e) => setSearchText(e.target.value)}
+        />
 
         {searchTyped.length > 0 && searchTyped.length < SEARCH_MIN_CHARS && (
           <p className="margin-note mt-3">Type at least {SEARCH_MIN_CHARS} characters to search.</p>
@@ -472,7 +446,9 @@ export default function FriendsPage({
           Your Friends {friends.length > 0 ? `(${friends.length})` : ""}
         </h2>
 
-        {friends.length === 0 ? (
+        {liveFriendsData === undefined ? (
+          <p className="margin-note" role="status">Loading friends…</p>
+        ) : friends.length === 0 ? (
           <p className="margin-note">
             No friends yet. Search by name or @username above to connect and see their profiles.
           </p>

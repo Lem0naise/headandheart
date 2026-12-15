@@ -6,7 +6,7 @@ import type {
   StatusFilter,
 } from "./types";
 
-export type AppView = "home" | "stats" | "wrapped" | "lists" | "profile" | "friends";
+export type AppView = "home" | "stats" | "wrapped" | "lists" | "profile" | "friends" | "settings";
 
 export type AppRoute =
   | { kind: "home" }
@@ -43,7 +43,7 @@ export const DEFAULT_HOME_UI_STATE: HomeUiState = {
   inspectingKey: null,
 };
 
-const APP_VIEWS: readonly AppView[] = ["home", "stats", "wrapped", "lists", "profile", "friends"];
+const APP_VIEWS: readonly AppView[] = ["home", "stats", "wrapped", "lists", "profile", "friends", "settings"];
 const STATUS_FILTERS: readonly StatusFilter[] = ["all", "library", "currently", "wishlist", "dnf"];
 const MEDIA_TYPES: readonly MediaType[] = ["movie", "book", "tvshow", "videogame", "boardgame"];
 const SORT_OPTIONS: readonly SortOption[] = [

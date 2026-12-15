@@ -589,12 +589,6 @@ export default function StatsView({
                         </Section>
                     )}
 
-                    {stats.hhEntries.length > 0 && (
-                        <Section title="Scatter">
-                            <p className="margin-note mb-4">Each dot is a title. Diagonal = Head equals Heart.</p>
-                            <MediaScatterPlot entries={stats.hhEntries} />
-                        </Section>
-                    )}
                 </>
             )}
         </div>
