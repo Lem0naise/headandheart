@@ -783,9 +783,13 @@ export interface RawProfileSettings<UserId extends string = string> {
   profileVisibility?: ProfileVisibilityValue;
 }
 
-export interface RawProfileMediaEntry<EntryId extends string = string> {
+export interface RawProfileMediaEntry<
+  EntryId extends string = string,
+  CatalogId extends string = string,
+> {
   _id: EntryId;
   userId?: string;
+  catalogId?: CatalogId;
   title: string;
   type: "movie" | "book" | "tvshow" | "videogame" | "boardgame";
   headRating?: number;
@@ -826,6 +830,7 @@ export function projectProfileByUsername<
   UserId extends string,
   FriendshipId extends string,
   EntryId extends string,
+  CatalogId extends string = string,
 >(opts: {
   viewerId: UserId | null;
   settings: RawProfileSettings<UserId>;
@@ -833,7 +838,7 @@ export function projectProfileByUsername<
   relation: FriendRelationValue;
   friendshipId?: FriendshipId;
   friendCount: number;
-  entries: RawProfileMediaEntry<EntryId>[];
+  entries: RawProfileMediaEntry<EntryId, CatalogId>[];
 }) {
   const isAuthenticatedViewer = opts.viewerId !== null;
   const isSelf = Boolean(opts.viewerId && opts.viewerId === opts.settings.userId);
@@ -854,6 +859,7 @@ export function projectProfileByUsername<
         const normalized = normalizeMediaEntryRating(e);
         return {
           _id: e._id,
+          catalogId: e.catalogId,
           title: e.title,
           type: e.type,
           headRating: e.headRating,
@@ -1009,6 +1015,7 @@ export const getPublicProfile = query({
           const normalized = normalizeMediaEntryRating(e);
           return {
             _id: e._id,
+            catalogId: e.catalogId,
             title: e.title,
             type: e.type,
             headRating: e.headRating,

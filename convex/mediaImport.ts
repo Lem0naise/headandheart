@@ -3,7 +3,7 @@ import { mutation } from "./_generated/server";
 import { getAuthUserId } from "@convex-dev/auth/server";
 import { ratingSystemValidator } from "./users";
 import { validateRatings } from "./ratingHelpers";
-import { mediaTypeValidator, normalizeTags, relogValidator } from "./listHelpers";
+import { mediaTypeValidator, normalizeTags, relogValidator, catalogIdValidator, validateCatalogRef } from "./listHelpers";
 import { MAX_IMPORT_ROWS_PER_BATCH, validateMediaFields } from "./validation";
 
 const commonFields = {
@@ -16,6 +16,7 @@ const commonFields = {
   notes: v.optional(v.string()),
   posterUrl: v.optional(v.string()),
   tags: v.optional(v.array(v.string())),
+  catalogId: v.optional(catalogIdValidator),
 };
 
 const importedRowValidator = v.union(
@@ -101,23 +102,34 @@ export const importMediaRows = mutation({
       for (const item of existingDnf) await ctx.db.delete("dnfItems", item._id);
     }
 
-    const libraryByKey = new Map<string, (typeof existingLibrary)[number]>();
-    const wishlistByKey = new Map<string, (typeof existingWishlist)[number]>();
-    const currentlyByKey = new Map<string, (typeof existingCurrently)[number]>();
-    const dnfByKey = new Map<string, (typeof existingDnf)[number]>();
+    // Linked items are matched by catalog id only; unlinked (manual/legacy)
+    // items are matched by normalized title + type. This keeps same-title but
+    // differently-verified entries distinct and never merges two verified ids.
+    const libraryByCatalog = new Map<string, (typeof existingLibrary)[number]>();
+    const libraryByTitle = new Map<string, (typeof existingLibrary)[number]>();
+    const wishlistByCatalog = new Map<string, (typeof existingWishlist)[number]>();
+    const wishlistByTitle = new Map<string, (typeof existingWishlist)[number]>();
+    const currentlyByCatalog = new Map<string, (typeof existingCurrently)[number]>();
+    const currentlyByTitle = new Map<string, (typeof existingCurrently)[number]>();
+    const dnfByCatalog = new Map<string, (typeof existingDnf)[number]>();
+    const dnfByTitle = new Map<string, (typeof existingDnf)[number]>();
 
     if (args.mode !== "replace") {
       for (const item of existingLibrary) {
-        libraryByKey.set(`${item.type}|${normalizeTitleKey(item.title)}`, item);
+        if (item.catalogId) libraryByCatalog.set(item.catalogId, item);
+        else libraryByTitle.set(`${item.type}|${normalizeTitleKey(item.title)}`, item);
       }
       for (const item of existingWishlist) {
-        wishlistByKey.set(`${item.type}|${normalizeTitleKey(item.title)}`, item);
+        if (item.catalogId) wishlistByCatalog.set(item.catalogId, item);
+        else wishlistByTitle.set(`${item.type}|${normalizeTitleKey(item.title)}`, item);
       }
       for (const item of existingCurrently) {
-        currentlyByKey.set(`${item.type}|${normalizeTitleKey(item.title)}`, item);
+        if (item.catalogId) currentlyByCatalog.set(item.catalogId, item);
+        else currentlyByTitle.set(`${item.type}|${normalizeTitleKey(item.title)}`, item);
       }
       for (const item of existingDnf) {
-        dnfByKey.set(`${item.type}|${normalizeTitleKey(item.title)}`, item);
+        if (item.catalogId) dnfByCatalog.set(item.catalogId, item);
+        else dnfByTitle.set(`${item.type}|${normalizeTitleKey(item.title)}`, item);
       }
     }
 
@@ -142,7 +154,11 @@ export const importMediaRows = mutation({
       }
 
       const key = `${row.type}|${normalizeTitleKey(trimmedTitle)}`;
-      const batchKey = `${row.status}|${key}`;
+      const resolvedCatalogId = row.catalogId
+        ? await validateCatalogRef(ctx, row.catalogId, row.type)
+        : undefined;
+      const identityKey = resolvedCatalogId ? `catalog:${resolvedCatalogId}` : `title:${key}`;
+      const batchKey = `${row.status}|${identityKey}`;
 
       if (strategy !== "allow" && seenInBatch.has(batchKey)) {
         skipped++;
@@ -157,7 +173,9 @@ export const importMediaRows = mutation({
         if (row.relogs) {
           for (const r of row.relogs) validateRatings(r);
         }
-        const match = libraryByKey.get(key);
+        const match = resolvedCatalogId
+          ? libraryByCatalog.get(resolvedCatalogId)
+          : libraryByTitle.get(key);
 
         if (match && strategy === "skip") {
           skipped++;
@@ -232,6 +250,7 @@ export const importMediaRows = mutation({
           isFavorite: row.isFavorite === true ? true : undefined,
           tags: cleanTags,
           relogs: row.relogs && row.relogs.length > 0 ? row.relogs : undefined,
+          catalogId: resolvedCatalogId,
         });
         imported++;
         const needsPoster = !row.posterUrl;
@@ -247,7 +266,9 @@ export const importMediaRows = mutation({
           });
         }
       } else if (row.status === "wishlist") {
-        const match = wishlistByKey.get(key);
+        const match = resolvedCatalogId
+          ? wishlistByCatalog.get(resolvedCatalogId)
+          : wishlistByTitle.get(key);
         if (match && strategy === "skip") {
           skipped++;
           continue;
@@ -293,6 +314,7 @@ export const importMediaRows = mutation({
           notes: row.notes,
           posterUrl: row.posterUrl,
           tags: cleanTags,
+          catalogId: resolvedCatalogId,
         });
         imported++;
         const needsPoster = !row.posterUrl;
@@ -308,7 +330,9 @@ export const importMediaRows = mutation({
           });
         }
       } else if (row.status === "currently") {
-        const match = currentlyByKey.get(key);
+        const match = resolvedCatalogId
+          ? currentlyByCatalog.get(resolvedCatalogId)
+          : currentlyByTitle.get(key);
         if (match && strategy === "skip") {
           skipped++;
           continue;
@@ -361,6 +385,7 @@ export const importMediaRows = mutation({
           notes: row.notes,
           posterUrl: row.posterUrl,
           tags: cleanTags,
+          catalogId: resolvedCatalogId,
         });
         imported++;
         const needsPoster = !row.posterUrl;
@@ -377,7 +402,9 @@ export const importMediaRows = mutation({
         }
       } else {
         // dnf
-        const match = dnfByKey.get(key);
+        const match = resolvedCatalogId
+          ? dnfByCatalog.get(resolvedCatalogId)
+          : dnfByTitle.get(key);
         if (match && strategy === "skip") {
           skipped++;
           continue;
@@ -431,6 +458,7 @@ export const importMediaRows = mutation({
           reason: row.reason?.trim() || undefined,
           posterUrl: row.posterUrl,
           tags: cleanTags,
+          catalogId: resolvedCatalogId,
         });
         imported++;
         const needsPoster = !row.posterUrl;

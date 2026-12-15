@@ -2,7 +2,7 @@ import type { Id } from "../convex/_generated/dataModel";
 
 export type MediaType = "movie" | "book" | "tvshow" | "videogame" | "boardgame";
 
-export type RoutePath = "/" | "/about" | "/import" | `/u/${string}` | `/compare/${string}` | `/lists/${string}`;
+export type RoutePath = "/" | "/about" | "/import" | `/u/${string}` | `/compare/${string}` | `/lists/${string}` | `/media/${string}`;
 
 export type RatingSystem = "head_heart" | "stars_5" | "thumbs" | "none";
 
@@ -130,6 +130,7 @@ export interface PublicProfileData {
 }
 
 export interface MediaEntry {
+  catalogId?: Id<"catalog">;
   _id: Id<"mediaEntries">;
   title: string;
   type: MediaType;
@@ -149,6 +150,7 @@ export interface MediaEntry {
 }
 
 export interface WishlistItem {
+  catalogId?: Id<"catalog">;
   _id: Id<"wishlistItems">;
   title: string;
   type: MediaType;
@@ -161,6 +163,7 @@ export interface WishlistItem {
 }
 
 export interface CurrentlyItem {
+  catalogId?: Id<"catalog">;
   _id: Id<"currentlyItems">;
   title: string;
   type: MediaType;
@@ -178,6 +181,7 @@ export interface CurrentlyItem {
 }
 
 export interface DnfItem {
+  catalogId?: Id<"catalog">;
   _id: Id<"dnfItems">;
   title: string;
   type: MediaType;
@@ -197,6 +201,7 @@ export interface DnfItem {
 }
 
 export interface HydratedListItem {
+  catalogId?: Id<"catalog">;
   listItemId: Id<"listItems">;
   listId: Id<"lists">;
   itemId: string;
@@ -287,7 +292,8 @@ export function findExistingMediaMatch(
   workspace: WorkspaceData | null | undefined,
   title: string,
   type: MediaType,
-  targetStatus?: AppMode
+  targetStatus?: AppMode,
+  catalogId?: Id<"catalog">
 ): UnifiedMedia | null {
   if (!workspace) return null;
   const normalized = normalizeMediaTitle(title);
@@ -300,7 +306,19 @@ export function findExistingMediaMatch(
         ? ["dnf", "currently", "wishlist", "library"]
         : ["currently", "wishlist", "dnf", "library"];
 
-  const pickBest = <T extends { title: string; type: MediaType }>(
+  if (catalogId) {
+    for (const status of order) {
+      const match = workspace[status]?.find(item => item.catalogId === catalogId);
+      if (match) {
+        const activityDate = "dateWatched" in match ? match.dateWatched
+          : "dateAdded" in match ? match.dateAdded
+          : "dateDropped" in match ? match.dateDropped : match.dateStarted;
+        return { ...match, status, activityDate } as UnifiedMedia;
+      }
+    }
+  }
+
+  const pickBest = <T extends { title: string; type: MediaType; catalogId?: Id<"catalog"> }>(
     items: T[] | undefined,
     getDate: (item: T) => number
   ): T | null => {
@@ -308,7 +326,7 @@ export function findExistingMediaMatch(
     let best: T | null = null;
     let bestDate = -Infinity;
     for (const item of items) {
-      if (item.type !== type) continue;
+      if (item.type !== type || (catalogId && item.catalogId && catalogId !== item.catalogId)) continue;
       if (normalizeMediaTitle(item.title) !== normalized) continue;
       const d = getDate(item);
       if (!best || d > bestDate) {

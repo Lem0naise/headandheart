@@ -5,10 +5,13 @@ import { ratingSystemValidator } from "./users";
 import { validateRatings } from "./ratingHelpers";
 import { validateMediaFields } from "./validation";
 import {
+  catalogIdValidator,
   mediaTypeValidator,
   migrateListItems,
   normalizeTags,
+  nullableCatalogIdValidator,
   removeListItemsForItem,
+  validateCatalogRef,
 } from "./listHelpers";
 
 export const addCurrentlyItem = mutation({
@@ -25,11 +28,13 @@ export const addCurrentlyItem = mutation({
     currentEpisode: v.optional(v.number()),
     posterUrl: v.optional(v.string()),
     tags: v.optional(v.array(v.string())),
+    catalogId: v.optional(catalogIdValidator),
   },
   handler: async (ctx, args) => {
     const userId = await getAuthUserId(ctx);
     if (!userId) throw new Error("Not authenticated");
     validateMediaFields(args);
+    const catalogId = await validateCatalogRef(ctx, args.catalogId, args.type);
     return await ctx.db.insert("currentlyItems", {
       userId,
       title: args.title,
@@ -44,6 +49,7 @@ export const addCurrentlyItem = mutation({
       currentEpisode: args.currentEpisode,
       posterUrl: args.posterUrl,
       tags: normalizeTags(args.tags),
+      catalogId,
     });
   },
 });
@@ -86,6 +92,7 @@ export const updateCurrentlyItem = mutation({
     currentEpisode: v.optional(v.number()),
     posterUrl: v.optional(v.string()),
     tags: v.optional(v.array(v.string())),
+    catalogId: nullableCatalogIdValidator,
   },
   handler: async (ctx, args) => {
     const userId = await getAuthUserId(ctx);
@@ -107,6 +114,12 @@ export const updateCurrentlyItem = mutation({
     if (args.currentEpisode !== undefined) updates.currentEpisode = args.currentEpisode;
     if (args.posterUrl !== undefined) updates.posterUrl = args.posterUrl;
     if (args.tags !== undefined) updates.tags = normalizeTags(args.tags);
+    if (args.catalogId !== undefined) {
+      const effectiveType = args.type ?? item.type;
+      updates.catalogId = await validateCatalogRef(ctx, args.catalogId, effectiveType);
+    } else if (args.type !== undefined && args.type !== item.type) {
+      updates.catalogId = undefined;
+    }
     await ctx.db.patch("currentlyItems", args.id, updates);
   },
 });
@@ -143,6 +156,7 @@ export const promoteToCurrently = mutation({
       notes: wishlistItem.notes,
       posterUrl: wishlistItem.posterUrl,
       tags: wishlistItem.tags,
+      catalogId: wishlistItem.catalogId,
     });
     await migrateListItems(ctx, userId, args.wishlistItemId, "currently", newId);
     await ctx.db.delete("wishlistItems", args.wishlistItemId);
@@ -181,6 +195,7 @@ export const completeCurrently = mutation({
       notes: args.notes ?? currentlyItem.notes,
       posterUrl: currentlyItem.posterUrl,
       tags: currentlyItem.tags,
+      catalogId: currentlyItem.catalogId,
     });
     await migrateListItems(ctx, userId, args.currentlyItemId, "library", newId);
     await ctx.db.delete("currentlyItems", args.currentlyItemId);
@@ -205,6 +220,7 @@ export const demoteCurrently = mutation({
       notes: currentlyItem.notes,
       posterUrl: currentlyItem.posterUrl,
       tags: currentlyItem.tags,
+      catalogId: currentlyItem.catalogId,
     });
     await migrateListItems(ctx, userId, args.currentlyItemId, "wishlist", newId);
     await ctx.db.delete("currentlyItems", args.currentlyItemId);
@@ -224,6 +240,7 @@ export const bulkAddCurrentlyItems = mutation({
       currentSeason: v.optional(v.number()),
       currentEpisode: v.optional(v.number()),
       posterUrl: v.optional(v.string()),
+      catalogId: v.optional(catalogIdValidator),
     })),
   },
   handler: async (ctx, args) => {
@@ -231,6 +248,7 @@ export const bulkAddCurrentlyItems = mutation({
     if (!userId) throw new Error("Not authenticated");
     const ids = [];
     for (const item of args.items) {
+      const catalogId = await validateCatalogRef(ctx, item.catalogId, item.type);
       const id = await ctx.db.insert("currentlyItems", {
         userId,
         title: item.title,
@@ -243,6 +261,7 @@ export const bulkAddCurrentlyItems = mutation({
         currentSeason: item.currentSeason,
         currentEpisode: item.currentEpisode,
         posterUrl: item.posterUrl,
+        catalogId,
       });
       ids.push(id);
     }

@@ -12,7 +12,7 @@
     ) {
       document.documentElement.dataset.accent = accent;
     }
-    if (window.location.pathname.indexOf("/u/") === 0 || window.location.pathname.startsWith("/lists/")) {
+    if (window.location.pathname.indexOf("/u/") === 0 || window.location.pathname.startsWith("/lists/") || window.location.pathname.startsWith("/media/")) {
       document.documentElement.dataset.routeHydrating = "1";
     }
   } catch (e) {}

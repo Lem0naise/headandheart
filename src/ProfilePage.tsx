@@ -217,6 +217,15 @@ function ProfileEntryModal({
             {entry.notes && (
               <p className="entry-note mt-2">{entry.notes}</p>
             )}
+            {entry.catalogId && (
+              <a
+                href={`/media/${entry.catalogId}`}
+                className="text-sm font-medium mt-1"
+                style={{ color: "var(--color-accent)" }}
+              >
+                View media page <span aria-hidden="true">→</span>
+              </a>
+            )}
           </div>
         </div>
       </div>

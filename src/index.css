@@ -4346,3 +4346,101 @@ dialog.modal-overlay::backdrop { background: transparent; }
   border-color: color-mix(in srgb, var(--color-accent) 45%, var(--app-border));
   background: color-mix(in srgb, var(--color-accent) 11%, var(--paper-surface));
 }
+
+/* Discovery from a shared list */
+.shared-list-item {
+  scroll-margin-top: 6rem;
+}
+
+.shared-list-item:target {
+  background: var(--tape);
+}
+
+.shared-pick {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: .7rem;
+  flex: 1;
+  min-width: 0;
+}
+
+.shared-title {
+  flex: 1 1 15rem;
+  display: flex;
+  align-items: center;
+  gap: .85rem;
+  text-align: left;
+  min-width: 0;
+  cursor: pointer;
+}
+
+.shared-title:hover .text-xl,
+.catalog-link:hover,
+a.world-compare:hover {
+  text-decoration: underline;
+}
+
+.shared-preview {
+  flex-basis: 100%;
+  background: var(--paper-raised);
+  padding: .85rem;
+  border-radius: .6rem;
+}
+
+.shared-preview img {
+  width: min(9rem, 100%);
+  height: auto;
+  margin-bottom: .55rem;
+}
+
+.recommendation-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: .5rem;
+  max-width: 100%;
+}
+
+.catalog-link {
+  color: var(--color-primary);
+  display: inline-block;
+}
+
+.catalog-page {
+  display: grid;
+  gap: 1.25rem;
+  overflow-wrap: anywhere;
+}
+
+.catalog-hero {
+  display: grid;
+  grid-template-columns: minmax(5rem, 28%) minmax(0, 1fr);
+  gap: clamp(.8rem, 4vw, 1.6rem);
+  align-items: center;
+}
+
+.catalog-hero img,
+.catalog-placeholder {
+  width: 100%;
+  max-height: 19rem;
+  border-radius: .6rem;
+  box-shadow: 0 3px 10px var(--app-shadow);
+}
+
+.catalog-placeholder {
+  display: grid;
+  place-items: center;
+  aspect-ratio: 2/3;
+  background: var(--paper-raised);
+  color: var(--color-primary);
+}
+
+.catalog-placeholder svg { width: 42%; height: auto; }
+.catalog-kind { color: var(--type-accent); }
+.catalog-hero h1 {
+  font-size: clamp(1.7rem, 6vw, 3rem);
+  margin-block: .35rem;
+}
+.catalog-journal { border-top: 1px solid var(--app-rule); padding-top: 1rem; }
+.catalog-page .world-compare { font-size: 1rem; padding: .75rem; }

@@ -2,6 +2,7 @@ export type CompareMediaType = "movie" | "book" | "tvshow" | "videogame" | "boar
 export type CompareRatingSystem = "head_heart" | "stars_5" | "thumbs" | "none" | "score_10";
 
 export interface CompareEntryInput {
+  catalogId?: string;
   title: string;
   type: CompareMediaType;
   headRating?: number;
@@ -63,7 +64,15 @@ export function normalizeCompareTitle(title: string): string {
   return title.trim().toLowerCase().replace(/\s+/g, " ");
 }
 
-function entryKey(entry: Pick<CompareEntryInput, "type" | "title">): string {
+function entryKey(
+  entry: Pick<CompareEntryInput, "type" | "title" | "catalogId">
+): string {
+  // A verified catalog reference is the strongest identity: linked entries match
+  // only by their catalogId, so two different remakes with the same title never
+  // merge, while entries without a catalogId keep the title + type fallback.
+  if (entry.catalogId) {
+    return `catalog:${entry.catalogId}`;
+  }
   return `${entry.type}|${normalizeCompareTitle(entry.title)}`;
 }
 

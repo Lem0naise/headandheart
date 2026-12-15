@@ -9,6 +9,7 @@
  */
 
 import type * as auth from "../auth.js";
+import type * as catalog from "../catalog.js";
 import type * as compare from "../compare.js";
 import type * as compareLogic from "../compareLogic.js";
 import type * as currently from "../currently.js";
@@ -32,6 +33,7 @@ import type {
 
 declare const fullApi: ApiFromModules<{
   auth: typeof auth;
+  catalog: typeof catalog;
   compare: typeof compare;
   compareLogic: typeof compareLogic;
   currently: typeof currently;

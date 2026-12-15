@@ -89,6 +89,7 @@ export const getFriendComparison = query({
     const toCompareEntry = (entry: (typeof viewerEntries)[number]): CompareEntryInput => {
       const normalizedEntry = normalizeMediaEntryRating(entry);
       return {
+        catalogId: normalizedEntry.catalogId,
         title: normalizedEntry.title,
         type: normalizedEntry.type,
         headRating: normalizedEntry.headRating,

@@ -155,6 +155,18 @@ export default function AboutPage({
         </a>
       </div>
 
+      <section className="page-sheet">
+        <h2 className="text-2xl mb-3">Catalogue credits</h2>
+        <a href="https://www.themoviedb.org/"><img src="/tmdb.svg" width="112" alt="TMDB" /></a>
+        <p className="mt-2">This product uses the TMDB API but is not endorsed or certified by TMDB.</p>
+        <p className="mt-2">
+          Book information comes from <a className="underline" href="https://openlibrary.org/">Open Library</a>.
+          Game summaries are from Wikipedia contributors under{" "}
+          <a className="underline" href="https://creativecommons.org/licenses/by-sa/4.0/">CC BY-SA 4.0</a>.
+          Each title page links to its source.
+        </p>
+      </section>
+
       <footer className="site-footer">
         <div className="footer-links">
           <a

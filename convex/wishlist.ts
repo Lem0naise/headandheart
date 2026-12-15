@@ -3,9 +3,12 @@ import { query, mutation } from "./_generated/server";
 import { getAuthUserId } from "@convex-dev/auth/server";
 import { validateMediaFields } from "./validation";
 import {
+  catalogIdValidator,
   mediaTypeValidator,
   normalizeTags,
+  nullableCatalogIdValidator,
   removeListItemsForItem,
+  validateCatalogRef,
 } from "./listHelpers";
 
 // Add a new wishlist item
@@ -18,6 +21,7 @@ export const addWishlistItem = mutation({
     notes: v.optional(v.string()),
     posterUrl: v.optional(v.string()),
     tags: v.optional(v.array(v.string())),
+    catalogId: v.optional(catalogIdValidator),
   },
   handler: async (ctx, args) => {
     const userId = await getAuthUserId(ctx);
@@ -26,6 +30,7 @@ export const addWishlistItem = mutation({
     }
 
     validateMediaFields(args);
+    const catalogId = await validateCatalogRef(ctx, args.catalogId, args.type);
     return await ctx.db.insert("wishlistItems", {
       userId,
       title: args.title,
@@ -35,6 +40,7 @@ export const addWishlistItem = mutation({
       notes: args.notes,
       posterUrl: args.posterUrl,
       tags: normalizeTags(args.tags),
+      catalogId,
     });
   },
 });
@@ -78,6 +84,7 @@ export const updateWishlistItem = mutation({
     notes: v.optional(v.string()),
     posterUrl: v.optional(v.string()),
     tags: v.optional(v.array(v.string())),
+    catalogId: nullableCatalogIdValidator,
   },
   handler: async (ctx, args) => {
     const userId = await getAuthUserId(ctx);
@@ -102,6 +109,12 @@ export const updateWishlistItem = mutation({
     if (args.notes !== undefined) updates.notes = args.notes || undefined;
     if (args.posterUrl !== undefined) updates.posterUrl = args.posterUrl;
     if (args.tags !== undefined) updates.tags = normalizeTags(args.tags);
+    if (args.catalogId !== undefined) {
+      const effectiveType = args.type ?? item.type;
+      updates.catalogId = await validateCatalogRef(ctx, args.catalogId, effectiveType);
+    } else if (args.type !== undefined && args.type !== item.type) {
+      updates.catalogId = undefined;
+    }
 
     await ctx.db.patch("wishlistItems", args.id, updates);
   },
@@ -137,6 +150,7 @@ export const bulkAddWishlistItems = mutation({
       dateAdded: v.number(),
       notes: v.optional(v.string()),
       posterUrl: v.optional(v.string()),
+      catalogId: v.optional(catalogIdValidator),
     })),
   },
   handler: async (ctx, args) => {
@@ -144,6 +158,7 @@ export const bulkAddWishlistItems = mutation({
     if (!userId) throw new Error("Not authenticated");
     const ids = [];
     for (const item of args.items) {
+      const catalogId = await validateCatalogRef(ctx, item.catalogId, item.type);
       const id = await ctx.db.insert("wishlistItems", {
         userId,
         title: item.title,
@@ -151,6 +166,7 @@ export const bulkAddWishlistItems = mutation({
         dateAdded: item.dateAdded,
         notes: item.notes,
         posterUrl: item.posterUrl,
+        catalogId,
       });
       ids.push(id);
     }

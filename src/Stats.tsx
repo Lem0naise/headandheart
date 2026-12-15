@@ -1,7 +1,8 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { useAction, useMutation } from "convex/react";
+import { useAction, useMutation, useQuery } from "convex/react";
 import { ConvexError } from "convex/values";
 import { api } from "../convex/_generated/api";
+import type { Id } from "../convex/_generated/dataModel";
 import {
     computeJournalStats,
     computeYearLongestWeekStreak,
@@ -1079,32 +1080,75 @@ export function MediaScatterPlot({ entries }: { entries: HeadHeartEntry[] }) {
     );
 }
 
+type LinkedEntry = MediaEntry & { catalogId: Id<"catalog"> };
+
 function useWorldComparison(entries: MediaEntry[]) {
     const getGlobalRating = useAction(api.lookup.getGlobalRating);
-    const [comparisons, setComparisons] = useState<number[]>([]);
-    const [loading, setLoading] = useState(false);
+
+    const candidates = useMemo(
+        () =>
+            [...entries]
+                .filter(
+                    (entry) =>
+                        (entry.type === "movie" ||
+                            entry.type === "tvshow" ||
+                            entry.type === "book") &&
+                        getNormalizedScore(entry) !== null
+                )
+                .sort((a, b) => b.dateWatched - a.dateWatched)
+                .slice(0, 12),
+        [entries]
+    );
+
+    const linkedEntries = useMemo<LinkedEntry[]>(
+        () => candidates.filter((entry): entry is LinkedEntry => entry.catalogId !== undefined),
+        [candidates]
+    );
+    const unlinkedEntries = useMemo(
+        () => candidates.filter((entry) => entry.catalogId === undefined),
+        [candidates]
+    );
+
+    // Batch-fetch world ratings for linked entries by catalogId (no title fallback).
+    const linkedIds = useMemo(
+        () => linkedEntries.map((entry) => entry.catalogId),
+        [linkedEntries]
+    );
+    const linkedRatings = useQuery(
+        api.catalog.ratings,
+        linkedIds.length > 0 ? { ids: linkedIds } : "skip"
+    );
+    const globalByCatalogId = useMemo(() => {
+        const map = new Map<string, number>();
+        for (const row of linkedRatings ?? []) {
+            if (row.globalRating !== undefined) {
+                map.set(row.catalogId, row.globalRating);
+            }
+        }
+        return map;
+    }, [linkedRatings]);
+
+    const linkedComparisons = useMemo(() => {
+        const diffs: number[] = [];
+        for (const entry of linkedEntries) {
+            const score = getNormalizedScore(entry);
+            if (score === null) continue;
+            const global = globalByCatalogId.get(entry.catalogId);
+            if (global === undefined) continue; // linked entries never fall back to title
+            diffs.push(score - global);
+        }
+        return diffs;
+    }, [linkedEntries, globalByCatalogId]);
+
+    const [legacy, setLegacy] = useState<{ entries: MediaEntry[]; differences: number[] } | null>(null);
+    const unlinkedLoading = unlinkedEntries.length > 0 && legacy?.entries !== unlinkedEntries;
+    const unlinkedComparisons = legacy?.entries === unlinkedEntries ? legacy.differences : [];
 
     useEffect(() => {
-        const candidates = [...entries]
-            .filter((entry) => (entry.type === "movie" || entry.type === "tvshow" || entry.type === "book") && getNormalizedScore(entry) !== null)
-            .sort((a, b) => b.dateWatched - a.dateWatched)
-            .slice(0, 12);
+        if (unlinkedEntries.length === 0) return;
         let cancelled = false;
-        if (candidates.length === 0) {
-            void Promise.resolve().then(() => {
-                if (!cancelled) {
-                    setComparisons([]);
-                    setLoading(false);
-                }
-            });
-            return () => { cancelled = true; };
-        }
-
-        void Promise.resolve().then(() => {
-            if (!cancelled) setLoading(true);
-        });
         void Promise.all(
-            candidates.map(async (entry) => {
+            unlinkedEntries.map(async (entry) => {
                 try {
                     const score = getNormalizedScore(entry);
                     if (score === null) return null;
@@ -1117,12 +1161,15 @@ function useWorldComparison(entries: MediaEntry[]) {
             })
         ).then((results) => {
             if (!cancelled) {
-                setComparisons(results.filter((r): r is number => r !== null));
-                setLoading(false);
+                setLegacy({ entries: unlinkedEntries, differences: results.filter((r): r is number => r !== null) });
             }
         });
         return () => { cancelled = true; };
-    }, [entries, getGlobalRating]);
+    }, [unlinkedEntries, getGlobalRating]);
+
+    const linkedLoading = linkedIds.length > 0 && linkedRatings === undefined;
+    const loading = linkedLoading || unlinkedLoading;
+    const comparisons = [...linkedComparisons, ...unlinkedComparisons];
 
     const averageDifference = comparisons.length
         ? comparisons.reduce((sum, d) => sum + Math.abs(d), 0) / comparisons.length
