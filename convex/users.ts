@@ -551,6 +551,89 @@ export const getFriendsData = query({
   },
 });
 
+/**
+ * Recent finished-title activity from the signed-in user's accepted friends.
+ * Respects each friend's profile privacy (private profiles are skipped) and
+ * exposes only the card metadata needed for the desktop sidebar — never notes,
+ * tags, relogs, or internal user IDs.
+ */
+export const getFriendActivity = query({
+  args: {},
+  handler: async (ctx) => {
+    const userId = await getAuthUserId(ctx);
+    if (!userId) return [];
+
+    const [asRequester, asAddressee] = await getFriendshipRows(ctx, userId);
+    const friendIds: Id<"users">[] = [];
+    const seen = new Set<string>();
+    for (const f of asRequester) {
+      if (f.status === "accepted" && !seen.has(f.addresseeId)) {
+        seen.add(f.addresseeId);
+        friendIds.push(f.addresseeId);
+      }
+    }
+    for (const f of asAddressee) {
+      if (f.status === "accepted" && !seen.has(f.requesterId)) {
+        seen.add(f.requesterId);
+        friendIds.push(f.requesterId);
+      }
+    }
+
+    const groups = await Promise.all(
+      friendIds.map(async (friendId) => {
+        const settings = await ctx.db
+          .query("userSettings")
+          .withIndex("by_user", (q) => q.eq("userId", friendId))
+          .first();
+        if ((settings?.profilePrivacy ?? "friends") === "private") return [];
+
+        const summary = await buildUserSummary(ctx, friendId, settings);
+        const entries = await ctx.db
+          .query("mediaEntries")
+          .withIndex("by_user", (q) => q.eq("userId", friendId))
+          .collect();
+        entries.sort((a, b) => b.dateWatched - a.dateWatched);
+
+        return entries.slice(0, 2).map((entry) => {
+          const normalized = normalizeMediaEntryRating(entry);
+          const system = normalized.ratingSystem;
+          let score: number | null = null;
+          if (
+            system === "head_heart" &&
+            normalized.headRating != null &&
+            normalized.heartRating != null
+          ) {
+            score = (normalized.headRating + normalized.heartRating) / 2;
+          } else if (system === "stars_5" && normalized.rating != null) {
+            score = normalized.rating;
+          } else if (system === "thumbs" && normalized.rating != null) {
+            score = normalized.rating === 1 ? 5 : 1;
+          }
+          return {
+            friend: {
+              displayName: summary.displayName,
+              username: summary.username,
+              avatarUrl: summary.avatarUrl,
+            },
+            title: entry.title,
+            type: entry.type,
+            creator: entry.creator,
+            posterUrl: entry.posterUrl,
+            catalogId: entry.catalogId,
+            date: entry.dateWatched,
+            score,
+          };
+        });
+      })
+    );
+
+    return groups
+      .flat()
+      .sort((a, b) => b.date - a.date)
+      .slice(0, 8);
+  },
+});
+
 /** Cheap friend count for the signed-in user (used by the Profile header). */
 export const getMyFriendCount = query({
   args: {},

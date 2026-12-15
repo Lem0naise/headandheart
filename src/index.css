@@ -4471,3 +4471,264 @@ a.world-compare:hover {
 }
 .catalog-journal { border-top: 1px solid var(--app-rule); padding-top: 1rem; }
 .catalog-page .world-compare { font-size: 1rem; padding: .75rem; }
+
+/* =========================================================
+   Desktop journal sidebar (profile + friends + activity)
+   ========================================================= */
+.home-layout {
+  width: 100%;
+}
+
+.home-main {
+  min-width: 0;
+}
+
+.home-sidebar {
+  display: none;
+}
+
+@media (min-width: 1024px) {
+  body:has(.home-layout) .header-inner {
+    max-width: 68.25rem;
+  }
+
+  .home-layout {
+    display: grid;
+    grid-template-columns: minmax(0, 48rem) minmax(15.5rem, 19rem);
+    gap: 1.25rem;
+    align-items: start;
+    justify-content: center;
+    max-width: 68.25rem;
+    margin-inline: auto;
+  }
+
+  .home-sidebar {
+    display: flex;
+    flex-direction: column;
+    gap: 0.85rem;
+    position: sticky;
+    top: 4.5rem;
+    max-height: calc(100vh - 5.5rem);
+    overflow-y: auto;
+    padding-right: 0.15rem;
+    scrollbar-width: thin;
+  }
+}
+
+.home-sidebar-avatar {
+  width: 3.1rem;
+  height: 3.1rem;
+  border-radius: 999px;
+  object-fit: cover;
+  border: 2px solid var(--color-primary);
+  flex-shrink: 0;
+}
+
+div.home-sidebar-avatar {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-family: var(--font-hand);
+  font-size: 1.1rem;
+  background: color-mix(in srgb, var(--color-primary) 18%, var(--paper-surface));
+  color: var(--color-primary);
+  border: 1px dashed var(--app-border);
+}
+
+.home-sidebar-profile {
+  padding: 1rem;
+}
+
+.home-sidebar-profile-head {
+  display: flex;
+  align-items: center;
+  gap: 0.7rem;
+  min-width: 0;
+}
+
+.home-sidebar-name {
+  margin: 0;
+  font-size: 1.35rem;
+  line-height: 1.1;
+}
+
+.home-sidebar-handle {
+  display: block;
+  margin: 0.1rem 0 0;
+  font-size: 0.74rem;
+  opacity: 0.6;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.home-sidebar-bio {
+  margin: 0.65rem 0 0;
+  font-size: 0.8rem;
+  line-height: 1.35;
+  color: var(--app-muted);
+  display: -webkit-box;
+  -webkit-line-clamp: 3;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
+.home-sidebar-stats {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.35rem 0.75rem;
+  margin: 0.75rem 0 0.55rem;
+  font-size: 0.78rem;
+  color: var(--app-muted);
+}
+
+.home-sidebar-stats strong {
+  color: var(--app-text);
+  font-weight: 600;
+}
+
+.home-sidebar-profile-btn {
+  width: 100%;
+  justify-content: center;
+}
+
+.home-sidebar-section {
+  padding: 0.9rem 1rem;
+}
+
+.home-sidebar-heading {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 0.5rem;
+  margin-bottom: 0.6rem;
+}
+
+.home-sidebar-heading h2 {
+  margin: 0;
+  font-size: 1.15rem;
+}
+
+.home-sidebar-link {
+  border: none;
+  background: none;
+  padding: 0;
+  color: var(--color-primary);
+  font: inherit;
+  font-size: 0.74rem;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.home-sidebar-link:hover {
+  text-decoration: underline;
+}
+
+.home-sidebar-empty {
+  margin: 0;
+  font-size: 0.78rem;
+  line-height: 1.4;
+  color: var(--app-muted);
+}
+
+.home-sidebar-friends,
+.home-sidebar-activity {
+  display: flex;
+  flex-direction: column;
+  gap: 0.15rem;
+}
+
+.home-sidebar-friend,
+.home-sidebar-activity-item {
+  display: flex;
+  align-items: center;
+  gap: 0.55rem;
+  width: 100%;
+  min-width: 0;
+  border: none;
+  border-radius: 0.55rem;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  padding: 0.3rem;
+  cursor: pointer;
+  text-align: left;
+}
+
+.home-sidebar-friend:hover,
+.home-sidebar-activity-item:hover {
+  background: var(--tape);
+}
+
+.home-sidebar-friend .home-sidebar-avatar {
+  width: 2.1rem;
+  height: 2.1rem;
+  font-size: 0.8rem;
+  border-width: 1px;
+}
+
+.home-sidebar-friend-name {
+  display: block;
+  font-size: 0.82rem;
+  font-weight: 600;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.home-sidebar-friend .home-sidebar-handle {
+  margin-top: 0.05rem;
+}
+
+.home-sidebar-more {
+  align-self: flex-start;
+  margin-top: 0.25rem;
+  padding: 0.2rem 0.3rem;
+}
+
+.home-sidebar-activity-item {
+  align-items: flex-start;
+}
+
+.home-sidebar-activity-poster,
+.home-sidebar-activity-placeholder {
+  width: 2rem;
+  height: 2.9rem;
+  border-radius: 0.3rem;
+  flex-shrink: 0;
+  border: 1px solid var(--app-border);
+}
+
+.home-sidebar-activity-poster {
+  object-fit: cover;
+}
+
+.home-sidebar-activity-placeholder {
+  display: grid;
+  place-items: center;
+  background: var(--tape);
+  color: var(--app-muted);
+}
+
+.home-sidebar-activity-placeholder svg {
+  width: 1rem;
+  height: 1rem;
+}
+
+.home-sidebar-activity-text {
+  display: block;
+  font-size: 0.78rem;
+  line-height: 1.3;
+  overflow-wrap: anywhere;
+}
+
+.home-sidebar-activity-text strong {
+  font-weight: 600;
+}
+
+.home-sidebar-activity-meta {
+  display: block;
+  margin-top: 0.12rem;
+  font-size: 0.68rem;
+  color: var(--app-muted);
+}
