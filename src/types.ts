@@ -267,6 +267,99 @@ export function normalizeTag(raw: string): string {
     .slice(0, 32);
 }
 
+/** Normalizes a media title for duplicate / existing-item matching. */
+export function normalizeMediaTitle(title: string): string {
+  return title.trim().toLowerCase().replace(/\s+/g, " ");
+}
+
+/**
+ * Finds an existing item matching `(title, type)` in the user's workspace.
+ * - Normalizes title (trimmed, lowercased, collapsed whitespace) and requires matching `type`.
+ * - When logging as `library` (or without a target status), prioritizes active/queued statuses
+ *   (`currently`, `wishlist`, `dnf`) ahead of `library` so existing pipeline items graduate cleanly.
+ * - When targeting `wishlist`, `currently`, or `dnf`, checks that same status first to surface
+ *   same-status duplicates immediately.
+ */
+export function findExistingMediaMatch(
+  workspace: WorkspaceData | null | undefined,
+  title: string,
+  type: MediaType,
+  targetStatus?: AppMode
+): UnifiedMedia | null {
+  if (!workspace) return null;
+  const normalized = normalizeMediaTitle(title);
+  if (!normalized) return null;
+
+  const order: AppMode[] =
+    targetStatus === "wishlist"
+      ? ["wishlist", "currently", "dnf", "library"]
+      : targetStatus === "dnf"
+        ? ["dnf", "currently", "wishlist", "library"]
+        : ["currently", "wishlist", "dnf", "library"];
+
+  const pickBest = <T extends { title: string; type: MediaType }>(
+    items: T[] | undefined,
+    getDate: (item: T) => number
+  ): T | null => {
+    if (!items || items.length === 0) return null;
+    let best: T | null = null;
+    let bestDate = -Infinity;
+    for (const item of items) {
+      if (item.type !== type) continue;
+      if (normalizeMediaTitle(item.title) !== normalized) continue;
+      const d = getDate(item);
+      if (!best || d > bestDate) {
+        best = item;
+        bestDate = d;
+      }
+    }
+    return best;
+  };
+
+  for (const status of order) {
+    if (status === "currently") {
+      const hit = pickBest(workspace.currently, (i) => i.dateStarted);
+      if (hit) return { ...hit, status: "currently", activityDate: hit.dateStarted };
+    } else if (status === "wishlist") {
+      const hit = pickBest(workspace.wishlist, (i) => i.dateAdded);
+      if (hit) return { ...hit, status: "wishlist", activityDate: hit.dateAdded };
+    } else if (status === "dnf") {
+      const hit = pickBest(workspace.dnf, (i) => i.dateDropped);
+      if (hit) return { ...hit, status: "dnf", activityDate: hit.dateDropped };
+    } else {
+      const hit = pickBest(workspace.library, (i) => i.dateWatched);
+      if (hit) return { ...hit, status: "library", activityDate: hit.dateWatched };
+    }
+  }
+
+  return null;
+}
+
+/** Merges existing item tags with newly entered tags (normalized, deduplicated, max 10). */
+export function mergeTags(existingTags?: string[], newTags?: string[]): string[] {
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const raw of [...(existingTags ?? []), ...(newTags ?? [])]) {
+    const cleaned = normalizeTag(raw);
+    if (!cleaned || seen.has(cleaned)) continue;
+    seen.add(cleaned);
+    out.push(cleaned);
+    if (out.length >= 10) break;
+  }
+  return out;
+}
+
+/** Resolves notes when moving an existing item: uses new notes if provided, otherwise preserves existing notes. */
+export function resolveMovedNotes(
+  existingNotes?: string,
+  newNotes?: string
+): string | undefined {
+  const next = newNotes?.trim();
+  if (next) return next;
+  const prev = existingNotes?.trim();
+  return prev || undefined;
+}
+
 /**
  * Computes a normalized 0–5 numeric score for sorting and color-coding any rated MediaEntry.
  * Returns null if the entry has no rating.
