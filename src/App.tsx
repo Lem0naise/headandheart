@@ -728,7 +728,7 @@ function WishlistAction({ item, listId, workspace, extraActions }: {
   const exact = match && item.catalogId && match.catalogId === item.catalogId ? match : null;
   const current = exact
     ? { status: exact.status, id: exact._id }
-    : saved ?? (!listId && !item.catalogId && match ? { status: match.status, id: match._id } : null);
+    : saved ?? (!item.catalogId && match ? { status: match.status, id: match._id } : null);
   if (isLoading) {
     return (
       <div className="recommendation-actions">
@@ -750,7 +750,7 @@ function WishlistAction({ item, listId, workspace, extraActions }: {
     return (
       <div className="recommendation-actions">
         <a href={journalUrl(current.status, current.id)} className="btn btn-ghost btn-sm">
-          {current.status === "wishlist" ? "In Wishlist ✓" : `View · ${statusLabel(current.status)}`}
+          {current.status === "wishlist" ? "In Wishlist ✓" : `View your entry · ${statusLabel(current.status)}`}
         </a>
         {extraActions}
       </div>
