@@ -8,6 +8,8 @@ import {
   useAction,
 } from "convex/react";
 import { ConvexError } from "convex/values";
+import { useModalDialog } from "./modalA11y";
+import { handleRadioGroupKeyDown, handleTabListKeyDown } from "./filterNav";
 import { api } from "../convex/_generated/api";
 import type { Id } from "../convex/_generated/dataModel";
 import { useAuthActions } from "@convex-dev/auth/react";
@@ -30,6 +32,7 @@ import {
 } from "react";
 import {
   COLOR_THEMES,
+  PROFILE_PRIVACY_OPTIONS,
   findExistingMediaMatch,
   findLegacyMediaMatch,
   getNormalizedScore,
@@ -58,6 +61,7 @@ import type {
   ParseResult,
 } from "./importers";
 import {
+  mediaPageUrl,
   parseHomeState,
   parseRoutePath,
   serializeHomeState,
@@ -99,6 +103,7 @@ const WORKSPACE_CACHE_KEY = "headandheart_workspace_v4";
 const LEGACY_WORKSPACE_CACHE_KEY = "headandheart_workspace_v3";
 const PENDING_RATING_SYSTEM_KEY = "headandheart_pending_rating_system";
 const PENDING_PROFILE_KEY = "headandheart_pending_profile";
+const PENDING_SAVE_KEY = "headandheart_pending_save";
 const COLOR_THEME_STORAGE_KEY = "headandheart_color_theme";
 const LEGACY_CACHE_KEYS = [
   "headandheart_entries_cache_v2",
@@ -213,6 +218,11 @@ function clearPendingProfile() {
 function clearAllCaches() {
   clearWorkspaceCache();
   clearPendingProfile();
+  try {
+    sessionStorage.removeItem(PENDING_SAVE_KEY);
+  } catch {
+    /* ignore */
+  }
   [
     PENDING_RATING_SYSTEM_KEY,
     COLOR_THEME_STORAGE_KEY,
@@ -696,7 +706,7 @@ function FindTitlePage({ item }: { item: Recommendation }) {
     const id = result.catalogId ?? (result.providerId
       ? await resolve({ type: result.type, providerId: result.providerId }).catch(() => null)
       : null);
-    if (id) window.location.assign(`/media/${id}`);
+    if (id) window.location.assign(mediaPageUrl(id));
     else { setFailed(true); setBusy(false); }
   };
   if (busy) return <span role="status">Opening title…</span>;
@@ -723,11 +733,56 @@ function WishlistAction({ item, listId, workspace, extraActions }: {
   const [message, setMessage] = useState("");
   const [possible, setPossible] = useState(false);
   const [saved, setSaved] = useState<{status: AppMode; id: string} | null>(null);
+  const autoSaveRan = useRef(false);
+
+  useEffect(() => {
+    if (!isAuthenticated || isLoading || autoSaveRan.current) return;
+    autoSaveRan.current = true;
+    let intent: {
+      listId?: string;
+      membershipId?: string;
+      catalogId?: string;
+      expectedTitle?: string;
+      type?: MediaType;
+      createdAt?: number;
+    } | null = null;
+    try {
+      intent = JSON.parse(sessionStorage.getItem(PENDING_SAVE_KEY) ?? "null");
+    } catch {
+      intent = null;
+    }
+    if (!intent || !intent.createdAt || Date.now() - intent.createdAt > 30 * 60_000) {
+      try { sessionStorage.removeItem(PENDING_SAVE_KEY); } catch { /* ignore */ }
+      return;
+    }
+    const matches = listId
+      ? intent.listId === listId && intent.membershipId === item.membershipId
+      : item.catalogId
+      ? intent.catalogId === item.catalogId
+      : intent.expectedTitle === item.title && intent.type === item.type;
+    if (!matches) return;
+    try { sessionStorage.removeItem(PENDING_SAVE_KEY); } catch { /* ignore */ }
+    void (async () => {
+      await Promise.resolve();
+      setBusy(true);
+      try {
+        const result = listId
+          ? await save({ listId, membershipId: item.membershipId, expectedTitle: item.title })
+          : await save({ catalogId: item.catalogId });
+        if (result.status === "ambiguous") setPossible(true);
+        else setSaved({ status: result.status === "added" ? "wishlist" : result.status, id: result.id });
+      } catch {
+        setMessage("Signed in — tap Wishlist again to finish saving this title.");
+      } finally {
+        setBusy(false);
+      }
+    })();
+  }, [isAuthenticated, isLoading, item.catalogId, item.membershipId, item.title, item.type, listId, save]);
   const match = findExistingMediaMatch(workspace, item.title, item.type, "wishlist", item.catalogId);
   const exact = match && item.catalogId && match.catalogId === item.catalogId ? match : null;
   const current = exact
     ? { status: exact.status, id: exact._id }
-    : saved ?? (!listId && !item.catalogId && match ? { status: match.status, id: match._id } : null);
+    : saved ?? (!item.catalogId && match ? { status: match.status, id: match._id } : null);
   if (isLoading) {
     return (
       <div className="recommendation-actions">
@@ -737,10 +792,30 @@ function WishlistAction({ item, listId, workspace, extraActions }: {
     );
   }
   if (!isAuthenticated) {
-    const path = window.location.pathname + (item.membershipId ? `#pick-${item.membershipId}` : "");
+    const path = window.location.pathname + window.location.search + (item.membershipId ? `#pick-${item.membershipId}` : "");
+    const saveIntent = () => {
+      try {
+        sessionStorage.setItem(PENDING_SAVE_KEY, JSON.stringify({
+          listId,
+          membershipId: item.membershipId,
+          catalogId: item.catalogId,
+          expectedTitle: item.title,
+          type: item.type,
+          createdAt: Date.now(),
+        }));
+      } catch {
+        /* ignore */
+      }
+    };
     return (
       <div className="recommendation-actions">
-        <a className="btn btn-ghost btn-sm" href={`/?returnTo=${encodeURIComponent(path)}#auth-card`}>Sign in to save</a>
+        <a
+          className="btn btn-ghost btn-sm"
+          href={`/?returnTo=${encodeURIComponent(path)}#auth-card`}
+          onClick={saveIntent}
+        >
+          Sign in to save
+        </a>
         {extraActions}
       </div>
     );
@@ -749,7 +824,7 @@ function WishlistAction({ item, listId, workspace, extraActions }: {
     return (
       <div className="recommendation-actions">
         <a href={journalUrl(current.status, current.id)} className="btn btn-ghost btn-sm">
-          {current.status === "wishlist" ? "In Wishlist ✓" : `View · ${statusLabel(current.status)}`}
+          {current.status === "wishlist" ? "In Wishlist ✓" : `View your entry · ${statusLabel(current.status)}`}
         </a>
         {extraActions}
       </div>
@@ -862,6 +937,32 @@ function MediaPage({ id, workspace, onToast }: {
     }
   };
   const source = providerName(page.type);
+  const fromParam = new URLSearchParams(window.location.search).get("from");
+  const safeFrom = fromParam && fromParam.startsWith("/") && !fromParam.startsWith("//") && !fromParam.startsWith("/media/")
+    ? fromParam
+    : null;
+  const backLabel = safeFrom?.startsWith("/lists/")
+    ? "← Back to list"
+    : safeFrom?.startsWith("/u/") || safeFrom?.startsWith("/compare/")
+    ? "← Back to profile"
+    : safeFrom?.startsWith("/?view=lists")
+    ? "← Back to lists"
+    : "← Back";
+  const goBack = () => {
+    if (safeFrom) {
+      window.location.assign(safeFrom);
+      return;
+    }
+    try {
+      if (document.referrer && new URL(document.referrer).origin === window.location.origin && window.history.length > 1) {
+        window.history.back();
+        return;
+      }
+    } catch {
+      /* fall through to home */
+    }
+    window.location.assign("/");
+  };
   const sourceUrl = page.type === "book" ? `https://openlibrary.org/works/${page.providerId}`
     : page.type === "movie" || page.type === "tvshow"
       ? `https://www.themoviedb.org/${page.type === "movie" ? "movie" : "tv"}/${page.providerId}`
@@ -869,6 +970,9 @@ function MediaPage({ id, workspace, onToast }: {
   const media = MEDIA_TYPE_MAP.get(page.type);
   return (
     <article className="collection-content page-sheet catalog-page">
+      <button type="button" className="btn btn-ghost btn-sm catalog-back-btn" onClick={goBack}>
+        {backLabel}
+      </button>
       <div className="catalog-hero">
         {page.posterUrl ? <img src={page.posterUrl} alt="" referrerPolicy="no-referrer" />
           : <span className="catalog-placeholder" aria-hidden="true">{media?.icon}</span>}
@@ -1161,7 +1265,7 @@ function SharedListPage({ listId, workspace, onToast }: {
               {list.isRanked && <span className="text-xl tabular-nums shrink-0 whitespace-nowrap">#{index + 1}</span>}
               <div className="shared-pick">
                 {item.catalogId ? (
-                  <a className="shared-title" href={`/media/${item.catalogId}`}>{content}</a>
+                  <a className="shared-title" href={mediaPageUrl(item.catalogId)}>{content}</a>
                 ) : (
                   <button className="shared-title" type="button" aria-expanded={preview === item.membershipId}
                     onClick={() => setPreview(preview === item.membershipId ? null : item.membershipId)}>
@@ -1192,9 +1296,18 @@ function SharedListPage({ listId, workspace, onToast }: {
                 />
                 {preview === item.membershipId && (
                   <div className="shared-preview">
-                    {item.posterUrl && <img src={item.posterUrl} alt="" referrerPolicy="no-referrer" />}
-                    <p>{item.title}{item.creator && ` · ${item.creator}`}</p>
-                    <p className="margin-note">This title hasn’t been matched to the catalogue yet.</p>
+                    <div className="shared-preview-head">
+                      <div className="shared-preview-info">
+                        {item.posterUrl && <img src={item.posterUrl} alt="" referrerPolicy="no-referrer" />}
+                        <div>
+                          <p className="font-semibold">{item.title}{item.creator && ` · ${item.creator}`}</p>
+                          <p className="margin-note">Not matched to a title page yet.</p>
+                        </div>
+                      </div>
+                      <button type="button" className="btn btn-ghost btn-sm" onClick={() => setPreview(null)}>
+                        Close
+                      </button>
+                    </div>
                     <FindTitlePage item={item} />
                   </div>
                 )}
@@ -1214,6 +1327,38 @@ function SharedListPage({ listId, workspace, onToast }: {
       )}
     </section>
   );
+}
+
+function UserListRoute({
+  listId,
+  workspace,
+  onToast,
+  onOpenLists,
+}: {
+  listId: string;
+  workspace?: WorkspaceData | null;
+  onToast: (message: string) => void;
+  onOpenLists: () => void;
+}) {
+  const { isAuthenticated } = useConvexAuth();
+  const ownLists = useQuery(api.lists.getLists, isAuthenticated ? {} : "skip");
+  const isOwned = Boolean(isAuthenticated && ownLists?.some((list) => String(list._id) === listId));
+  if (isAuthenticated && ownLists === undefined) {
+    return <p className="collection-content" role="status">Loading list…</p>;
+  }
+  if (isOwned) {
+    return (
+      <Suspense fallback={<div className="collection-content"><p role="status">Loading list…</p></div>}>
+        <ListsPage
+          initialListId={listId}
+          workspace={workspace}
+          onBack={onOpenLists}
+          onToast={onToast}
+        />
+      </Suspense>
+    );
+  }
+  return <SharedListPage listId={listId} workspace={workspace} onToast={onToast} />;
 }
 
 function UsernameProfileRoute({
@@ -1500,6 +1645,7 @@ export default function App() {
     headWeight,
     inspectingKey,
     wrappedYear,
+    wrappedSlide,
   } = home;
   const deferredSearchQuery = useDeferredValue(searchQuery);
 
@@ -1547,6 +1693,16 @@ export default function App() {
       }
       const targetUrl = cleanHash ? `${targetBase}#${cleanHash}` : targetBase;
       const current = `${window.location.pathname}${window.location.search}${window.location.hash}`;
+      if (cleanHash === "auth-card") {
+        try {
+          const path = `${window.location.pathname}${window.location.search}`;
+          if (path !== "/" && !path.startsWith("/?")) {
+            sessionStorage.setItem("headandheart_return_to", path);
+          }
+        } catch {
+          /* ignore */
+        }
+      }
       if (current !== targetUrl) {
         window.history.pushState({}, "", targetUrl);
       }
@@ -1566,13 +1722,37 @@ export default function App() {
 
   useEffect(() => {
     if (!isAuthenticated || route.kind !== "home") return;
-    const destination = new URLSearchParams(window.location.search).get("returnTo");
-    if (destination && /^\/(lists|media)\/[a-zA-Z0-9_-]{1,80}(#pick-[a-zA-Z0-9_-]{1,80})?$/.test(destination)) {
+    let destination = new URLSearchParams(window.location.search).get("returnTo");
+    if (!destination) {
+      try {
+        const remembered = sessionStorage.getItem("headandheart_return_to");
+        if (remembered) {
+          sessionStorage.removeItem("headandheart_return_to");
+          destination = remembered;
+        }
+      } catch {
+        /* ignore */
+      }
+    }
+    if (!destination) return;
+    if (destination === "/import") {
+      navigate("/import");
+      return;
+    }
+    if (/^\/(?:u|compare)\/[^/?#]+$/.test(destination) || /^\/(?:lists|media)\/[a-zA-Z0-9_-]{1,80}(?:#pick-[a-zA-Z0-9_-]{1,80})?$/.test(destination)) {
       window.location.replace(destination);
     }
-  }, [isAuthenticated, route.kind]);
+  }, [isAuthenticated, route.kind, navigate]);
 
   const navigateToSignIn = useCallback(() => {
+    try {
+      const path = `${window.location.pathname}${window.location.search}`;
+      if (path !== "/" && !path.startsWith("/?")) {
+        sessionStorage.setItem("headandheart_return_to", path);
+      }
+    } catch {
+      /* ignore */
+    }
     navigate("/", "auth-card");
   }, [navigate]);
 
@@ -1660,7 +1840,8 @@ export default function App() {
           headWeight !== 50 ||
           inspectingKey ||
           view !== "home" ||
-          wrappedYear !== undefined
+          wrappedYear !== undefined ||
+          wrappedSlide !== undefined
       ));
     if (hasFilterState) {
       if (!robots) {
@@ -1672,7 +1853,7 @@ export default function App() {
     } else if (robots) {
       robots.remove();
     }
-  }, [route, statusFilter, typeFilter, tagFilter, searchQuery, sortOption, headWeight, inspectingKey, view, wrappedYear]);
+  }, [route, statusFilter, typeFilter, tagFilter, searchQuery, sortOption, headWeight, inspectingKey, view, wrappedYear, wrappedSlide]);
 
   const [cachedWorkspace, setCachedWorkspaceState] = useState<WorkspaceData | null>(() =>
     getCachedWorkspace()
@@ -1858,6 +2039,11 @@ export default function App() {
     isAuthenticated && showProfileNav ? {} : "skip"
   );
 
+  const handleWrappedSlideChange = useCallback(
+    (slide: number) => updateHome({ wrappedSlide: slide }, "replace"),
+    [updateHome]
+  );
+
   const replaceWithProfileUrl = useCallback(
     (nextHandle: string | undefined) => {
       setProfileBackView(null);
@@ -1966,7 +2152,7 @@ export default function App() {
 
       <main className="app-main">
         {showProfileNav && (
-          <nav className="collection-content profile-subnav" aria-label="Profile sections">
+          <nav className="collection-content profile-subnav" aria-label="Profile sections" onKeyDown={handleTabListKeyDown}>
             <button
               type="button"
               className={`status-pill${showingFriends ? "" : " active"}`}
@@ -2009,6 +2195,7 @@ export default function App() {
                     navigate("/");
                     setShowImport(true);
                   } else {
+                    try { sessionStorage.setItem("headandheart_open_signup", "1"); } catch { /* ignore */ }
                     navigate("/", "auth-card");
                   }
                 }}
@@ -2025,7 +2212,7 @@ export default function App() {
           </ViewErrorBoundary>
         ) : route.kind === "list" ? (
           <ViewErrorBoundary>
-            <SharedListPage listId={route.listId} workspace={liveWorkspace} onToast={setToast} />
+            <UserListRoute listId={route.listId} workspace={liveWorkspace} onToast={setToast} onOpenLists={() => openHomeView("lists")} />
           </ViewErrorBoundary>
         ) : route.kind === "media" ? (
           <ViewErrorBoundary>
@@ -2115,6 +2302,7 @@ export default function App() {
                 ) : (
                   <SettingsPage
                     ratingSystem={ratingSystem}
+                    settings={workspace.settings}
                     theme={theme}
                     onThemeToggle={toggleTheme}
                     colorTheme={colorTheme}
@@ -2136,7 +2324,7 @@ export default function App() {
                           readOnly={isReadOnly}
                           onBack={() => openHomeView("home")}
                           onOpenWrapped={(yr) => {
-                            updateHome({ view: "wrapped", wrappedYear: yr }, "push");
+                            updateHome({ view: "wrapped", wrappedYear: yr, wrappedSlide: 0 }, "push");
                           }}
                           onToast={(msg) => setToast(msg)}
                         />
@@ -2154,7 +2342,9 @@ export default function App() {
                         <WrappedView
                           entries={workspace.library}
                           initialYear={wrappedYear}
+                          initialSlide={wrappedSlide ?? 0}
                           displayName={workspace.settings.displayName}
+                          onSlideChange={handleWrappedSlideChange}
                           onBack={() => updateHome({ view: "stats" }, "push")}
                         />
                       ) : (
@@ -2168,6 +2358,7 @@ export default function App() {
                   <ViewErrorBoundary>
                     <Suspense fallback={<StatsLoadingSkeleton />}>
                       <ListsPage
+                        workspace={workspace}
                         onBack={() => openHomeView("home")}
                         onToast={(msg) => setToast(msg)}
                         onInspectItem={(itemStatus, itemId) => {
@@ -2241,6 +2432,7 @@ export default function App() {
         <nav className="mobile-bottom-nav md:hidden" aria-label="Primary navigation">
           <button
             className={route.kind === "home" && view === "home" ? "active" : ""}
+            aria-current={route.kind === "home" && view === "home" ? "page" : undefined}
             onClick={() => openHomeView("home")}
           >
             {Icons.home}
@@ -2248,6 +2440,7 @@ export default function App() {
           </button>
           <button
             className={route.kind === "home" && (view === "stats" || view === "wrapped") ? "active" : ""}
+            aria-current={route.kind === "home" && (view === "stats" || view === "wrapped") ? "page" : undefined}
             onClick={() => openHomeView("stats")}
           >
             {Icons.chart}
@@ -2261,10 +2454,11 @@ export default function App() {
                 ? "active"
                 : ""
             }
+            aria-current={(route.kind === "home" && (view === "profile" || view === "friends")) || isViewingOwnUsernameRoute ? "page" : undefined}
             onClick={() => openHomeView("profile")}
           >
             {Icons.user}
-            <span>Profile</span>
+            <span>Social</span>
           </button>
           <button
             className={route.kind === "home" && view === "settings" ? "active" : ""}
@@ -2291,7 +2485,15 @@ export default function App() {
       )}
 
       {!isReadOnly && showExport && (
-        <Suspense fallback={null}>
+        <Suspense
+          fallback={(
+            <div className="modal-overlay">
+              <div className="modal-content" role="dialog" aria-modal="true" aria-label="Export CSV">
+                <p role="status">Loading export…</p>
+              </div>
+            </div>
+          )}
+        >
           <ExportModal onClose={() => setShowExport(false)} />
         </Suspense>
       )}
@@ -2404,6 +2606,29 @@ function Header({
           <span className="logo-icon">{Icons.heart}</span>
           <span>Head &amp; Heart</span>
         </button>
+
+        {isEffectivelyAuthenticated && (
+          <nav className="header-primary-nav" aria-label="Primary navigation">
+            {([
+              ["home", "Journal"],
+              ["stats", "Stats"],
+              ["wrapped", "Wrapped"],
+              ["lists", "Lists"],
+              ["friends", "Friends"],
+              ["profile", "Profile"],
+            ] as const).map(([viewName, label]) => (
+              <button
+                key={viewName}
+                type="button"
+                className={`header-primary-link ${route.kind === "home" && currentView === viewName ? "active" : ""}`}
+                aria-current={route.kind === "home" && currentView === viewName ? "page" : undefined}
+                onClick={() => onViewChange(viewName)}
+              >
+                {label}
+              </button>
+            ))}
+          </nav>
+        )}
 
         {isEffectivelyAuthenticated && route.kind === "home" && currentView === "home" && (
           <div className="header-search hidden md:flex">
@@ -2637,7 +2862,18 @@ function Header({
 
 function SignInForm() {
   const { signIn } = useAuthActions();
-  const [flow, setFlow] = useState<"signIn" | "signUp">("signIn");
+  const [flow, setFlow] = useState<"signIn" | "signUp">(() => {
+    try {
+      return sessionStorage.getItem("headandheart_open_signup") === "1" ? "signUp" : "signIn";
+    } catch {
+      return "signIn";
+    }
+  });
+  useEffect(() => {
+    const onOpenSignup = () => setFlow("signUp");
+    window.addEventListener("hh-open-signup", onOpenSignup);
+    return () => window.removeEventListener("hh-open-signup", onOpenSignup);
+  }, []);
   const [selectedSystem, setSelectedSystem] = useState<RatingSystem>("head_heart");
   const [displayName, setDisplayName] = useState("");
   const [bio, setBio] = useState("");
@@ -2792,7 +3028,11 @@ function SignInForm() {
             type="button"
             className="underline cursor-pointer bg-transparent border-0 text-inherit"
             onClick={() => {
-              setFlow(flow === "signIn" ? "signUp" : "signIn");
+              const next = flow === "signIn" ? "signUp" : "signIn";
+              try {
+                if (next === "signIn") sessionStorage.removeItem("headandheart_open_signup");
+              } catch { /* ignore */ }
+              setFlow(next);
               setError(null);
             }}
           >
@@ -3012,7 +3252,11 @@ function Content({
     const items = list.map(({ item }) => item);
     switch (effectiveSortOption) {
       case "dateNewest":
-        items.sort((a, b) => b.activityDate - a.activityDate);
+        items.sort((a, b) =>
+          b.activityDate - a.activityDate ||
+          ((b as { _creationTime?: number })._creationTime ?? 0) -
+            ((a as { _creationTime?: number })._creationTime ?? 0)
+        );
         break;
       case "dateOldest":
         items.sort((a, b) => a.activityDate - b.activityDate);
@@ -3087,13 +3331,14 @@ function Content({
     <div className="collection-content flex flex-col gap-3">
       {/* Status filter pills + controls */}
       <div className="journal-controls" ref={filtersRef}>
-        <div className="status-pills" role="group" aria-label="Filter by status">
+        <div className="status-pills" role="group" aria-label="Filter by status" onKeyDown={handleTabListKeyDown}>
           {(["all", "library", "currently", "wishlist", "dnf"] as StatusFilter[]).map((s) => (
             <button
               key={s}
               type="button"
               aria-pressed={statusFilter === s}
               className={`status-pill status-pill-${s} ${statusFilter === s ? "active" : ""}`}
+              onFocus={(e) => e.currentTarget.scrollIntoView({ inline: "nearest", block: "nearest" })}
               onClick={() => onStatusFilterChange(s)}
             >
               <span>{statusLabel(s)}</span>
@@ -3102,13 +3347,14 @@ function Content({
           ))}
         </div>
 
-        <div className="status-pills media-pills" role="group" aria-label="Filter by media type">
+        <div className="status-pills media-pills" role="group" aria-label="Filter by media type" onKeyDown={handleTabListKeyDown}>
           {[{ value: "all" as const, label: "All media" }, ...MEDIA_TYPES].map(({ value, label }) => (
             <button
               key={value}
               type="button"
               aria-pressed={typeFilter === value}
               className={`status-pill type-${value} ${typeFilter === value ? "active" : ""}`}
+              onFocus={(e) => e.currentTarget.scrollIntoView({ inline: "nearest", block: "nearest" })}
               onClick={() => onTypeFilterChange(value)}
             >
               {label}
@@ -3290,6 +3536,8 @@ function Content({
           <p className="empty-line">
             {searchQuery.trim() || tagFilter
               ? "No matches in this view."
+              : typeFilter !== "all"
+              ? `No ${MEDIA_TYPE_MAP.get(typeFilter)?.label.toLowerCase()} entries in ${statusLabel(statusFilter)} yet.`
               : statusFilter === "all"
               ? "Your journal is empty."
               : statusFilter === "library"
@@ -4100,12 +4348,12 @@ function MediaDetailModal({
           )}
 
           {item.catalogId && (
-            <a className="catalog-link" href={`/media/${item.catalogId}`}>View title page →</a>
+            <a className="catalog-link" href={mediaPageUrl(item.catalogId)}>View title page →</a>
           )}
           {normalizedScore !== null && (loadingGlobal || globalRating?.rating != null) && (
             <div className="entry-expanded-meta">
               {globalRating?.rating != null ? (
-                <a className="world-compare" href={item.catalogId ? `/media/${item.catalogId}` : undefined}>
+                <a className="world-compare" href={item.catalogId ? mediaPageUrl(item.catalogId) : undefined}>
                   <span className="opacity-65">{globalRating.source}:</span>
                   <strong>{globalRating.rating}/5</strong>
                   {globalRating.votes != null && (
@@ -4297,13 +4545,7 @@ function DropModal({
   const [dateStr, setDateStr] = useState(() => toLocalDateInput());
   const [saving, setSaving] = useState(false);
 
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") onClose();
-    };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [onClose]);
+  const dialogRef = useModalDialog(onClose);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -4326,7 +4568,7 @@ function DropModal({
 
   return (
     <div className="modal-overlay" onClick={onClose}>
-      <div className="modal-content" onClick={(e) => e.stopPropagation()}>
+      <div className="modal-content" ref={dialogRef} role="dialog" aria-modal="true" aria-label="Mark as Did Not Finish" tabIndex={-1} onClick={(e) => e.stopPropagation()}>
         <div className="modal-header">
           <h2>Mark as Did Not Finish</h2>
           <button type="button" className="icon-close-btn" onClick={onClose} aria-label="Close">
@@ -4342,12 +4584,14 @@ function DropModal({
           <input
             type="date"
             className="input w-full"
+            aria-label="Date dropped"
             value={dateStr}
             onChange={(e) => setDateStr(e.target.value)}
           />
           <textarea
             className="input w-full resize-none"
             rows={3}
+            aria-label="Reason for dropping"
             value={reason}
             onChange={(e) => setReason(e.target.value)}
             placeholder="Why did you stop? (optional — e.g. pacing dragged, not in the mood right now)"
@@ -4428,13 +4672,7 @@ function ReexperienceModal({
   const [notes, setNotes] = useState("");
   const [saving, setSaving] = useState(false);
 
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") onClose();
-    };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [onClose]);
+  const dialogRef = useModalDialog(onClose);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -4465,7 +4703,7 @@ function ReexperienceModal({
 
   return (
     <div className="modal-overlay" onClick={onClose}>
-      <div className="modal-content" onClick={(e) => e.stopPropagation()}>
+      <div className="modal-content" ref={dialogRef} role="dialog" aria-modal="true" aria-label={`Log ${verb}`} tabIndex={-1} onClick={(e) => e.stopPropagation()}>
         <div className="modal-header">
           <h2>Log {verb}</h2>
           <button type="button" className="icon-close-btn" onClick={onClose} aria-label="Close">
@@ -4738,6 +4976,7 @@ function MediaSearchAutocomplete({
                     </span>
                     <span className="autocomplete-meta block text-xs opacity-75">
                       {[result.creator, result.year, MEDIA_TYPE_MAP.get(result.type)?.label].filter(Boolean).join(" · ")}
+                      <span aria-hidden="true">·</span>
                       <span className={`autocomplete-source ${isLocalCatalogue ? "is-catalogue" : ""}`}>
                         {isLocalCatalogue ? "Catalogue" : providerName(result.type)}
                       </span>
@@ -4747,10 +4986,8 @@ function MediaSearchAutocomplete({
                 {result.catalogId && (
                   <a
                     className="catalog-link p-2"
-                    target="_blank"
-                    rel="noreferrer"
-                    aria-label={`Open ${result.title} in a new tab`}
-                    href={`/media/${result.catalogId}`}
+                    aria-label={`Open ${result.title} title page`}
+                    href={mediaPageUrl(result.catalogId)}
                     onClick={() => setOpen(false)}
                   >
                     View ↗
@@ -4975,14 +5212,7 @@ function MediaModal({
     canMoveExistingMatch && matchKey !== null &&
     (moveChoice?.key === matchKey ? moveChoice.move : Boolean(catalogId && catalogId === existingMatch?.catalogId));
 
-  // Escape to close
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") onClose();
-    };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [onClose]);
+  const dialogRef = useModalDialog(onClose);
 
   const buildRatingPayload = () => {
     if (!hasRating || activeRatingSystem === "none") {
@@ -5394,8 +5624,18 @@ function MediaModal({
   const canBulk = !isEditing && (status === "wishlist" || status === "currently");
 
   return (
-    <div className="modal-overlay" onClick={onClose}>
-      <div className="modal-content" onClick={(e) => e.stopPropagation()}>
+    <div className="modal-overlay" onClick={(e) => {
+      if (e.target === e.currentTarget && !isEditing && !title.trim()) onClose();
+    }}>
+      <div
+        className="modal-content media-modal-content"
+        ref={dialogRef}
+        role="dialog"
+        aria-modal="true"
+        aria-label={isEditing ? "Edit entry" : "Log media"}
+        tabIndex={-1}
+        onClick={(e) => e.stopPropagation()}
+      >
         <div className="modal-header">
           <h2>{isEditing ? "Edit entry" : "Log media"}</h2>
           <div className="flex items-center gap-2">
@@ -5415,7 +5655,7 @@ function MediaModal({
         </div>
 
         {/* Status segmented picker */}
-        <div className="segmented-control mb-3" role="radiogroup" aria-label="Status">
+        <div className="segmented-control mb-3" role="radiogroup" aria-label="Status" onKeyDown={handleRadioGroupKeyDown}>
           {(["library", "currently", "wishlist", "dnf"] as AppMode[]).map((s) => (
             <button
               key={s}
@@ -5480,7 +5720,7 @@ function MediaModal({
         ) : (
           <form onSubmit={(e) => void handleSubmit(e)} className="flex flex-col gap-3">
             {/* Media type quick chips */}
-            <div className="type-chips" role="radiogroup" aria-label="Media type">
+            <div className="type-chips" role="radiogroup" aria-label="Media type" onKeyDown={handleRadioGroupKeyDown}>
               {MEDIA_TYPES.map((t) => (
                 <button
                   key={t.value}
@@ -5545,10 +5785,10 @@ function MediaModal({
                 pendingCatalogRef.current = { version, promise };
               }}
             />
-            {loadingCreator && <span role="status">Linking title page in the background… <button type="button" className="btn btn-ghost btn-sm" onClick={clearPick}>Cancel link</button></span>}
+            {loadingCreator && <span role="status">Fetching title details… <button type="button" className="btn btn-ghost btn-sm" onClick={clearPick}>Cancel</button></span>}
             {catalogId && (
               <div className="flex gap-3 items-center">
-                <a className="catalog-link" href={`/media/${catalogId}`} target="_blank" rel="noreferrer">View title page ↗</a>
+                <a className="catalog-link" href={mediaPageUrl(catalogId)}>View title page →</a>
                 <button type="button" className="btn btn-ghost btn-sm" onClick={clearPick}>Unlink</button>
               </div>
             )}
@@ -5665,6 +5905,7 @@ function MediaModal({
               value={creator}
               onChange={(e) => setCreator(e.target.value)}
               placeholder={creatorPlaceholder(type)}
+              aria-label="Creator / director / author"
             />
 
             {/* Date + quick shortcuts */}
@@ -5672,6 +5913,7 @@ function MediaModal({
               <input
                 className="input flex-1 min-w-[140px]"
                 type="date"
+                aria-label="Date finished"
                 value={dateStr}
                 onChange={(e) => setDateStr(e.target.value)}
               />
@@ -5754,6 +5996,7 @@ function MediaModal({
             <textarea
               className="input input-note w-full resize-none"
               rows={3}
+              aria-label={status === "library" ? "Review or notes" : "Notes"}
               value={notes}
               onChange={(e) => setNotes(e.target.value)}
               placeholder={status === "library" ? "Jot a short review or thought (optional)…" : "Notes (optional)…"}
@@ -5781,6 +6024,7 @@ function MediaModal({
                 <input
                   className="input text-xs flex-1 !py-1.5"
                   type="text"
+                  aria-label="Add tag"
                   value={tagInput}
                   disabled={tags.length >= 10}
                   onChange={(e) => {
@@ -5828,7 +6072,7 @@ function MediaModal({
               )}
             </div>
 
-            <div className="flex gap-2 justify-end pt-1">
+            <div className="flex gap-2 justify-end pt-1 modal-sticky-actions">
               <button type="button" className="btn btn-ghost btn-sm" onClick={onClose}>
                 Cancel
               </button>
@@ -6030,6 +6274,7 @@ function FlexibleRatingPicker({
         <div
           className="rating-system-switch"
           role="radiogroup"
+          onKeyDown={handleRadioGroupKeyDown}
           aria-label="Rating system for this entry"
         >
           {PICKER_SYSTEM_CHOICES.map((opt) => (
@@ -6114,7 +6359,7 @@ function FlexibleRatingPicker({
       )}
 
       {system === "thumbs" && (
-        <div className="thumbs-picker" role="radiogroup" aria-label="Thumbs rating">
+        <div className="thumbs-picker" role="radiogroup" aria-label="Thumbs rating" onKeyDown={handleRadioGroupKeyDown}>
           <button
             type="button"
             className={`thumb-btn ${hasRating && simpleRating === 1 ? "active thumb-up" : ""}`}
@@ -6168,13 +6413,7 @@ function CompleteModal({
     else if (next === "stars_5") setSimpleRating(4);
   };
 
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") onClose();
-    };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [onClose]);
+  const dialogRef = useModalDialog(onClose);
 
   const handleComplete = async () => {
     setLoading(true);
@@ -6202,7 +6441,7 @@ function CompleteModal({
 
   return (
     <div className="modal-overlay" onClick={onClose}>
-      <div className="modal-content" onClick={(e) => e.stopPropagation()}>
+      <div className="modal-content" ref={dialogRef} role="dialog" aria-modal="true" aria-label={`Finish ${item.title}`} tabIndex={-1} onClick={(e) => e.stopPropagation()}>
         <div className="modal-header">
           <h2>Finish “{item.title}”</h2>
           <button type="button" className="icon-close-btn" onClick={onClose} aria-label="Close">
@@ -6279,6 +6518,7 @@ function CompleteModal({
 
 function SettingsPage({
   ratingSystem,
+  settings,
   theme,
   onThemeToggle,
   colorTheme,
@@ -6288,6 +6528,7 @@ function SettingsPage({
   onToast,
 }: {
   ratingSystem: RatingSystem;
+  settings: UserSettings;
   theme: Theme;
   onThemeToggle: () => void;
   colorTheme: ColorThemeId;
@@ -6297,8 +6538,38 @@ function SettingsPage({
   onToast: (msg: string) => void;
 }) {
   const updateUserSettings = useMutation(api.users.updateUserSettings);
+  const updateUserProfile = useMutation(api.users.updateUserProfile);
   const [saving, setSaving] = useState(false);
   const [savingTheme, setSavingTheme] = useState(false);
+  const [savingPrivacy, setSavingPrivacy] = useState(false);
+  const [privacy, setPrivacy] = useState(settings.profilePrivacy ?? "friends");
+  const [privacyVisibility, setPrivacyVisibility] = useState(
+    settings.profileVisibility ?? {
+      showTopMovies: true, showJournalStats: true, showContributionGraph: true, showHeatmapAndScatter: true,
+    }
+  );
+  const [discoverable, setDiscoverable] = useState(settings.discoverable ?? false);
+  const [shareNotes, setShareNotes] = useState(settings.shareNotes ?? false);
+
+  const handleSavePrivacy = async () => {
+    if (savingPrivacy) return;
+    setSavingPrivacy(true);
+    try {
+      await updateUserProfile({
+        displayName: settings.displayName?.trim() || "Journaler",
+        profilePrivacy: privacy,
+        profileVisibility: privacyVisibility,
+        discoverable,
+        shareNotes,
+      });
+      onToast("Privacy settings updated.");
+    } catch (error) {
+      console.error("Failed to update privacy:", error);
+      onToast("Failed to update privacy settings.");
+    } finally {
+      setSavingPrivacy(false);
+    }
+  };
 
   const handlePickSystem = async (next: RatingSystem) => {
     if (next === ratingSystem || saving) return;
@@ -6388,6 +6659,59 @@ function SettingsPage({
             ))}
           </div>
         </div>
+        <div>
+          <h2 className="text-xl mb-1">Profile &amp; privacy</h2>
+          <p className="text-sm opacity-75 mb-3">
+            Control who can see your journal and which profile sections are visible.
+          </p>
+          <div className="profile-toggle-grid">
+            <label className="profile-toggle-item">
+              <span>Who can see my journal</span>
+              <select
+                className="select"
+                aria-label="Who can see my journal"
+                value={privacy}
+                onChange={(e) => setPrivacy(e.target.value as typeof privacy)}
+              >
+                {PROFILE_PRIVACY_OPTIONS.map((opt) => (
+                  <option key={opt.value} value={opt.value}>{opt.label}</option>
+                ))}
+              </select>
+            </label>
+            <label className="profile-toggle-item">
+              <span>Let people find me by name</span>
+              <input type="checkbox" checked={discoverable} onChange={(e) => setDiscoverable(e.target.checked)} />
+            </label>
+            <label className="profile-toggle-item">
+              <span>Show my notes to viewers</span>
+              <input type="checkbox" checked={shareNotes} onChange={(e) => setShareNotes(e.target.checked)} />
+            </label>
+          </div>
+          <div className="profile-toggle-grid mt-2">
+            {([
+              ["showTopMovies", "Show top favourites"],
+              ["showJournalStats", "Show journal stats"],
+              ["showContributionGraph", "Show contribution graph"],
+              ["showHeatmapAndScatter", "Show heatmap"],
+            ] as const).map(([key, label]) => (
+              <label key={key} className="profile-toggle-item">
+                <span>{label}</span>
+                <input
+                  type="checkbox"
+                  checked={privacyVisibility[key]}
+                  onChange={(e) =>
+                    setPrivacyVisibility((current) => ({ ...current, [key]: e.target.checked }))
+                  }
+                />
+              </label>
+            ))}
+          </div>
+          <div className="flex justify-end mt-3">
+            <button type="button" className="btn btn-primary btn-sm" disabled={savingPrivacy} onClick={() => void handleSavePrivacy()}>
+              {savingPrivacy ? "Saving…" : "Save privacy settings"}
+            </button>
+          </div>
+        </div>
         <div className="settings-row">
           <div>
             <h2 className="text-xl">Import &amp; backup</h2>
@@ -6422,15 +6746,33 @@ function RatingGrid({
       const heart = col;
       const head = 5 - row;
       const isSelected = headRating !== null && heartRating !== null && head === headRating && heart === heartRating;
+      const index = row * 6 + col;
+      const isTabStop = isSelected || (headRating === null && heartRating === null && index === 0);
       cells.push(
-        <div
+        <button
           key={`${head}-${heart}`}
+          type="button"
           className={`rating-cell ${isSelected ? "selected" : ""}`}
           onClick={() => onSelect(head, heart)}
           title={`Head ${head}, Heart ${heart}`}
-          role="button"
           aria-label={`Head ${head}, Heart ${heart}`}
           aria-pressed={isSelected}
+          tabIndex={isTabStop ? 0 : -1}
+          onKeyDown={(event) => {
+            const grid = event.currentTarget.closest(".rating-grid");
+            if (!grid) return;
+            const buttons = Array.from(grid.querySelectorAll<HTMLButtonElement>(".rating-cell"));
+            let next = index;
+            if (event.key === "ArrowRight") next = row * 6 + Math.min(5, col + 1);
+            else if (event.key === "ArrowLeft") next = row * 6 + Math.max(0, col - 1);
+            else if (event.key === "ArrowDown") next = Math.min(35, index + 6);
+            else if (event.key === "ArrowUp") next = Math.max(0, index - 6);
+            else if (event.key === "Home") next = 0;
+            else if (event.key === "End") next = 35;
+            else return;
+            event.preventDefault();
+            buttons[next]?.focus();
+          }}
         />
       );
     }
@@ -6584,21 +6926,19 @@ function ImportModal({
     onClose();
   }, [isBusy, onClose]);
 
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape" && !isBusy) handleClose();
-    };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [handleClose, isBusy]);
+  const dialogRef = useModalDialog(handleClose);
 
   const existingKeys = useMemo(() => {
     const set = new Set<string>();
     if (!workspace) return set;
-    workspace.library.forEach((i) => set.add(`library|${i.type}|${i.catalogId ?? normalizeTitleKey(i.title)}`));
-    workspace.currently.forEach((i) => set.add(`currently|${i.type}|${i.catalogId ?? normalizeTitleKey(i.title)}`));
-    workspace.wishlist.forEach((i) => set.add(`wishlist|${i.type}|${i.catalogId ?? normalizeTitleKey(i.title)}`));
-    (workspace.dnf ?? []).forEach((i) => set.add(`dnf|${i.type}|${i.catalogId ?? normalizeTitleKey(i.title)}`));
+    const add = (status: AppMode, i: { type: MediaType; title: string; catalogId?: string }) => {
+      set.add(`${status}|${i.type}|title:${normalizeTitleKey(i.title)}`);
+      if (i.catalogId) set.add(`${status}|${i.type}|catalog:${i.catalogId}`);
+    };
+    workspace.library.forEach((i) => add("library", i));
+    workspace.currently.forEach((i) => add("currently", i));
+    workspace.wishlist.forEach((i) => add("wishlist", i));
+    (workspace.dnf ?? []).forEach((i) => add("dnf", i));
     return set;
   }, [workspace]);
 
@@ -6690,14 +7030,15 @@ function ImportModal({
     let intraDupes = 0;
 
     for (const row of activeRows) {
-      const k = `${row.status}|${row.type}|${row.catalogId ?? normalizeTitleKey(row.title)}`;
+      const titleKey = `${row.status}|${row.type}|title:${normalizeTitleKey(row.title)}`;
+      const k = row.catalogId ? `${row.status}|${row.type}|catalog:${row.catalogId}` : titleKey;
       if (seen.has(k)) {
         intraDupes++;
         continue;
       }
       seen.add(k);
       deduped.push(row);
-      if (existingKeys.has(k)) {
+      if (existingKeys.has(k) || existingKeys.has(titleKey)) {
         existingMatches++;
       } else {
         fresh.push(row);
@@ -7017,7 +7358,7 @@ function ImportModal({
 
   return (
     <div className="modal-overlay" onClick={handleClose}>
-      <div className="modal-content !max-w-xl" onClick={(event) => event.stopPropagation()}>
+      <div className="modal-content !max-w-xl" ref={dialogRef} role="dialog" aria-modal="true" aria-label="Import Journal" tabIndex={-1} onClick={(event) => event.stopPropagation()}>
         <div className="modal-header">
           <h2>Import Journal</h2>
           <button

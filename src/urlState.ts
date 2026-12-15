@@ -33,6 +33,7 @@ export interface HomeUiState {
   headWeight: number;
   inspectingKey: InspectingKey | null;
   wrappedYear?: number;
+  wrappedSlide?: number;
 }
 
 export const DEFAULT_HOME_UI_STATE: HomeUiState = {
@@ -153,6 +154,14 @@ export function parseHomeState(search: string): HomeUiState {
       wrappedYear = parsed;
     }
   }
+  const slideRaw = params.get("slide");
+  let wrappedSlide: number | undefined;
+  if (slideRaw) {
+    const parsed = Number.parseInt(slideRaw, 10);
+    if (Number.isInteger(parsed) && parsed >= 0 && parsed <= 4) {
+      wrappedSlide = parsed;
+    }
+  }
 
   return {
     view,
@@ -164,6 +173,7 @@ export function parseHomeState(search: string): HomeUiState {
     headWeight,
     inspectingKey,
     wrappedYear,
+    wrappedSlide,
   };
 }
 
@@ -177,7 +187,8 @@ export function isDefaultHomeState(state: HomeUiState): boolean {
     state.sortOption === DEFAULT_HOME_UI_STATE.sortOption &&
     state.headWeight === DEFAULT_HOME_UI_STATE.headWeight &&
     state.inspectingKey === null &&
-    state.wrappedYear === undefined
+    state.wrappedYear === undefined &&
+    (state.wrappedSlide === undefined || state.wrappedSlide === 0)
   );
 }
 
@@ -195,6 +206,7 @@ export function serializeHomeState(state: HomeUiState, hash?: string): string {
   }
   if (state.view !== "home") params.set("view", state.view);
   if (state.wrappedYear !== undefined) params.set("year", String(state.wrappedYear));
+  if (state.wrappedSlide !== undefined && state.wrappedSlide !== 0) params.set("slide", String(state.wrappedSlide));
 
   const query = params.toString();
   const base = query ? `/?${query}` : "/";
@@ -227,4 +239,16 @@ export function parseCompareSlide(search: string): number {
 export function serializeCompareUrl(username: string, slide = 0): string {
   const base = `/compare/${encodeURIComponent(username)}`;
   return slide > 0 ? `${base}?slide=${slide}` : base;
+}
+
+
+/** Builds a same-tab title-page URL that remembers the current app location for Back. */
+export function mediaPageUrl(id: string, from?: string): string {
+  const source =
+    from ??
+    (typeof window !== "undefined"
+      ? `${window.location.pathname}${window.location.search}${window.location.hash}`
+      : "");
+  if (!source || source.startsWith("/media/")) return `/media/${id}`;
+  return `/media/${id}?from=${encodeURIComponent(source)}`;
 }

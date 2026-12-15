@@ -1,12 +1,13 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useMutation, useQuery } from "convex/react";
 import { ConvexError } from "convex/values";
+import { useModalDialog } from "./modalA11y";
+import { mediaPageUrl } from "./urlState";
 import { api } from "../convex/_generated/api";
 import { handleTabListKeyDown } from "./filterNav";
 import type { Id } from "../convex/_generated/dataModel";
 import {
   DEFAULT_PROFILE_VISIBILITY,
-  PROFILE_PRIVACY_OPTIONS,
   PROFILE_SHOWCASE_OPTIONS,
   computeJournalStats,
   filterEntriesByMediaType,
@@ -18,9 +19,7 @@ import {
   type MediaEntry,
   type MediaType,
   type MediaTypeFilter,
-  type ProfilePrivacy,
   type ProfileShowcaseMode,
-  type ProfileVisibility,
   type UserSettings,
 } from "./types";
 import {
@@ -155,19 +154,20 @@ function ProfileEntryModal({
   onClose: () => void;
   actions?: React.ReactNode;
 }) {
-  useEffect(() => {
-    const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.key === "Escape") onClose();
-    };
-    window.addEventListener("keydown", handleKeyDown);
-    return () => window.removeEventListener("keydown", handleKeyDown);
-  }, [onClose]);
-
+  const dialogRef = useModalDialog(onClose);
   const relogCount = entry.relogs?.length ?? 0;
 
   return (
     <div className="modal-overlay" onClick={onClose}>
-      <div className="modal-content" onClick={(e) => e.stopPropagation()}>
+      <div
+        className="modal-content"
+        ref={dialogRef}
+        role="dialog"
+        aria-modal="true"
+        aria-label={entry.title}
+        tabIndex={-1}
+        onClick={(e) => e.stopPropagation()}
+      >
         <div className="modal-header">
           <h2 className="truncate">{entry.title}</h2>
           <button
@@ -229,7 +229,7 @@ function ProfileEntryModal({
                 {actions}
                 {entry.catalogId && (
                   <a
-                    href={`/media/${entry.catalogId}`}
+                    href={mediaPageUrl(entry.catalogId)}
                     className="text-sm font-medium"
                     style={{ color: "var(--color-accent)" }}
                   >
@@ -278,17 +278,57 @@ export default function ProfilePage({
   const updateUserProfile = useMutation(api.users.updateUserProfile);
   const updateUserSettings = useMutation(api.users.updateUserSettings);
 
-  const initialVisibility: ProfileVisibility =
-    settings.profileVisibility ?? DEFAULT_PROFILE_VISIBILITY;
   const savedShowcase: ProfileShowcaseMode = settings.profileShowcase ?? "all";
 
   const [editing, setEditing] = useState(false);
   const isEditing = !readOnly && (editing || !settings.displayName);
-  const [activityOpen, setActivityOpen] = useState(false);
-  const [activityTypeFilter, setActivityTypeFilter] = useState<"all" | MediaType>("all");
-  const [activitySort, setActivitySort] = useState<ActivitySort>("dateNewest");
+  const initialActivityParams = useMemo(() => new URLSearchParams(window.location.search), []);
+  const [activityOpen, setActivityOpen] = useState(
+    () => initialActivityParams.get("activity") === "1"
+  );
+  const [activityTypeFilter, setActivityTypeFilter] = useState<"all" | MediaType>(() => {
+    const value = initialActivityParams.get("activityType");
+    return ACTIVITY_TYPE_TABS.some((tab) => tab.value === value) ? (value as "all" | MediaType) : "all";
+  });
+  const [activitySort, setActivitySort] = useState<ActivitySort>(() => {
+    const value = initialActivityParams.get("activitySort");
+    return ["dateNewest", "dateOldest", "ratingDesc", "ratingAsc", "alphaAZ", "alphaZA"].includes(value ?? "")
+      ? (value as ActivitySort)
+      : "dateNewest";
+  });
+  const activityScrollRef = useRef(0);
   const [heatmapMediaFilter, setHeatmapMediaFilter] = useState<MediaTypeFilter>("all");
   const [selectedEntry, setSelectedEntry] = useState<MediaEntry | null>(null);
+
+  useEffect(() => {
+    const params = new URLSearchParams(window.location.search);
+    if (activityOpen) {
+      params.set("activity", "1");
+      if (activityTypeFilter !== "all") params.set("activityType", activityTypeFilter);
+      else params.delete("activityType");
+      if (activitySort !== "dateNewest") params.set("activitySort", activitySort);
+      else params.delete("activitySort");
+    } else {
+      params.delete("activity");
+      params.delete("activityType");
+      params.delete("activitySort");
+    }
+    const query = params.toString();
+    const nextUrl = `${window.location.pathname}${query ? `?${query}` : ""}${window.location.hash}`;
+    const currentUrl = `${window.location.pathname}${window.location.search}${window.location.hash}`;
+    if (nextUrl !== currentUrl) window.history.replaceState({}, "", nextUrl);
+  }, [activityOpen, activityTypeFilter, activitySort]);
+
+  const openActivity = () => {
+    activityScrollRef.current = window.scrollY;
+    setActivityOpen(true);
+    window.scrollTo({ top: 0, behavior: "instant" });
+  };
+
+  const closeActivity = () => {
+    setActivityOpen(false);
+    window.requestAnimationFrame(() => window.scrollTo({ top: activityScrollRef.current, behavior: "instant" }));
+  };
 
   const [displayName, setDisplayName] = useState(settings.displayName ?? "");
   const [username, setUsername] = useState(settings.username ?? "");
@@ -299,7 +339,6 @@ export default function ProfilePage({
   // taken username) doesn't upload the same avatar again on retry.
   const uploadedAvatarRef = useRef<{ blob: Blob; storageId: Id<"_storage"> } | null>(null);
   const [clearAvatar, setClearAvatar] = useState(false);
-  const [visibility, setVisibility] = useState<ProfileVisibility>(initialVisibility);
   const [editShowcase, setEditShowcase] = useState<ProfileShowcaseMode>(savedShowcase);
   const [optimisticShowcase, setOptimisticShowcase] = useState<{
     mode: ProfileShowcaseMode;
@@ -308,9 +347,7 @@ export default function ProfilePage({
   const [savingShowcase, setSavingShowcase] = useState(false);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [privacy, setPrivacy] = useState<ProfilePrivacy>(settings.profilePrivacy ?? "friends");
-  const [discoverable, setDiscoverable] = useState(settings.discoverable ?? false);
-  const [shareNotes, setShareNotes] = useState(settings.shareNotes ?? false);
+
 
   const cleanedUsername = username.trim().toLowerCase().replace(/^@+/, "");
   const [debouncedUsername, setDebouncedUsername] = useState(cleanedUsername);
@@ -503,10 +540,6 @@ export default function ProfilePage({
         avatarStorageId,
         clearAvatar: clearAvatar && !avatarStorageId ? true : undefined,
         profileShowcase: editShowcase,
-        profileVisibility: visibility,
-        profilePrivacy: privacy,
-        discoverable,
-        shareNotes,
       });
 
       setPendingBlob(null);
@@ -536,18 +569,12 @@ export default function ProfilePage({
     setAvatarPreview(settings.avatarUrl);
     setPendingBlob(null);
     setClearAvatar(false);
-    setVisibility(settings.profileVisibility ?? DEFAULT_PROFILE_VISIBILITY);
-    setPrivacy(settings.profilePrivacy ?? "friends");
-    setDiscoverable(settings.discoverable ?? false);
-    setShareNotes(settings.shareNotes ?? false);
     setEditShowcase(settings.profileShowcase ?? "all");
     setError(null);
     setEditing(true);
   };
 
-  const activeVisibility = isEditing
-    ? visibility
-    : (settings.profileVisibility ?? DEFAULT_PROFILE_VISIBILITY);
+  const activeVisibility = settings.profileVisibility ?? DEFAULT_PROFILE_VISIBILITY;
 
   const computeInitials = (name: string) =>
     (name.trim() || "?")
@@ -569,7 +596,7 @@ export default function ProfilePage({
             <button
               type="button"
               className="lb-back-btn"
-              onClick={() => setActivityOpen(false)}
+              onClick={closeActivity}
             >
               ‹ {settings.displayName || "Profile"}
             </button>
@@ -606,6 +633,7 @@ export default function ProfilePage({
                 type="button"
                 aria-pressed={activityTypeFilter === tab.value}
                 className={`lb-type-pill ${activityTypeFilter === tab.value ? "active" : ""}`}
+                onFocus={(e) => e.currentTarget.scrollIntoView({ inline: "nearest", block: "nearest" })}
                 onClick={() => setActivityTypeFilter(tab.value)}
               >
                 <span>{tab.label}</span>
@@ -815,10 +843,10 @@ export default function ProfilePage({
             </div>
 
             <div>
-              <label className="block text-xs opacity-75 mb-1">Top 5 showcase</label>
+              <label className="block text-xs opacity-75 mb-1">Showcase section</label>
               <select
                 className="select w-full"
-                aria-label="Top 5 showcase mode"
+                aria-label="Showcase section"
                 value={editShowcase}
                 onChange={(e) => setEditShowcase(e.target.value as ProfileShowcaseMode)}
               >
@@ -830,96 +858,9 @@ export default function ProfilePage({
               </select>
             </div>
 
-            <div>
-              <label className="block text-xs opacity-75 mb-2">Show on profile</label>
-              <div className="profile-toggle-grid">
-                <label className="profile-toggle-item">
-                  <span>Top 5 showcase</span>
-                  <input
-                    type="checkbox"
-                    checked={visibility.showTopMovies}
-                    onChange={(e) =>
-                      setVisibility((v) => ({ ...v, showTopMovies: e.target.checked }))
-                    }
-                  />
-                </label>
-                <label className="profile-toggle-item">
-                  <span>Journal stats</span>
-                  <input
-                    type="checkbox"
-                    checked={visibility.showJournalStats}
-                    onChange={(e) =>
-                      setVisibility((v) => ({ ...v, showJournalStats: e.target.checked }))
-                    }
-                  />
-                </label>
-                <label className="profile-toggle-item">
-                  <span>Contribution graph</span>
-                  <input
-                    type="checkbox"
-                    checked={visibility.showContributionGraph}
-                    onChange={(e) =>
-                      setVisibility((v) => ({ ...v, showContributionGraph: e.target.checked }))
-                    }
-                  />
-                </label>
-                <label className="profile-toggle-item">
-                  <span>Heatmap</span>
-                  <input
-                    type="checkbox"
-                    checked={visibility.showHeatmapAndScatter}
-                    onChange={(e) =>
-                      setVisibility((v) => ({ ...v, showHeatmapAndScatter: e.target.checked }))
-                    }
-                  />
-                </label>
-              </div>
-            </div>
-
-            <div>
-              <label className="block text-xs opacity-75 mb-2">Privacy</label>
-              <div className="profile-toggle-grid">
-                <label className="profile-toggle-item">
-                  <span>Who can see my journal</span>
-                  <select
-                    className="select"
-                    aria-label="Who can see my journal"
-                    value={privacy}
-                    onChange={(e) => setPrivacy(e.target.value as ProfilePrivacy)}
-                  >
-                    {PROFILE_PRIVACY_OPTIONS.map((opt) => (
-                      <option key={opt.value} value={opt.value}>
-                        {opt.label}
-                      </option>
-                    ))}
-                  </select>
-                </label>
-                <label className="profile-toggle-item">
-                  <span>Let people find me by name</span>
-                  <input
-                    type="checkbox"
-                    checked={discoverable}
-                    onChange={(e) => setDiscoverable(e.target.checked)}
-                  />
-                </label>
-                <label className="profile-toggle-item">
-                  <span>Show my notes to viewers</span>
-                  <input
-                    type="checkbox"
-                    checked={shareNotes}
-                    onChange={(e) => setShareNotes(e.target.checked)}
-                  />
-                </label>
-              </div>
-              <p className="text-xs opacity-60 mt-1.5">
-                Anyone with your @username can see your name, bio and photo.
-                Each list has its own visibility setting, even when your journal is private.
-              </p>
-            </div>
-
             {error && <div className="error-banner">{error}</div>}
 
-            <div className="flex justify-end gap-2">
+            <div className="flex justify-end gap-2 profile-edit-actions">
               {settings.displayName && (
                 <button
                   type="button"
@@ -1051,8 +992,7 @@ export default function ProfilePage({
               className="see-all-activity-btn"
               onClick={() => {
                 setActivityTypeFilter("all");
-                setActivityOpen(true);
-                window.scrollTo({ top: 0, behavior: "smooth" });
+                openActivity();
               }}
             >
               <span>See all activity</span>
@@ -1120,9 +1060,9 @@ export default function ProfilePage({
       )}
 
       {activeVisibility.showHeatmapAndScatter && (
-        <Section title="Heatmap">
+        <Section title="Head & Heart grid">
           {hhEntries.length === 0 ? (
-            <p className="margin-note">Log a Head &amp; Heart rating to see your heatmap.</p>
+            <p className="margin-note">Log a Head &amp; Heart rating to see your Head &amp; Heart grid.</p>
           ) : (
             <>
               <MediaTypeFilterBar

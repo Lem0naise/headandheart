@@ -10,12 +10,15 @@ import {
   type HydratedListItem,
   type ListVisibility,
   type MediaType,
+  type WorkspaceData,
 } from "./types";
 
 export interface ListsPageProps {
   onBack: () => void;
   onToast: (msg: string) => void;
   onInspectItem?: (itemStatus: AppMode, itemId: string) => void;
+  workspace?: WorkspaceData | null;
+  initialListId?: string;
 }
 
 const MEDIA_TYPE_ORDER: MediaType[] = [
@@ -283,6 +286,8 @@ export default function ListsPage({
   onBack,
   onToast,
   onInspectItem,
+  workspace,
+  initialListId,
 }: ListsPageProps) {
   const liveLists = useQuery(api.lists.getLists, {});
   const createList = useMutation(api.lists.createList);
@@ -291,13 +296,25 @@ export default function ListsPage({
   const removeItemFromList = useMutation(api.lists.removeItemFromList);
   const reorderListItems = useMutation(api.lists.reorderListItems);
   const updateListItemNote = useMutation(api.lists.updateListItemNote);
+  const addItemToList = useMutation(api.lists.addItemToList);
 
   const lists: HydratedList[] = useMemo(
     () => (liveLists ?? []) as HydratedList[],
     [liveLists]
   );
 
-  const [selectedListId, setSelectedListId] = useState<Id<"lists"> | null>(null);
+  const [selectedListId, setSelectedListId] = useState<Id<"lists"> | null>(
+    () => (initialListId ? (initialListId as Id<"lists">) : null)
+  );
+  const [addPickerOpen, setAddPickerOpen] = useState(false);
+  const [selectedAddKeys, setSelectedAddKeys] = useState<Set<string>>(new Set());
+  const [addingItems, setAddingItems] = useState(false);
+  const [undoRemoved, setUndoRemoved] = useState<{
+    listId: Id<"lists">;
+    item: HydratedListItem;
+    index: number;
+  } | null>(null);
+  const [dragIndex, setDragIndex] = useState<number | null>(null);
 
   // Create form state
   const [creating, setCreating] = useState(false);
@@ -345,6 +362,12 @@ export default function ListsPage({
   };
 
   const closeList = () => {
+    setAddPickerOpen(false);
+    setUndoRemoved(null);
+    if (initialListId) {
+      onBack();
+      return;
+    }
     setSelectedListId(null);
     setEditingList(false);
     setConfirmingDelete(false);
@@ -467,23 +490,14 @@ export default function ListsPage({
     }
   };
 
-  const handleMoveItem = async (
-    list: HydratedList,
-    index: number,
-    direction: -1 | 1
-  ) => {
-    const targetIdx = index + direction;
-    if (targetIdx < 0 || targetIdx >= list.items.length || reordering) return;
+  const handleMoveItemTo = async (list: HydratedList, fromIdx: number, targetIdx: number) => {
+    if (fromIdx === targetIdx || targetIdx < 0 || targetIdx >= list.items.length || reordering) return;
     const orderedIds = list.items.map((item) => item.listItemId);
-    const [moved] = orderedIds.splice(index, 1);
+    const [moved] = orderedIds.splice(fromIdx, 1);
     orderedIds.splice(targetIdx, 0, moved);
-
     setReordering(true);
     try {
-      await reorderListItems({
-        listId: list._id,
-        orderedListItemIds: orderedIds,
-      });
+      await reorderListItems({ listId: list._id, orderedListItemIds: orderedIds });
     } catch (err) {
       console.error("Failed to reorder list items:", err);
       onToast(errorMessage(err, "Could not reorder items."));
@@ -492,13 +506,66 @@ export default function ListsPage({
     }
   };
 
-  const handleRemoveItem = async (listId: Id<"lists">, item: HydratedListItem) => {
+  const handleMoveItem = async (list: HydratedList, index: number, direction: -1 | 1) => {
+    await handleMoveItemTo(list, index, index + direction);
+  };
+
+  const handleUndoRemove = async () => {
+    if (!undoRemoved) return;
+    try {
+      await addItemToList({
+        listId: undoRemoved.listId,
+        itemStatus: undoRemoved.item.itemStatus,
+        itemId: undoRemoved.item.itemId,
+        note: undoRemoved.item.note,
+      });
+      setUndoRemoved(null);
+      onToast(`Restored "${undoRemoved.item.title}".`);
+    } catch (err) {
+      onToast(errorMessage(err, "Could not undo removal."));
+    }
+  };
+
+  const journalItems = useMemo(() => {
+    if (!workspace) return [];
+    return [
+      ...workspace.library.map((item) => ({ status: "library" as const, item, date: item.dateWatched })),
+      ...workspace.currently.map((item) => ({ status: "currently" as const, item, date: item.dateStarted })),
+      ...workspace.wishlist.map((item) => ({ status: "wishlist" as const, item, date: item.dateAdded })),
+      ...(workspace.dnf ?? []).map((item) => ({ status: "dnf" as const, item, date: item.dateDropped })),
+    ].sort((a, b) => b.date - a.date);
+  }, [workspace]);
+
+  const handleAddSelectedItems = async (listId: Id<"lists">) => {
+    if (selectedAddKeys.size === 0 || addingItems) return;
+    setAddingItems(true);
+    let added = 0;
+    try {
+      for (const key of selectedAddKeys) {
+        const [status, id] = key.split(":");
+        const found = journalItems.find((row) => row.status === status && row.item._id === id);
+        if (!found) continue;
+        await addItemToList({ listId, itemStatus: found.status, itemId: found.item._id });
+        added++;
+      }
+      setSelectedAddKeys(new Set());
+      setAddPickerOpen(false);
+      onToast(`Added ${added} item${added === 1 ? "" : "s"} to the list.`);
+    } catch (err) {
+      onToast(errorMessage(err, "Could not add some items."));
+    } finally {
+      setAddingItems(false);
+    }
+  };
+
+  const handleRemoveItem = async (listId: Id<"lists">, item: HydratedListItem, index: number) => {
     setRemovingItemId(item.itemId);
     try {
       await removeItemFromList({ listId, itemId: item.itemId });
       if (editingNoteId === item.listItemId) {
         setEditingNoteId(null);
       }
+      setUndoRemoved({ listId, item, index });
       onToast(`Removed "${item.title}" from list.`);
     } catch (err) {
       console.error("Failed to remove item from list:", err);
@@ -565,6 +632,13 @@ export default function ListsPage({
                       : "Copy link"}
                 </button>
               )}
+              <button
+                type="button"
+                className="btn btn-primary btn-sm"
+                onClick={() => { setAddPickerOpen((open) => !open); setSelectedAddKeys(new Set()); }}
+              >
+                {addPickerOpen ? "Close add" : "Add items"}
+              </button>
               <button
                 type="button"
                 onClick={() => toggleEditList(selectedList)}
@@ -728,12 +802,80 @@ export default function ListsPage({
           )}
         </section>
 
+        {undoRemoved && undoRemoved.listId === selectedList._id && (
+          <div className="import-summary-card flex flex-wrap items-center justify-between gap-2" role="status">
+            <span className="text-sm">Removed “{undoRemoved.item.title}”.</span>
+            <button type="button" className="btn btn-secondary btn-sm" onClick={() => void handleUndoRemove()}>
+              Undo remove
+            </button>
+          </div>
+        )}
+
+        {addPickerOpen && (
+          <section className="page-sheet">
+            <div className="flex items-center justify-between gap-2 mb-3">
+              <h2 className="text-xl">Add from journal</h2>
+              <span className="text-xs opacity-70">{journalItems.length} entries</span>
+            </div>
+            {(() => {
+              const existing = new Set(selectedList.items.map((i) => i.itemId));
+              const available = journalItems.filter((row) => !existing.has(row.item._id));
+              if (available.length === 0) {
+                return <p className="margin-note">Every journal entry is already in this list.</p>;
+              }
+              return (
+                <>
+                  <div className="friends-list max-h-80 overflow-y-auto">
+                    {available.map((row) => {
+                      const key = `${row.status}:${row.item._id}`;
+                      const checked = selectedAddKeys.has(key);
+                      return (
+                        <label key={key} className="friend-row cursor-pointer">
+                          <span className="friend-row-main">
+                            <span className="min-w-0 flex-1">
+                              <strong className="block truncate">{row.item.title}</strong>
+                              <span className="text-xs opacity-65">
+                                {statusLabel(row.status)} · {mediaShortLabel(row.item.type)}
+                              </span>
+                            </span>
+                          </span>
+                          <input
+                            type="checkbox"
+                            checked={checked}
+                            onChange={(e) =>
+                              setSelectedAddKeys((current) => {
+                                const next = new Set(current);
+                                if (e.target.checked) next.add(key); else next.delete(key);
+                                return next;
+                              })
+                            }
+                          />
+                        </label>
+                      );
+                    })}
+                  </div>
+                  <div className="flex justify-end mt-3">
+                    <button
+                      type="button"
+                      className="btn btn-primary btn-sm"
+                      disabled={selectedAddKeys.size === 0 || addingItems}
+                      onClick={() => void handleAddSelectedItems(selectedList._id)}
+                    >
+                      {addingItems ? "Adding…" : `Add selected (${selectedAddKeys.size})`}
+                    </button>
+                  </div>
+                </>
+              );
+            })()}
+          </section>
+        )}
+
         <section className="page-sheet">
           {selectedList.items.length === 0 ? (
             <div className="py-8 text-center flex flex-col items-center gap-2">
               <p className="text-lg">This list is empty.</p>
               <p className="margin-note max-w-md">
-                Open any item in your journal and tap &apos;Lists&apos; to add it here.
+                Tap “Add items” above or open an entry in your journal and use “Add to list”.
               </p>
             </div>
           ) : (
@@ -752,8 +894,24 @@ export default function ListsPage({
                       background: "var(--paper-raised)",
                       border: "1px solid var(--app-border)",
                     }}
+                    onDragOver={(e) => { if (dragIndex !== null) e.preventDefault(); }}
+                    onDrop={(e) => {
+                      e.preventDefault();
+                      if (dragIndex !== null && dragIndex !== idx) void handleMoveItemTo(selectedList, dragIndex, idx);
+                      setDragIndex(null);
+                    }}
                   >
                     <div className="flex flex-wrap items-start gap-3">
+                      <span
+                        className="drag-handle shrink-0 pt-1 cursor-grab select-none"
+                        draggable
+                        onDragStart={() => setDragIndex(idx)}
+                        onDragEnd={() => setDragIndex(null)}
+                        title="Drag to reorder"
+                        aria-hidden="true"
+                      >
+                        ⠿
+                      </span>
                       {selectedList.isRanked && (
                         <span
                           className="shrink-0 w-8 pt-1 text-center text-lg leading-none"
@@ -883,7 +1041,7 @@ export default function ListsPage({
                             color: "var(--color-negative)",
                           }}
                           disabled={isRemoving}
-                          onClick={() => void handleRemoveItem(selectedList._id, item)}
+                          onClick={() => void handleRemoveItem(selectedList._id, item, idx)}
                           aria-label={`Remove ${item.title} from list`}
                           title="Remove from list"
                         >

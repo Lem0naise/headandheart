@@ -147,7 +147,16 @@ export default function AboutPage({
           className="btn btn-primary"
           onClick={(e) => {
             e.preventDefault();
-            onNavigate("/");
+            if (!isAuthenticated) {
+              try {
+                sessionStorage.setItem("headandheart_open_signup", "1");
+              } catch {
+                /* ignore */
+              }
+              onNavigate("/", "auth-card");
+            } else {
+              onNavigate("/");
+            }
           }}
         >
           {isAuthenticated ? "Open your journal" : "Start your journal — free"}
