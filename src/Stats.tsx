@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { useAction, useMutation, useQuery } from "convex/react";
 import { ConvexError } from "convex/values";
 import { api } from "../convex/_generated/api";
+import { handleTabListKeyDown } from "./filterNav";
 import type { Id } from "../convex/_generated/dataModel";
 import {
     computeJournalStats,
@@ -224,10 +225,12 @@ export default function StatsView({
                         className="lb-type-bar mt-4 !mb-0"
                         role="tablist"
                         aria-label="Filter stats by year"
+                        onKeyDown={handleTabListKeyDown}
                     >
                         <button
                             type="button"
                             role="tab"
+                            tabIndex={activeYear === null ? 0 : -1}
                             aria-selected={activeYear === null}
                             onClick={() => setSelectedYear(null)}
                             className={`lb-type-pill ${activeYear === null ? "active" : ""}`}
@@ -239,6 +242,7 @@ export default function StatsView({
                                 key={yr}
                                 type="button"
                                 role="tab"
+                                tabIndex={activeYear === yr ? 0 : -1}
                                 aria-selected={activeYear === yr}
                                 onClick={() => setSelectedYear(yr)}
                                 className={`lb-type-pill ${activeYear === yr ? "active" : ""}`}
@@ -1020,12 +1024,18 @@ export function MediaTypeFilterBar({
     const counts = useMemo(() => countEntriesByMediaType(entries), [entries]);
 
     return (
-        <div className="lb-type-bar" role="tablist" aria-label={ariaLabel}>
+        <div
+            className="lb-type-bar"
+            role="tablist"
+            aria-label={ariaLabel}
+            onKeyDown={handleTabListKeyDown}
+        >
             {MEDIA_FILTER_TABS.map((tab) => (
                 <button
                     key={tab.value}
                     type="button"
                     role="tab"
+                    tabIndex={value === tab.value ? 0 : -1}
                     aria-selected={value === tab.value}
                     onClick={() => onChange(tab.value)}
                     className={`lb-type-pill ${value === tab.value ? "active" : ""}`}

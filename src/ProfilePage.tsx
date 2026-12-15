@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { useMutation, useQuery } from "convex/react";
 import { ConvexError } from "convex/values";
 import { api } from "../convex/_generated/api";
+import { handleTabListKeyDown } from "./filterNav";
 import type { Id } from "../convex/_generated/dataModel";
 import {
   DEFAULT_PROFILE_VISIBILITY,
@@ -583,12 +584,18 @@ export default function ProfilePage({
           </div>
 
           {/* Media type filter bar */}
-          <div className="lb-type-bar" role="tablist" aria-label="Filter by media type">
+          <div
+            className="lb-type-bar"
+            role="tablist"
+            aria-label="Filter by media type"
+            onKeyDown={handleTabListKeyDown}
+          >
             {ACTIVITY_TYPE_TABS.map((tab) => (
               <button
                 key={tab.value}
                 type="button"
                 role="tab"
+                tabIndex={activityTypeFilter === tab.value ? 0 : -1}
                 aria-selected={activityTypeFilter === tab.value}
                 className={`lb-type-pill ${activityTypeFilter === tab.value ? "active" : ""}`}
                 onClick={() => setActivityTypeFilter(tab.value)}
