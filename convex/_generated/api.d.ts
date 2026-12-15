@@ -17,6 +17,7 @@ import type * as lists from "../lists.js";
 import type * as lookup from "../lookup.js";
 import type * as mediaEntries from "../mediaEntries.js";
 import type * as mediaImport from "../mediaImport.js";
+import type * as ratingHelpers from "../ratingHelpers.js";
 import type * as users from "../users.js";
 import type * as wishlist from "../wishlist.js";
 
@@ -36,6 +37,7 @@ declare const fullApi: ApiFromModules<{
   lookup: typeof lookup;
   mediaEntries: typeof mediaEntries;
   mediaImport: typeof mediaImport;
+  ratingHelpers: typeof ratingHelpers;
   users: typeof users;
   wishlist: typeof wishlist;
 }>;

@@ -294,7 +294,7 @@ export const logReexperience = mutation({
             notes: args.notes?.trim() || undefined,
         };
 
-        if (args.clearRating) {
+        if (args.clearRating || args.ratingSystem === "none") {
             updates.headRating = undefined;
             updates.heartRating = undefined;
             updates.rating = undefined;
@@ -304,7 +304,7 @@ export const logReexperience = mutation({
             updates.headRating = args.headRating;
             updates.heartRating = args.heartRating;
             updates.rating = undefined;
-        } else if (args.ratingSystem !== undefined && args.ratingSystem !== "none") {
+        } else if (args.ratingSystem !== undefined) {
             updates.ratingSystem = args.ratingSystem;
             updates.rating = args.rating;
             updates.headRating = undefined;

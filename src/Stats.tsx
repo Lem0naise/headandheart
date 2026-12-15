@@ -724,12 +724,29 @@ export function ContributionGraph({ entries, year }: { entries: MediaEntry[]; ye
     };
 
     const graphRef = useRef<HTMLDivElement | null>(null);
+    const cellRefs = useRef<Map<string, HTMLSpanElement>>(new Map());
+    const [activeCellKey, setActiveCellKey] = useState<string | null>(null);
     const [hoveredCell, setHoveredCell] = useState<{
         dateLabel: string;
         count: number;
         left: number;
         top: number;
     } | null>(null);
+
+    // Pick a single default focusable cell (latest non-future day) so the grid is 1 Tab stop
+    const defaultCellKey = useMemo(() => {
+        for (let w = weeks.length - 1; w >= 0; w--) {
+            for (let d = weeks[w].length - 1; d >= 0; d--) {
+                if (!weeks[w][d].isFuture) return weeks[w][d].key;
+            }
+        }
+        return null;
+    }, [weeks]);
+
+    const rovingCellKey =
+        activeCellKey && weeks.some((col) => col.some((c) => !c.isFuture && c.key === activeCellKey))
+            ? activeCellKey
+            : defaultCellKey;
 
     const showTooltip = (
         el: HTMLSpanElement,
@@ -744,6 +761,34 @@ export function ContributionGraph({ entries, year }: { entries: MediaEntry[]; ye
         const clampedLeft = Math.max(72, Math.min(graphRect.width - 72, rawLeft));
         const top = cellRect.top - graphRect.top - 8;
         setHoveredCell({ dateLabel, count, left: clampedLeft, top });
+    };
+
+    const handleCellKeyDown = (e: React.KeyboardEvent<HTMLSpanElement>, wIdx: number, dIdx: number) => {
+        let nextW = wIdx;
+        let nextD = dIdx;
+        if (e.key === "ArrowLeft") nextW = wIdx - 1;
+        else if (e.key === "ArrowRight") nextW = wIdx + 1;
+        else if (e.key === "ArrowUp") nextD = dIdx - 1;
+        else if (e.key === "ArrowDown") nextD = dIdx + 1;
+        else if (e.key === "Escape") {
+            setHoveredCell(null);
+            e.currentTarget.blur();
+            return;
+        } else {
+            return;
+        }
+        e.preventDefault();
+        if (nextD < 0) {
+            nextW -= 1;
+            nextD = 6;
+        } else if (nextD > 6) {
+            nextW += 1;
+            nextD = 0;
+        }
+        const target = weeks[nextW]?.[nextD];
+        if (!target || target.isFuture) return;
+        setActiveCellKey(target.key);
+        cellRefs.current.get(target.key)?.focus();
     };
 
     const summaryText =
@@ -800,7 +845,7 @@ export function ContributionGraph({ entries, year }: { entries: MediaEntry[]; ye
                         <div className="contrib-grid" style={{ gridTemplateColumns: `repeat(${weeks.length}, minmax(0, 1fr))` }}>
                             {weeks.map((col, wIdx) => (
                                 <div className="contrib-col" key={wIdx}>
-                                    {col.map((cell) => {
+                                    {col.map((cell, dIdx) => {
                                         const level = cell.isFuture ? -1 : getLevel(cell.count);
                                         const dateLabel = cell.date.toLocaleDateString(undefined, {
                                             month: "short",
@@ -813,9 +858,28 @@ export function ContributionGraph({ entries, year }: { entries: MediaEntry[]; ye
                                         return (
                                             <span
                                                 key={cell.key}
+                                                ref={
+                                                    cell.isFuture
+                                                        ? undefined
+                                                        : (el) => {
+                                                              if (el) cellRefs.current.set(cell.key, el);
+                                                              else cellRefs.current.delete(cell.key);
+                                                          }
+                                                }
                                                 className={`contrib-cell ${level === -1 ? "contrib-future" : `contrib-level-${level}`}`}
                                                 aria-label={ariaLabel}
-                                                tabIndex={cell.isFuture ? undefined : 0}
+                                                tabIndex={
+                                                    cell.isFuture
+                                                        ? undefined
+                                                        : cell.key === rovingCellKey
+                                                          ? 0
+                                                          : -1
+                                                }
+                                                onKeyDown={
+                                                    cell.isFuture
+                                                        ? undefined
+                                                        : (e) => handleCellKeyDown(e, wIdx, dIdx)
+                                                }
                                                 onMouseEnter={
                                                     cell.isFuture
                                                         ? undefined
@@ -824,7 +888,10 @@ export function ContributionGraph({ entries, year }: { entries: MediaEntry[]; ye
                                                 onFocus={
                                                     cell.isFuture
                                                         ? undefined
-                                                        : (e) => showTooltip(e.currentTarget, dateLabel, cell.count)
+                                                        : (e) => {
+                                                              setActiveCellKey(cell.key);
+                                                              showTooltip(e.currentTarget, dateLabel, cell.count);
+                                                          }
                                                 }
                                                 onBlur={cell.isFuture ? undefined : () => setHoveredCell(null)}
                                             />
