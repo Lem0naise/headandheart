@@ -88,6 +88,10 @@ body {
   flex-direction: column;
 }
 
+html[data-route-hydrating] #root {
+  visibility: hidden;
+}
+
 .app-main {
   flex: 1;
   width: 100%;
@@ -2675,6 +2679,28 @@ textarea:focus-visible {
   width: 1rem;
   height: 1rem;
   cursor: pointer;
+}
+
+.username-feedback {
+  margin-top: 0.35rem;
+  font-size: 0.84rem;
+  line-height: 1.4;
+  word-break: break-word;
+}
+
+.username-url-preview {
+  color: var(--app-muted);
+  font-variant-ligatures: none;
+}
+
+.username-status-ok {
+  color: color-mix(in srgb, var(--color-positive) 82%, var(--app-text));
+  font-weight: 600;
+}
+
+.username-status-err {
+  color: color-mix(in srgb, var(--color-negative) 84%, var(--app-text));
+  font-weight: 600;
 }
 
 /* Favourite button on cards and modals */

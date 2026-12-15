@@ -11,6 +11,15 @@ import {
   type StoredRatingSystem,
 } from "../../convex/ratingHelpers";
 import {
+  RESERVED_USERNAMES,
+  checkUsernameFormat,
+  normalizeUsername,
+  projectProfileByUsername,
+  validateUsername,
+  type RawProfileMediaEntry,
+  type RawProfileSettings,
+} from "../../convex/users";
+import {
   computeJournalStats,
   computeWrappedStats,
   findExistingMediaMatch,
@@ -757,5 +766,281 @@ describe("Existing media duplicate detection & move merge helpers (Issue #16)", 
     assert.equal(resolveMovedNotes("Recommended by Sam", "Loved every frame!"), "Loved every frame!");
     assert.equal(resolveMovedNotes("   ", "   "), undefined);
     assert.equal(resolveMovedNotes(undefined, undefined), undefined);
+  });
+});
+
+describe("Username validation & normalization (convex/users)", () => {
+  it("accepts valid handles, normalizes case, strips leading @, and allows clearing", () => {
+    assert.equal(validateUsername("kai"), "kai");
+    assert.equal(validateUsername("  @Kai_99  "), "kai_99");
+    assert.equal(validateUsername("@@@Film.Lover-2026"), "film.lover-2026");
+    assert.equal(validateUsername("a.b.c"), "a.b.c");
+    assert.equal(validateUsername("a_b-c"), "a_b-c");
+    // Min (3) and max (24) length boundaries
+    assert.equal(validateUsername("abc"), "abc");
+    assert.equal(validateUsername("a".repeat(24)), "a".repeat(24));
+    // Empty or whitespace/@-only clears the handle
+    assert.equal(validateUsername(""), undefined);
+    assert.equal(validateUsername("   "), undefined);
+    assert.equal(validateUsername("@@@"), undefined);
+    assert.equal(normalizeUsername("  @@Hello.World "), "hello.world");
+  });
+
+  it("rejects usernames outside 3–24 chars or with disallowed characters", () => {
+    for (const tooShort of ["a", "ab", "@x", "12"]) {
+      const res = checkUsernameFormat(tooShort);
+      assert.equal(res.ok, false);
+      assert.throws(() => validateUsername(tooShort), /between 3 and 24/);
+    }
+    const tooLong = "a".repeat(25);
+    assert.equal(checkUsernameFormat(tooLong).ok, false);
+    assert.throws(() => validateUsername(tooLong), /between 3 and 24/);
+
+    for (const badChars of [
+      "kai smith",
+      "kai/dev",
+      "kai?x=1",
+      "kai#1",
+      "kai@home",
+      "kai!",
+      "日本語",
+      "kai%20",
+    ]) {
+      const res = checkUsernameFormat(badChars);
+      assert.equal(res.ok, false);
+      assert.throws(() => validateUsername(badChars), /only contain letters/);
+    }
+  });
+
+  it("rejects leading dots, trailing dots, and consecutive dots", () => {
+    for (const edgeDot of [".kai", "kai.", ".kai.", "..", ".a", "a."]) {
+      const res = checkUsernameFormat(edgeDot);
+      assert.equal(res.ok, false);
+      assert.throws(() => validateUsername(edgeDot), /start or end with a dot/);
+    }
+    for (const doubleDot of ["kai..dev", "a..b", "foo...bar"]) {
+      const res = checkUsernameFormat(doubleDot);
+      assert.equal(res.ok, false);
+      assert.throws(() => validateUsername(doubleDot), /consecutive dots/);
+    }
+  });
+
+  it("blocks all reserved route and system slugs (case-insensitive & with @)", () => {
+    const requiredReserved = [
+      "admin",
+      "api",
+      "about",
+      "import",
+      "u",
+      "user",
+      "users",
+      "profile",
+      "settings",
+      "friends",
+      "lists",
+      "stats",
+      "wrapped",
+      "login",
+      "signin",
+      "signup",
+      "logout",
+      "help",
+      "support",
+      "headandheart",
+      "null",
+      "undefined",
+    ];
+    for (const slug of requiredReserved) {
+      assert.equal(RESERVED_USERNAMES.has(slug), true, `missing reserved slug: ${slug}`);
+      const res = checkUsernameFormat(slug);
+      assert.equal(res.ok, false, `expected ${slug} to be rejected`);
+      assert.throws(() => validateUsername(`@${slug.toUpperCase()}`), /reserved/);
+    }
+  });
+});
+
+describe("getProfileByUsername privacy boundaries (projectProfileByUsername)", () => {
+  const sampleEntries: RawProfileMediaEntry[] = [
+    {
+      _id: "entry_1",
+      userId: "user_kai",
+      title: "Past Lives",
+      type: "movie",
+      rating: 9,
+      ratingSystem: "score_10",
+      dateWatched: Date.UTC(2026, 2, 10),
+      notes: "PRIVATE JOURNAL NOTE",
+      isFavorite: true,
+      relogs: [
+        {
+          id: "relog_1",
+          date: Date.UTC(2026, 3, 1),
+          rating: 8,
+          ratingSystem: "score_10",
+          notes: "PRIVATE RELOG NOTE",
+        },
+      ],
+    },
+  ];
+
+  function makeSettings(
+    overrides: Partial<RawProfileSettings> = {}
+  ): RawProfileSettings {
+    return {
+      userId: "user_kai",
+      ratingSystem: "score_10",
+      displayName: "Kai",
+      username: "kai",
+      bio: "Film & book lover",
+      profilePrivacy: "public",
+      discoverable: false,
+      shareNotes: false,
+      profileShowcase: "all",
+      profileVisibility: {
+        showTopMovies: true,
+        showJournalStats: true,
+        showContributionGraph: true,
+        showHeatmapAndScatter: true,
+      },
+      ...overrides,
+    };
+  }
+
+  it("allows signed-out visitors to browse a public profile without leaking userId or private notes", () => {
+    const view = projectProfileByUsername({
+      viewerId: null,
+      settings: makeSettings({ profilePrivacy: "public", shareNotes: false }),
+      relation: "none",
+      friendCount: 4,
+      entries: sampleEntries,
+    });
+
+    assert.equal(view.found, true);
+    assert.equal(view.isSelf, false);
+    assert.equal(view.isAuthenticatedViewer, false);
+    assert.equal(view.canViewFull, true);
+    assert.equal("targetUserId" in view, false);
+    assert.equal("userId" in view, false);
+    assert.equal(view.targetUserId, undefined);
+    assert.equal(view.friendshipId, undefined);
+    assert.equal(view.friendCount, 4);
+    assert.equal(view.settings.displayName, "Kai");
+    assert.equal(view.settings.username, "kai");
+    assert.equal(view.settings.ratingSystem, "stars_5");
+    assert.equal(view.settings.profileVisibility.showJournalStats, true);
+    assert.equal(view.library.length, 1);
+
+    const entry = view.library[0];
+    assert.equal("userId" in entry, false);
+    assert.equal(entry.notes, undefined);
+    assert.equal(entry.relogs?.[0].notes, undefined);
+    assert.equal(entry.ratingSystem, "stars_5");
+    assert.equal(entry.rating, 4.5);
+    assert.equal(entry.relogs?.[0].rating, 4);
+    assert.equal(entry.isFavorite, true);
+  });
+
+  it("includes notes on public profile for signed-out visitors ONLY when shareNotes is enabled and hides favorites when showTopMovies is false", () => {
+    const view = projectProfileByUsername({
+      viewerId: null,
+      settings: makeSettings({
+        profilePrivacy: "public",
+        shareNotes: true,
+        profileVisibility: {
+          showTopMovies: false,
+          showJournalStats: true,
+          showContributionGraph: false,
+          showHeatmapAndScatter: false,
+        },
+      }),
+      relation: "none",
+      friendCount: 2,
+      entries: sampleEntries,
+    });
+
+    assert.equal(view.canViewFull, true);
+    assert.equal("targetUserId" in view, false);
+    assert.equal(view.library[0].notes, "PRIVATE JOURNAL NOTE");
+    assert.equal(view.library[0].relogs?.[0].notes, "PRIVATE RELOG NOTE");
+    assert.equal(view.library[0].isFavorite, undefined);
+  });
+
+  it("locks friends-only and private profiles for signed-out visitors with empty library and no internal IDs", () => {
+    for (const privacy of ["friends", "private"] as const) {
+      const view = projectProfileByUsername({
+        viewerId: null,
+        settings: makeSettings({ profilePrivacy: privacy, shareNotes: true }),
+        relation: "accepted", // even if passed, signed-out viewer must be forced to "none"
+        friendshipId: "friendship_should_not_leak",
+        friendCount: 7,
+        entries: sampleEntries,
+      });
+
+      assert.equal(view.found, true);
+      assert.equal(view.isAuthenticatedViewer, false);
+      assert.equal(view.isSelf, false);
+      assert.equal(view.canViewFull, false);
+      assert.equal(view.privacy, privacy);
+      assert.equal(view.relation, "none");
+      assert.equal("targetUserId" in view, false);
+      assert.equal("friendshipId" in view, false);
+      assert.equal(view.library.length, 0);
+      assert.deepEqual(view.settings.profileVisibility, {
+        showTopMovies: false,
+        showJournalStats: false,
+        showContributionGraph: false,
+        showHeatmapAndScatter: false,
+      });
+      // Safe header info remains available
+      assert.equal(view.settings.displayName, "Kai");
+      assert.equal(view.settings.username, "kai");
+      assert.equal(view.friendCount, 7);
+    }
+  });
+
+  it("exposes targetUserId and respects friend/self boundaries for signed-in viewers", () => {
+    // Signed-in accepted friend on friends-only profile
+    const friendView = projectProfileByUsername({
+      viewerId: "user_alex",
+      settings: makeSettings({ profilePrivacy: "friends", shareNotes: false }),
+      relation: "accepted",
+      friendshipId: "fr_1",
+      friendCount: 3,
+      entries: sampleEntries,
+    });
+    assert.equal(friendView.isAuthenticatedViewer, true);
+    assert.equal(friendView.isSelf, false);
+    assert.equal(friendView.canViewFull, true);
+    assert.equal(friendView.targetUserId, "user_kai");
+    assert.equal(friendView.friendshipId, "fr_1");
+    assert.equal(friendView.library.length, 1);
+    assert.equal(friendView.library[0].notes, undefined);
+
+    // Signed-in accepted friend on private profile is still locked out
+    const privateFriendView = projectProfileByUsername({
+      viewerId: "user_alex",
+      settings: makeSettings({ profilePrivacy: "private", shareNotes: true }),
+      relation: "accepted",
+      friendshipId: "fr_1",
+      friendCount: 3,
+      entries: sampleEntries,
+    });
+    assert.equal(privateFriendView.canViewFull, false);
+    assert.equal(privateFriendView.library.length, 0);
+
+    // Owner viewing their own private profile sees full entries including own notes
+    const selfView = projectProfileByUsername({
+      viewerId: "user_kai",
+      settings: makeSettings({ profilePrivacy: "private", shareNotes: false }),
+      relation: "none",
+      friendCount: 3,
+      entries: sampleEntries,
+    });
+    assert.equal(selfView.isSelf, true);
+    assert.equal(selfView.canViewFull, true);
+    assert.equal(selfView.library.length, 1);
+    assert.equal(selfView.library[0].notes, "PRIVATE JOURNAL NOTE");
+    assert.equal(selfView.library[0].relogs?.[0].notes, "PRIVATE RELOG NOTE");
+    assert.equal(selfView.settings.profilePrivacy, "private");
   });
 });

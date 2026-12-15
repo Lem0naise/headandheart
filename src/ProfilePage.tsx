@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { useMutation } from "convex/react";
+import { useMutation, useQuery } from "convex/react";
 import { ConvexError } from "convex/values";
 import { api } from "../convex/_generated/api";
 import type { Id } from "../convex/_generated/dataModel";
@@ -41,6 +41,12 @@ interface ProfilePageProps {
   /** Viewer may only see the minimal card (enforced server-side; this just renders the notice). */
   locked?: boolean;
   lockedMessage?: string;
+  /** Optional action rendered inside the locked card (e.g. sign-in CTA for signed-out visitors). */
+  lockedAction?: React.ReactNode;
+  /** Optional footer block rendered below profile sections. */
+  footerContent?: React.ReactNode;
+  /** Invoked after saving when the user's handle changed or was cleared. */
+  onUsernameChanged?: (nextUsername: string | undefined) => void;
 }
 
 type ActivitySort =
@@ -246,6 +252,9 @@ export default function ProfilePage({
   headerAction,
   locked = false,
   lockedMessage,
+  lockedAction,
+  footerContent,
+  onUsernameChanged,
 }: ProfilePageProps) {
   const generateUploadUrl = useMutation(api.users.generateUploadUrl);
   const updateUserProfile = useMutation(api.users.updateUserProfile);
@@ -283,6 +292,37 @@ export default function ProfilePage({
   const [privacy, setPrivacy] = useState<ProfilePrivacy>(settings.profilePrivacy ?? "friends");
   const [discoverable, setDiscoverable] = useState(settings.discoverable ?? false);
   const [shareNotes, setShareNotes] = useState(settings.shareNotes ?? false);
+
+  const cleanedUsername = username.trim().toLowerCase().replace(/^@+/, "");
+  const [debouncedUsername, setDebouncedUsername] = useState(cleanedUsername);
+  useEffect(() => {
+    const id = window.setTimeout(() => setDebouncedUsername(cleanedUsername), 300);
+    return () => window.clearTimeout(id);
+  }, [cleanedUsername]);
+
+  const savedUsername = settings.username ?? "";
+  const isUnchangedUsername = Boolean(cleanedUsername && cleanedUsername === savedUsername);
+  const shouldCheckAvailability =
+    isEditing && debouncedUsername.length > 0 && debouncedUsername !== savedUsername;
+  const usernameAvailability = useQuery(
+    api.users.checkUsernameAvailability,
+    shouldCheckAvailability ? { username: debouncedUsername } : "skip"
+  );
+  const isCheckingUsername =
+    isEditing &&
+    cleanedUsername.length > 0 &&
+    !isUnchangedUsername &&
+    (cleanedUsername !== debouncedUsername || usernameAvailability === undefined);
+
+  const handleCopyProfileLink = async (handle: string) => {
+    const url = `${window.location.origin}/u/${handle}`;
+    try {
+      await navigator.clipboard.writeText(url);
+      onToast("Profile link copied.");
+    } catch {
+      onToast(`Profile link: ${url}`);
+    }
+  };
 
   const activeShowcase: ProfileShowcaseMode = isEditing
     ? editShowcase
@@ -397,6 +437,16 @@ export default function ProfilePage({
       setError("Name is required.");
       return;
     }
+    if (
+      cleanedUsername.length > 0 &&
+      !isUnchangedUsername &&
+      cleanedUsername === debouncedUsername &&
+      usernameAvailability &&
+      !usernameAvailability.available
+    ) {
+      setError(usernameAvailability.reason ?? "That username is not available.");
+      return;
+    }
     setSaving(true);
     setError(null);
     try {
@@ -435,6 +485,10 @@ export default function ProfilePage({
       setPendingBlob(null);
       setClearAvatar(false);
       setEditing(false);
+      const nextHandle = cleanedUsername || undefined;
+      if (nextHandle !== settings.username) {
+        onUsernameChanged?.(nextHandle);
+      }
       onToast("Profile updated.");
     } catch (err) {
       console.error("Failed to save profile:", err);
@@ -570,7 +624,9 @@ export default function ProfilePage({
           )}
         </section>
 
-        {selectedEntry && (
+        {footerContent}
+
+      {selectedEntry && (
           <ProfileEntryModal
             entry={selectedEntry}
             onClose={() => setSelectedEntry(null)}
@@ -585,8 +641,17 @@ export default function ProfilePage({
       <section className="page-sheet profile-header-card">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <h1 className="text-4xl">{readOnly ? (settings.displayName || "Profile") : "Profile"}</h1>
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
             {headerAction}
+            {!isEditing && settings.username && (
+              <button
+                type="button"
+                onClick={() => void handleCopyProfileLink(settings.username!)}
+                className="btn btn-ghost btn-sm"
+              >
+                {readOnly ? "Copy link" : "Copy profile link"}
+              </button>
+            )}
             {!readOnly && !isEditing && (
               <button type="button" onClick={startEdit} className="btn btn-primary btn-sm">
                 Edit profile
@@ -687,14 +752,44 @@ export default function ProfilePage({
             </div>
 
             <div>
-              <label className="block text-xs opacity-75 mb-1">Username (optional, makes it easier for friends to find you)</label>
+              <label htmlFor="profile-username-input" className="block text-xs opacity-75 mb-1">
+                Username (optional, unlocks your shareable profile link)
+              </label>
               <input
+                id="profile-username-input"
                 type="text"
                 className="input w-full"
                 placeholder="@yourhandle"
+                aria-describedby="profile-username-status"
                 value={username}
                 onChange={(e) => setUsername(e.target.value)}
               />
+              <div id="profile-username-status" className="username-feedback" aria-live="polite">
+                {!cleanedUsername ? (
+                  <span className="opacity-65">
+                    Set a @username to unlock your shareable{" "}
+                    <span className="username-url-preview">headandheart.app/u/username</span> link.
+                  </span>
+                ) : (
+                  <>
+                    <span className="username-url-preview">
+                      headandheart.app/u/{cleanedUsername}
+                    </span>
+                    <span className="opacity-50" aria-hidden="true"> · </span>
+                    {isUnchangedUsername ? (
+                      <span className="username-status-ok">Your current link</span>
+                    ) : isCheckingUsername ? (
+                      <span className="opacity-65">Checking…</span>
+                    ) : usernameAvailability?.available ? (
+                      <span className="username-status-ok">Available</span>
+                    ) : (
+                      <span className="username-status-err">
+                        {usernameAvailability?.reason ?? "Unavailable"}
+                      </span>
+                    )}
+                  </>
+                )}
+              </div>
             </div>
 
             <div>
@@ -837,6 +932,7 @@ export default function ProfilePage({
           <p className="margin-note">
             🔒 {lockedMessage ?? "This journal is only visible to friends."}
           </p>
+          {lockedAction && <div className="mt-3">{lockedAction}</div>}
         </section>
       )}
 
@@ -1005,6 +1101,8 @@ export default function ProfilePage({
         )}
       </section>
       )}
+
+      {footerContent}
 
       {selectedEntry && (
         <ProfileEntryModal
