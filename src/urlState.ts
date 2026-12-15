@@ -12,6 +12,7 @@ export type AppRoute =
   | { kind: "home" }
   | { kind: "about" }
   | { kind: "import" }
+  | { kind: "manualreview" }
   | { kind: "profile"; username: string }
   | { kind: "media"; id: string }
   | { kind: "list"; listId: string }
@@ -66,6 +67,7 @@ export function parseRoutePath(pathname: string): AppRoute {
   const trimmed = pathname.replace(/\/+$/, "") || "/";
   if (trimmed === "/about") return { kind: "about" };
   if (trimmed === "/import") return { kind: "import" };
+  if (trimmed === "/manualreview") return { kind: "manualreview" };
   const media = /^\/media\/([a-zA-Z0-9_-]{1,80})$/.exec(trimmed);
   if (media) return { kind: "media", id: media[1] };
   const listMatch = /^\/lists\/([a-zA-Z0-9_-]{1,80})$/.exec(trimmed);
@@ -203,6 +205,7 @@ export function serializeHomeState(state: HomeUiState, hash?: string): string {
 export function routeToPath(route: AppRoute): RoutePath {
   if (route.kind === "about") return "/about";
   if (route.kind === "import") return "/import";
+  if (route.kind === "manualreview") return "/manualreview";
   if (route.kind === "profile") return `/u/${encodeURIComponent(route.username)}`;
   if (route.kind === "media") return `/media/${route.id}`;
   if (route.kind === "list") return `/lists/${route.listId}`;

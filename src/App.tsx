@@ -20,6 +20,7 @@ import {
   useRef,
   useCallback,
   useDeferredValue,
+  useId,
   useSyncExternalStore,
   lazy,
   memo,
@@ -80,6 +81,7 @@ function warmFriendsPage() {
 const ExportModal = lazy(() => import("./ExportModal"));
 const AboutPage = lazy(() => import("./AboutPage"));
 const ImportGuidePage = lazy(() => import("./ImportGuidePage"));
+const ManualReviewPage = lazy(() => import("./ManualReviewPage"));
 const CompareView = lazy(() => import("./CompareView"));
 
 function scrollToElementById(id: string, attempts = 8) {
@@ -1533,12 +1535,15 @@ export default function App() {
     let title = "Head & Heart — Pocket Media Journal for Movies, Books, TV & Games";
     let canonicalPath = "/";
     if (route.kind === "home" && view === "settings") title = "Settings — Head & Heart";
+    if (route.kind === "manualreview") title = "Manual title review — Head & Heart";
     if (route.kind === "about") {
       title = "About Head & Heart — 2D Rating System & Cross-Media Journal";
       canonicalPath = "/about";
     } else if (route.kind === "import") {
       title = "Import from Letterboxd, Goodreads, StoryGraph, IMDb & BGG — Head & Heart";
       canonicalPath = "/import";
+    } else if (route.kind === "manualreview") {
+      canonicalPath = "/manualreview";
     } else if (route.kind === "profile") {
       const handle = route.username.toLowerCase();
       title = `@${handle} — Head & Heart`;
@@ -1568,6 +1573,7 @@ export default function App() {
     const hasFilterState =
       route.kind === "list" ||
       route.kind === "compare" ||
+      route.kind === "manualreview" ||
       (route.kind === "home" &&
       Boolean(
         statusFilter !== "all" ||
@@ -1912,6 +1918,12 @@ export default function App() {
                 theme={theme}
                 onThemeToggle={toggleTheme}
               />
+            </Suspense>
+          </ViewErrorBoundary>
+        ) : route.kind === "manualreview" ? (
+          <ViewErrorBoundary>
+            <Suspense fallback={<div className="collection-content"><p role="status">Loading review…</p></div>}>
+              <ManualReviewPage />
             </Suspense>
           </ViewErrorBoundary>
         ) : route.kind === "list" ? (
@@ -4432,6 +4444,34 @@ type SearchPickResult = {
 type CatalogResolution = { id: Id<"catalog">; creator?: string };
 type PendingCatalog = { version: number; promise: Promise<CatalogResolution | null> };
 
+function escapeSearchRegExp(raw: string): string {
+  return raw.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+
+function HighlightedSearchText({ text, query }: { text: string; query: string }) {
+  const tokens = query
+    .trim()
+    .split(/\s+/)
+    .filter(Boolean)
+    .map(escapeSearchRegExp)
+    .sort((a, b) => b.length - a.length);
+  if (tokens.length === 0) return <>{text}</>;
+  const pattern = new RegExp(`(${tokens.join("|")})`, "gi");
+  const tokenSet = new Set(tokens.map((token) => token.toLowerCase()));
+  const parts = text.split(pattern);
+  return (
+    <>
+      {parts.map((part, index) =>
+        tokenSet.has(part.toLowerCase()) ? (
+          <mark key={index} className="autocomplete-match">{part}</mark>
+        ) : (
+          <span key={index}>{part}</span>
+        )
+      )}
+    </>
+  );
+}
+
 function MediaSearchAutocomplete({
   value,
   type,
@@ -4447,9 +4487,12 @@ function MediaSearchAutocomplete({
 }) {
   const searchMedia = useAction(api.lookup.searchMedia);
   const wrapperRef = useRef<HTMLDivElement | null>(null);
+  const dropdownRef = useRef<HTMLDivElement | null>(null);
+  const listId = useId();
   const [open, setOpen] = useState(false);
   const [external, setExternal] = useState<{ key: string; results: SearchPickResult[] } | null>(null);
   const [more, setMore] = useState(false);
+  const [activeIndex, setActiveIndex] = useState(0);
   const text = value.trim();
   const key = `${type}:${text}`;
   const active = open && text.length >= 2 && text.length <= 80;
@@ -4462,6 +4505,16 @@ function MediaSearchAutocomplete({
     ...(local ?? []),
     ...(remote ?? []).filter(result => !result.providerId || !seen.has(result.providerId)),
   ];
+
+  const safeActiveIndex = results.length > 0 ? Math.min(activeIndex, results.length - 1) : 0;
+
+  useEffect(() => {
+    if (!active) return;
+    const activeOption = dropdownRef.current?.querySelector<HTMLElement>(
+      `[data-autocomplete-index="${safeActiveIndex}"]`
+    );
+    activeOption?.scrollIntoView({ block: "nearest" });
+  }, [active, safeActiveIndex]);
 
   useEffect(() => {
     if (!open) return;
@@ -4485,6 +4538,13 @@ function MediaSearchAutocomplete({
     return () => { cancelled = true; window.clearTimeout(timer); };
   }, [needProvider, key, remote, more, searchMedia, type, text]);
 
+  const pickResult = (result: SearchPickResult) => {
+    onChange(result.title);
+    onPick?.(result);
+    setOpen(false);
+    setMore(false);
+  };
+
   return (
     <div
       className="autocomplete-wrapper"
@@ -4496,12 +4556,42 @@ function MediaSearchAutocomplete({
       <input
         className="input w-full"
         type="text"
+        role="combobox"
         aria-label="Title"
+        aria-autocomplete="list"
+        aria-expanded={active}
+        aria-controls={listId}
+        aria-activedescendant={active && results.length > 0 ? `${listId}-option-${safeActiveIndex}` : undefined}
         value={value}
         onFocus={() => setOpen(true)}
         onClick={() => setOpen(true)}
+        onKeyDown={e => {
+          if (e.key === "Escape") {
+            if (active) {
+              e.preventDefault();
+              e.stopPropagation();
+              setOpen(false);
+            }
+            return;
+          }
+          if (!active || results.length === 0) return;
+          if (e.key === "ArrowDown") {
+            e.preventDefault();
+            setActiveIndex(index => (index + 1) % results.length);
+          } else if (e.key === "ArrowUp") {
+            e.preventDefault();
+            setActiveIndex(index => (index - 1 + results.length) % results.length);
+          } else if (e.key === "Enter") {
+            const result = results[safeActiveIndex] ?? results[0];
+            if (result) {
+              e.preventDefault();
+              pickResult(result);
+            }
+          }
+        }}
         onChange={e => {
           onChange(e.target.value);
+          setActiveIndex(0);
           setOpen(true);
           setMore(false);
         }}
@@ -4509,33 +4599,57 @@ function MediaSearchAutocomplete({
         autoFocus={autoFocus}
       />
       {active && (
-        <div className="autocomplete-dropdown">
-          {results.map((result, index) => (
-            <div className="flex items-center" key={result.providerId ?? index}>
-              <button type="button" className="autocomplete-item text-left flex items-center gap-2 flex-1 min-w-0"
-                onMouseDown={e => e.preventDefault()}
-                onClick={() => {
-                  onChange(result.title);
-                  onPick?.(result);
-                  setOpen(false);
-                  setMore(false);
-                }}>
-                {result.poster && <img src={result.poster} alt="" className="w-7 h-10 rounded object-cover shrink-0" />}
-                <span className="min-w-0">
-                  <span className="block font-medium">{result.title}</span>
-                  <span className="block text-xs opacity-75">
-                    {[result.creator, result.year, MEDIA_TYPE_MAP.get(result.type)?.label].filter(Boolean).join(" · ")}
+        <div className="autocomplete-dropdown" ref={dropdownRef} id={listId} role="listbox">
+          {results.map((result, index) => {
+            const isLocalCatalogue = Boolean(result.catalogId);
+            return (
+              <div
+                className={`autocomplete-row flex items-center ${index === safeActiveIndex ? "is-active" : ""}`}
+                key={result.providerId ?? index}
+                onMouseEnter={() => setActiveIndex(index)}
+              >
+                <button
+                  type="button"
+                  role="option"
+                  id={`${listId}-option-${index}`}
+                  aria-selected={index === safeActiveIndex}
+                  data-autocomplete-index={index}
+                  className="autocomplete-item text-left flex items-center gap-2 flex-1 min-w-0"
+                  onMouseDown={e => e.preventDefault()}
+                  onClick={() => pickResult(result)}
+                >
+                  {result.poster && <img src={result.poster} alt="" className="w-7 h-10 rounded object-cover shrink-0" />}
+                  <span className="min-w-0 flex-1">
+                    <span className="block font-medium">
+                      <HighlightedSearchText text={result.title} query={text} />
+                    </span>
+                    <span className="autocomplete-meta block text-xs opacity-75">
+                      {[result.creator, result.year, MEDIA_TYPE_MAP.get(result.type)?.label].filter(Boolean).join(" · ")}
+                      <span className={`autocomplete-source ${isLocalCatalogue ? "is-catalogue" : ""}`}>
+                        {isLocalCatalogue ? "Catalogue" : providerName(result.type)}
+                      </span>
+                    </span>
                   </span>
-                </span>
-              </button>
-              {result.catalogId && <a className="catalog-link p-2" target="_blank" rel="noreferrer"
-                aria-label={`Open ${result.title} in a new tab`} href={`/media/${result.catalogId}`}>View ↗</a>}
-            </div>
-          ))}
+                </button>
+                {result.catalogId && (
+                  <a
+                    className="catalog-link p-2"
+                    target="_blank"
+                    rel="noreferrer"
+                    aria-label={`Open ${result.title} in a new tab`}
+                    href={`/media/${result.catalogId}`}
+                    onClick={() => setOpen(false)}
+                  >
+                    View ↗
+                  </a>
+                )}
+              </div>
+            );
+          })}
           {!local || (needProvider && !remote) ? <p className="p-2 text-sm" role="status">Searching…</p>
             : !remote ? <button type="button" className="autocomplete-item w-full text-left"
               onMouseDown={e => e.preventDefault()}
-              onClick={() => setMore(true)}>
+              onClick={() => { setActiveIndex(0); setMore(true); }}>
               Search more on {providerName(type)} →
             </button>
             : !results.length && <p className="p-2 text-sm">No matches. You can still save this title manually.</p>}
@@ -6231,6 +6345,7 @@ interface BackfillTarget {
   type: MediaType;
   needsPoster: boolean;
   needsCreator: boolean;
+  needsCatalog: boolean;
 }
 
 const IMPORT_CHUNK_SIZE = 75;
@@ -6302,6 +6417,7 @@ function ImportModal({
   const patchMetadata = useMutation(api.mediaImport.patchImportedMetadata);
   const searchMedia = useAction(api.lookup.searchMedia);
   const getMediaCreator = useAction(api.lookup.getMediaCreator);
+  const resolveCatalog = useAction(api.lookup.resolveCatalog);
 
   const [parsed, setParsed] = useState<ParseResult | null>(null);
   const [rawCsvText, setRawCsvText] = useState<string | null>(null);
@@ -6379,7 +6495,8 @@ function ImportModal({
     workspace.library.forEach((i) => {
       const needsPoster = !i.posterUrl;
       const needsCreator = supportsCreator(i.type) && !i.creator;
-      if (needsPoster || needsCreator) {
+      const needsCatalog = !i.catalogId;
+      if (needsPoster || needsCreator || needsCatalog) {
         list.push({
           id: i._id,
           status: "library",
@@ -6387,13 +6504,15 @@ function ImportModal({
           type: i.type,
           needsPoster,
           needsCreator,
+          needsCatalog,
         });
       }
     });
     workspace.currently.forEach((i) => {
       const needsPoster = !i.posterUrl;
       const needsCreator = supportsCreator(i.type) && !i.creator;
-      if (needsPoster || needsCreator) {
+      const needsCatalog = !i.catalogId;
+      if (needsPoster || needsCreator || needsCatalog) {
         list.push({
           id: i._id,
           status: "currently",
@@ -6401,13 +6520,15 @@ function ImportModal({
           type: i.type,
           needsPoster,
           needsCreator,
+          needsCatalog,
         });
       }
     });
     workspace.wishlist.forEach((i) => {
       const needsPoster = !i.posterUrl;
       const needsCreator = supportsCreator(i.type) && !i.creator;
-      if (needsPoster || needsCreator) {
+      const needsCatalog = !i.catalogId;
+      if (needsPoster || needsCreator || needsCatalog) {
         list.push({
           id: i._id,
           status: "wishlist",
@@ -6415,13 +6536,15 @@ function ImportModal({
           type: i.type,
           needsPoster,
           needsCreator,
+          needsCatalog,
         });
       }
     });
     (workspace.dnf ?? []).forEach((i) => {
       const needsPoster = !i.posterUrl;
       const needsCreator = supportsCreator(i.type) && !i.creator;
-      if (needsPoster || needsCreator) {
+      const needsCatalog = !i.catalogId;
+      if (needsPoster || needsCreator || needsCatalog) {
         list.push({
           id: i._id,
           status: "dnf",
@@ -6429,6 +6552,7 @@ function ImportModal({
           type: i.type,
           needsPoster,
           needsCreator,
+          needsCatalog,
         });
       }
     });
@@ -6647,6 +6771,7 @@ function ImportModal({
 
       let stillNeedsPoster = item.needsPoster;
       let stillNeedsCreator = item.needsCreator;
+      let stillNeedsCatalog = item.needsCatalog;
 
       try {
         const results = await searchMedia({ query: item.title, type: item.type });
@@ -6657,6 +6782,9 @@ function ImportModal({
 
         if (results.length > 0) {
           const targetKey = normalizeTitleKey(item.title);
+          const exactTitleMatches = results.filter(
+            (r) => normalizeTitleKey(r.title) === targetKey
+          );
           const exactWithPoster = results.find(
             (r) => normalizeTitleKey(r.title) === targetKey && Boolean(r.poster)
           );
@@ -6680,7 +6808,23 @@ function ImportModal({
             }
           }
 
-          if ((posterUrl || creator) && !cancelBackfillRef.current) {
+          let catalogId: Id<"catalog"> | undefined;
+          if (
+            item.needsCatalog &&
+            best.providerId &&
+            exactTitleMatches.length === 1 &&
+            normalizeTitleKey(best.title) === targetKey &&
+            !cancelBackfillRef.current
+          ) {
+            try {
+              catalogId =
+                (await resolveCatalog({ type: item.type, providerId: best.providerId })) ?? undefined;
+            } catch {
+              /* catalog linking is best-effort; the entry is still saved */
+            }
+          }
+
+          if ((posterUrl || creator || catalogId) && !cancelBackfillRef.current) {
             const targetArg =
               item.status === "library"
                 ? { status: "library" as const, id: item.id as Id<"mediaEntries"> }
@@ -6693,11 +6837,13 @@ function ImportModal({
               target: targetArg,
               posterUrl,
               creator,
+              catalogId,
             });
             if (changed) {
               enriched++;
               if (posterUrl) stillNeedsPoster = false;
               if (creator) stillNeedsCreator = false;
+              if (catalogId) stillNeedsCatalog = false;
             }
           }
         }
@@ -6705,11 +6851,12 @@ function ImportModal({
         /* skip failed lookup and continue */
       }
 
-      if (stillNeedsPoster || stillNeedsCreator) {
+      if (stillNeedsPoster || stillNeedsCreator || stillNeedsCatalog) {
         remaining.push({
           ...item,
           needsPoster: stillNeedsPoster,
           needsCreator: stillNeedsCreator,
+          needsCatalog: stillNeedsCatalog,
         });
       }
       processedCount = i + 1;
@@ -6724,7 +6871,7 @@ function ImportModal({
       }
 
       if (i < targets.length - 1 && !cancelBackfillRef.current) {
-        await new Promise((r) => setTimeout(r, 180));
+        await new Promise((r) => setTimeout(r, 550));
       }
     }
 
@@ -6734,9 +6881,9 @@ function ImportModal({
     }
     setBackfilling(false);
     if (!cancelBackfillRef.current) {
-      onToast(`Fetched covers & details for ${enriched} item${enriched === 1 ? "" : "s"}.`);
+      onToast(`Fetched details & title links for ${enriched} item${enriched === 1 ? "" : "s"}.`);
     } else if (enriched > 0) {
-      onToast(`Stopped early — saved covers & details for ${enriched} item${enriched === 1 ? "" : "s"}.`);
+      onToast(`Stopped early — saved details & title links for ${enriched} item${enriched === 1 ? "" : "s"}.`);
     }
   };
 
@@ -6784,11 +6931,11 @@ function ImportModal({
               {(backfillQueue.length > 0 || backfilling || backfillProgress !== null) && (
                 <div className="import-summary-card flex flex-col gap-2.5">
                   <div>
-                    <div className="text-sm font-semibold">Fetch missing covers &amp; creators</div>
+                    <div className="text-sm font-semibold">Fetch missing details &amp; link title pages</div>
                     <p className="text-xs opacity-70 mt-0.5">
                       {backfillQueue.length > 0
-                        ? `${backfillQueue.length} imported item${backfillQueue.length === 1 ? "" : "s"} ${backfillQueue.length === 1 ? "doesn't" : "don't"} have cover art or creators yet. We can look them up automatically from TMDB, OpenLibrary, and Wikipedia.`
-                        : "All imported items now have covers and creators."}
+                        ? `${backfillQueue.length} imported item${backfillQueue.length === 1 ? "" : "s"} ${backfillQueue.length === 1 ? "doesn't" : "don't"} have cover art, creators, or a title-page link yet. We can look them up automatically from TMDB, OpenLibrary, and Wikipedia.`
+                        : "All imported items now have covers, creators, and title-page links."}
                     </p>
                   </div>
 
@@ -6819,7 +6966,7 @@ function ImportModal({
                       >
                         {backfillProgress
                           ? `Retry remaining (${backfillQueue.length})`
-                          : `Fetch covers (${backfillQueue.length})`}
+                          : `Fetch details (${backfillQueue.length})`}
                       </button>
                     )}
                     {backfilling && (
@@ -7108,8 +7255,8 @@ function ImportModal({
                   <div className="flex items-center justify-between gap-2 flex-wrap">
                     <span className="text-xs opacity-75">
                       {existingMissingCovers.length > 0
-                        ? `${existingMissingCovers.length} item${existingMissingCovers.length === 1 ? "" : "s"} in your journal ${existingMissingCovers.length === 1 ? "is" : "are"} missing a cover or creator.`
-                        : "All items in your journal now have covers and creators."}
+                        ? `${existingMissingCovers.length} item${existingMissingCovers.length === 1 ? "" : "s"} in your journal ${existingMissingCovers.length === 1 ? "is" : "are"} missing a cover, creator, or title-page link.`
+                        : "All items in your journal now have covers, creators, and title-page links."}
                     </span>
                     {!backfilling && existingMissingCovers.length > 0 && (
                       <button
@@ -7117,7 +7264,7 @@ function ImportModal({
                         className="btn btn-ghost btn-sm"
                         onClick={() => void runBackfill(existingMissingCovers)}
                       >
-                        Fetch missing covers
+                        Fetch missing details
                       </button>
                     )}
                     {backfilling && (

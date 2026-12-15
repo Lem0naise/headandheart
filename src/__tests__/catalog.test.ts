@@ -7,6 +7,7 @@ import { parseRoutePath, routeToPath } from "../urlState";
 import { findExistingMediaMatch, getNormalizedScore } from "../types";
 import { parseCsvImport } from "../importers";
 import { rankCatalogMatches } from "../../convex/catalogSearch";
+import type { Id } from "../../convex/_generated/dataModel";
 
 async function catalogFixture() {
   const t = convexTest(schema, {
@@ -146,4 +147,85 @@ void test("catalogue search query filters out records that only share stop words
   const matches = await viewer.query(api.catalog.search, { type: "book", text: "House of Leaves" });
   assert.equal(matches.length, 1);
   assert.equal(matches[0].title, "House of Leaves");
+});
+
+
+void test("manual review route parses without being linked from other routes", () => {
+  assert.deepEqual(parseRoutePath("/manualreview"), { kind: "manualreview" });
+  assert.equal(routeToPath({ kind: "manualreview" }), "/manualreview");
+});
+
+void test("import backfill reports missing catalogue links and patchImportedMetadata attaches them", async () => {
+  const { t, viewer } = await catalogFixture();
+  const catalogId = await t.mutation(internal.catalog.upsert, {
+    type: "movie", providerId: "555", title: "Example",
+  });
+  const imported = await viewer.mutation(api.mediaImport.importMediaRows, {
+    mode: "add",
+    duplicateStrategy: "skip",
+    rows: [{
+      status: "wishlist",
+      title: "Example",
+      type: "movie",
+      date: 1,
+      posterUrl: "https://example.com/poster.jpg",
+      creator: "Example",
+    }],
+  });
+  assert.equal(imported.backfillTargets.length, 1);
+  assert.equal(imported.backfillTargets[0].needsCatalog, true);
+  assert.equal(imported.backfillTargets[0].needsPoster, false);
+  assert.equal(imported.backfillTargets[0].needsCreator, false);
+
+  const id = imported.backfillTargets[0].id as Id<"wishlistItems">;
+  assert.equal(
+    await viewer.mutation(api.mediaImport.patchImportedMetadata, {
+      target: { status: "wishlist", id },
+      catalogId,
+    }),
+    true
+  );
+  const workspace = (await viewer.query(api.mediaEntries.getWorkspaceData, {}))!;
+  assert.equal(workspace.wishlist[0].catalogId, catalogId);
+  assert.equal(
+    await viewer.mutation(api.mediaImport.patchImportedMetadata, {
+      target: { status: "wishlist", id },
+      catalogId,
+    }),
+    false
+  );
+
+  const alreadyLinked = await viewer.mutation(api.mediaImport.importMediaRows, {
+    mode: "add",
+    duplicateStrategy: "skip",
+    rows: [{
+      status: "wishlist",
+      title: "Linked",
+      type: "movie",
+      date: 2,
+      catalogId,
+    }],
+  });
+  assert.equal(alreadyLinked.backfillTargets.length, 0);
+});
+
+
+void test("manual review access is restricted to allowlisted emails", async (context) => {
+  const old = process.env.MANUAL_REVIEW_EMAILS;
+  process.env.MANUAL_REVIEW_EMAILS = "dev@example.com";
+  context.after(() => {
+    if (old === undefined) delete process.env.MANUAL_REVIEW_EMAILS;
+    else process.env.MANUAL_REVIEW_EMAILS = old;
+  });
+  const t = convexTest(schema, {
+    "./_generated/api.js": () => import("../../convex/_generated/api"),
+    "./catalogReview.ts": () => import("../../convex/catalogReview"),
+  });
+  const ids = await t.run(async (ctx) => ({
+    allowed: await ctx.db.insert("users", { email: "dev@example.com" }),
+    other: await ctx.db.insert("users", { email: "other@example.com" }),
+  }));
+  assert.equal((await t.withIdentity({ subject: ids.allowed }).query(api.catalogReview.access, {})).allowed, true);
+  assert.equal((await t.withIdentity({ subject: ids.other }).query(api.catalogReview.access, {})).allowed, false);
+  assert.equal((await t.query(api.catalogReview.access, {})).allowed, false);
 });

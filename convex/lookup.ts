@@ -815,7 +815,19 @@ type BackfillDecision = {
   providerId?: string;
   providerTitle?: string;
   reason?: string;
-  candidates?: { title: string; providerId?: string; year?: string; creator?: string }[];
+  stored?: {
+    titles: string[];
+    creators: string[];
+    posters: string[];
+    statuses: string[];
+  };
+  candidates?: {
+    title: string;
+    providerId?: string;
+    year?: string;
+    creator?: string;
+    poster?: string;
+  }[];
 };
 
 function normalizeCatalogTitle(raw: string): string {
@@ -932,7 +944,11 @@ function uniqueCandidates(results: SearchResult[], type: MediaType, title: strin
  * decisions to fetch/upsert metadata and link the matching journal items.
  */
 export const backfillPlan = internalAction({
-  args: { offset: v.number(), limit: v.number() },
+  args: {
+    offset: v.number(),
+    limit: v.number(),
+    afterKey: v.optional(v.string()),
+  },
   handler: async (ctx, args): Promise<{
     totalKeys: number;
     nextOffset: number;
@@ -943,7 +959,13 @@ export const backfillPlan = internalAction({
     const ordered = [...groups.values()].sort((a, b) => a.key.localeCompare(b.key));
     const offset = Math.max(0, Math.floor(args.offset));
     const limit = Math.max(1, Math.min(80, Math.floor(args.limit)));
-    const page = ordered.slice(offset, offset + limit);
+    let page: BackfillGroup[];
+    if (args.afterKey) {
+      const start = ordered.findIndex((group) => group.key > args.afterKey!);
+      page = start === -1 ? [] : ordered.slice(start, start + limit);
+    } else {
+      page = ordered.slice(offset, offset + limit);
+    }
     const decisions: BackfillDecision[] = [];
 
     for (const group of page) {
@@ -952,6 +974,16 @@ export const backfillPlan = internalAction({
         type: group.type,
         title: group.title,
         itemCount: group.items.length,
+        stored: {
+          titles: [...new Set(group.items.map((item) => item.title))].slice(0, 5),
+          creators: [...new Set(
+            group.items.map((item) => item.creator).filter((creator): creator is string => Boolean(creator?.trim()))
+          )].slice(0, 5),
+          posters: [...new Set(
+            group.items.map((item) => item.posterUrl).filter((url): url is string => Boolean(url))
+          )].slice(0, 3),
+          statuses: [...new Set(group.items.map((item) => item.status))],
+        },
       };
       try {
         const results = await searchCatalogCandidates(group.type, group.title);
@@ -961,8 +993,8 @@ export const backfillPlan = internalAction({
             ...base,
             status: "needs_review",
             reason: "no exact title match",
-            candidates: results.slice(0, 5).map((r) => ({
-              title: r.title, providerId: r.providerId, year: r.year, creator: r.creator,
+            candidates: results.slice(0, 8).map((r) => ({
+              title: r.title, providerId: r.providerId, year: r.year, creator: r.creator, poster: r.poster,
             })),
           });
           continue;
@@ -1001,7 +1033,10 @@ export const backfillPlan = internalAction({
               ...base,
               status: "needs_review",
               reason: "creator mismatch",
-              candidates: [{ title: match.title, providerId: match.providerId, year: match.year, creator: match.creator }],
+              candidates: [{
+                title: match.title, providerId: match.providerId, year: match.year,
+                creator: match.creator, poster: match.poster,
+              }],
             });
             continue;
           }
@@ -1017,7 +1052,7 @@ export const backfillPlan = internalAction({
             status: "needs_review",
             reason: `${narrowed.length} exact title matches`,
             candidates: narrowed.slice(0, 8).map((r) => ({
-              title: r.title, providerId: r.providerId, year: r.year, creator: r.creator,
+              title: r.title, providerId: r.providerId, year: r.year, creator: r.creator, poster: r.poster,
             })),
           });
         }
