@@ -4738,6 +4738,7 @@ function MediaSearchAutocomplete({
                     </span>
                     <span className="autocomplete-meta block text-xs opacity-75">
                       {[result.creator, result.year, MEDIA_TYPE_MAP.get(result.type)?.label].filter(Boolean).join(" · ")}
+                      <span aria-hidden="true">·</span>
                       <span className={`autocomplete-source ${isLocalCatalogue ? "is-catalogue" : ""}`}>
                         {isLocalCatalogue ? "Catalogue" : providerName(result.type)}
                       </span>
