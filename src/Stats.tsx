@@ -223,16 +223,14 @@ export default function StatsView({
                 {availableYears.length > 0 && (
                     <div
                         className="lb-type-bar mt-4 !mb-0"
-                        role="tablist"
+                        role="group"
                         aria-label="Filter stats by year"
                         onKeyDown={handleTabListKeyDown}
                     >
                         <button
                             type="button"
-                            role="tab"
-                            tabIndex={activeYear === null ? 0 : -1}
-                            aria-selected={activeYear === null}
-                            onClick={() => setSelectedYear(null)}
+                            aria-pressed={activeYear === null}
+                            onClick={() => { setSelectedYear(null); setHhMediaFilter("all"); }}
                             className={`lb-type-pill ${activeYear === null ? "active" : ""}`}
                         >
                             All Time
@@ -241,10 +239,8 @@ export default function StatsView({
                             <button
                                 key={yr}
                                 type="button"
-                                role="tab"
-                                tabIndex={activeYear === yr ? 0 : -1}
-                                aria-selected={activeYear === yr}
-                                onClick={() => setSelectedYear(yr)}
+                                aria-pressed={activeYear === yr}
+                                onClick={() => { setSelectedYear(yr); setHhMediaFilter("all"); }}
                                 className={`lb-type-pill ${activeYear === yr ? "active" : ""}`}
                             >
                                 {yr}
@@ -1026,7 +1022,7 @@ export function MediaTypeFilterBar({
     return (
         <div
             className="lb-type-bar"
-            role="tablist"
+            role="group"
             aria-label={ariaLabel}
             onKeyDown={handleTabListKeyDown}
         >
@@ -1034,9 +1030,7 @@ export function MediaTypeFilterBar({
                 <button
                     key={tab.value}
                     type="button"
-                    role="tab"
-                    tabIndex={value === tab.value ? 0 : -1}
-                    aria-selected={value === tab.value}
+                    aria-pressed={value === tab.value}
                     onClick={() => onChange(tab.value)}
                     className={`lb-type-pill ${value === tab.value ? "active" : ""}`}
                 >

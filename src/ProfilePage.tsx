@@ -586,7 +586,7 @@ export default function ProfilePage({
           {/* Media type filter bar */}
           <div
             className="lb-type-bar"
-            role="tablist"
+            role="group"
             aria-label="Filter by media type"
             onKeyDown={handleTabListKeyDown}
           >
@@ -594,9 +594,7 @@ export default function ProfilePage({
               <button
                 key={tab.value}
                 type="button"
-                role="tab"
-                tabIndex={activityTypeFilter === tab.value ? 0 : -1}
-                aria-selected={activityTypeFilter === tab.value}
+                aria-pressed={activityTypeFilter === tab.value}
                 className={`lb-type-pill ${activityTypeFilter === tab.value ? "active" : ""}`}
                 onClick={() => setActivityTypeFilter(tab.value)}
               >

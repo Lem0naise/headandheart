@@ -3161,6 +3161,7 @@ dialog.modal-overlay::backdrop { background: transparent; }
 @media (max-width: 767px) {
   .lb-type-bar {
     padding-inline-end: 1.25rem;
+    -webkit-mask-image: linear-gradient(to right, #000 0, #000 calc(100% - 1.1rem), transparent 100%);
     mask-image: linear-gradient(to right, #000 0, #000 calc(100% - 1.1rem), transparent 100%);
   }
 }
@@ -3185,6 +3186,10 @@ dialog.modal-overlay::backdrop { background: transparent; }
 .lb-type-pill:hover {
   color: var(--app-text);
   border-color: var(--color-primary);
+}
+
+.lb-type-pill:focus-visible {
+  outline-offset: -2px;
 }
 
 .lb-type-pill.active {
