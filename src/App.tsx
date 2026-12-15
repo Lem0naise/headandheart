@@ -884,8 +884,8 @@ function MediaPage({ id, workspace, onToast }: {
           item={item}
           workspace={workspace}
           extraActions={workspace ? (
-            <button type="button" className="btn btn-ghost btn-sm" onClick={() => setLogging(true)}>
-              Log this title
+            <button type="button" className="btn btn-ghost btn-sm" aria-label="Log this title" onClick={() => setLogging(true)}>
+              Log
             </button>
           ) : undefined}
         />
@@ -1176,6 +1176,7 @@ function SharedListPage({ listId, workspace, onToast }: {
                     <button
                       type="button"
                       className="btn btn-ghost btn-sm"
+                      aria-label="Log this title"
                       onClick={() => setLoggingItem({
                         title: item.title,
                         type: item.type,
@@ -1185,7 +1186,7 @@ function SharedListPage({ listId, workspace, onToast }: {
                         membershipId: item.membershipId,
                       })}
                     >
-                      Log this title
+                      Log
                     </button>
                   ) : undefined}
                 />
@@ -1834,8 +1835,8 @@ export default function App() {
         item={item}
         workspace={workspace}
         extraActions={(
-          <button type="button" className="btn btn-ghost btn-sm" onClick={() => setRecommendationLogItem(item)}>
-            Log this title
+          <button type="button" className="btn btn-ghost btn-sm" aria-label="Log this title" onClick={() => setRecommendationLogItem(item)}>
+            Log
           </button>
         )}
       />
