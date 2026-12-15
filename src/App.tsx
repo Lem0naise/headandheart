@@ -899,7 +899,6 @@ function UsernameProfileRoute({
             key={profile.settings.username ?? normalizedHandle}
             entries={profile.library}
             settings={profile.settings}
-            friendCount={profile.friendCount}
             readOnly={!profile.isSelf}
             locked={!profile.canViewFull}
             lockedMessage={lockedMessage}

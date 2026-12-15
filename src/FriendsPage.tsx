@@ -235,7 +235,6 @@ export default function FriendsPage({
       <ProfilePage
         entries={profile.library}
         settings={profile.settings}
-        friendCount={profile.friendCount}
         readOnly
         locked={!profile.canViewFull}
         lockedMessage={

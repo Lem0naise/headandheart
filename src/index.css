@@ -3393,34 +3393,6 @@ dialog.modal-overlay::backdrop { background: transparent; }
   text-overflow: ellipsis;
 }
 
-.profile-friend-count-pill {
-  display: inline-flex;
-  align-items: center;
-  gap: 0.25rem;
-  padding: 0.15rem 0.55rem;
-  border-radius: 999px;
-  border: 1px solid var(--app-border);
-  background: var(--paper-raised);
-  color: var(--app-text);
-  font-size: 0.85rem;
-  cursor: pointer;
-  transition: border-color 0.12s ease, color 0.12s ease;
-}
-
-.profile-friend-count-pill:hover {
-  border-color: var(--color-primary);
-  color: var(--color-primary);
-}
-
-.profile-friend-count-pill.is-static {
-  cursor: default;
-}
-
-.profile-friend-count-pill.is-static:hover {
-  border-color: var(--app-border);
-  color: var(--app-text);
-}
-
 /* Universal Import Modal */
 .import-quick-links {
   display: flex;

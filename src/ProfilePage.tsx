@@ -31,7 +31,6 @@ import {
 interface ProfilePageProps {
   entries: MediaEntry[];
   settings: UserSettings;
-  friendCount?: number;
   onBack: () => void;
   onToast: (msg: string) => void;
   readOnly?: boolean;
@@ -242,7 +241,6 @@ function sortFavorites(list: MediaEntry[]) {
 export default function ProfilePage({
   entries,
   settings,
-  friendCount,
   onBack,
   onToast,
   readOnly = false,
@@ -652,12 +650,6 @@ export default function ProfilePage({
                 <h2 className="text-2xl">{settings.displayName || "Set up your name"}</h2>
                 {settings.username && (
                   <p className="text-sm opacity-70">@{settings.username}</p>
-                )}
-                {readOnly && friendCount !== undefined && (
-                  <span className="profile-friend-count-pill is-static mt-1">
-                    <strong>{friendCount}</strong>{" "}
-                    <span>{friendCount === 1 ? "friend" : "friends"}</span>
-                  </span>
                 )}
               </div>
             </div>
