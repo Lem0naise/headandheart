@@ -1230,6 +1230,38 @@ function SharedListPage({ listId, workspace, onToast }: {
   );
 }
 
+function UserListRoute({
+  listId,
+  workspace,
+  onToast,
+  onOpenLists,
+}: {
+  listId: string;
+  workspace?: WorkspaceData | null;
+  onToast: (message: string) => void;
+  onOpenLists: () => void;
+}) {
+  const { isAuthenticated } = useConvexAuth();
+  const ownLists = useQuery(api.lists.getLists, isAuthenticated ? {} : "skip");
+  const isOwned = Boolean(isAuthenticated && ownLists?.some((list) => String(list._id) === listId));
+  if (isAuthenticated && ownLists === undefined) {
+    return <p className="collection-content" role="status">Loading list…</p>;
+  }
+  if (isOwned) {
+    return (
+      <Suspense fallback={<div className="collection-content"><p role="status">Loading list…</p></div>}>
+        <ListsPage
+          initialListId={listId}
+          workspace={workspace}
+          onBack={onOpenLists}
+          onToast={onToast}
+        />
+      </Suspense>
+    );
+  }
+  return <SharedListPage listId={listId} workspace={workspace} onToast={onToast} />;
+}
+
 function UsernameProfileRoute({
   username,
   backLabel,
@@ -2074,7 +2106,7 @@ export default function App() {
           </ViewErrorBoundary>
         ) : route.kind === "list" ? (
           <ViewErrorBoundary>
-            <SharedListPage listId={route.listId} workspace={liveWorkspace} onToast={setToast} />
+            <UserListRoute listId={route.listId} workspace={liveWorkspace} onToast={setToast} onOpenLists={() => openHomeView("lists")} />
           </ViewErrorBoundary>
         ) : route.kind === "media" ? (
           <ViewErrorBoundary>
@@ -2218,6 +2250,7 @@ export default function App() {
                   <ViewErrorBoundary>
                     <Suspense fallback={<StatsLoadingSkeleton />}>
                       <ListsPage
+                        workspace={workspace}
                         onBack={() => openHomeView("home")}
                         onToast={(msg) => setToast(msg)}
                         onInspectItem={(itemStatus, itemId) => {
