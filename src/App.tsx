@@ -1197,9 +1197,18 @@ function SharedListPage({ listId, workspace, onToast }: {
                 />
                 {preview === item.membershipId && (
                   <div className="shared-preview">
-                    {item.posterUrl && <img src={item.posterUrl} alt="" referrerPolicy="no-referrer" />}
-                    <p>{item.title}{item.creator && ` · ${item.creator}`}</p>
-                    <p className="margin-note">This title hasn’t been matched to the catalogue yet.</p>
+                    <div className="shared-preview-head">
+                      <div className="shared-preview-info">
+                        {item.posterUrl && <img src={item.posterUrl} alt="" referrerPolicy="no-referrer" />}
+                        <div>
+                          <p className="font-semibold">{item.title}{item.creator && ` · ${item.creator}`}</p>
+                          <p className="margin-note">Not matched to a title page yet.</p>
+                        </div>
+                      </div>
+                      <button type="button" className="btn btn-ghost btn-sm" onClick={() => setPreview(null)}>
+                        Close
+                      </button>
+                    </div>
                     <FindTitlePage item={item} />
                   </div>
                 )}
@@ -3101,7 +3110,11 @@ function Content({
     const items = list.map(({ item }) => item);
     switch (effectiveSortOption) {
       case "dateNewest":
-        items.sort((a, b) => b.activityDate - a.activityDate);
+        items.sort((a, b) =>
+          b.activityDate - a.activityDate ||
+          ((b as { _creationTime?: number })._creationTime ?? 0) -
+            ((a as { _creationTime?: number })._creationTime ?? 0)
+        );
         break;
       case "dateOldest":
         items.sort((a, b) => a.activityDate - b.activityDate);
@@ -5632,7 +5645,7 @@ function MediaModal({
                 pendingCatalogRef.current = { version, promise };
               }}
             />
-            {loadingCreator && <span role="status">Linking title page in the background… <button type="button" className="btn btn-ghost btn-sm" onClick={clearPick}>Cancel link</button></span>}
+            {loadingCreator && <span role="status">Fetching title details… <button type="button" className="btn btn-ghost btn-sm" onClick={clearPick}>Cancel</button></span>}
             {catalogId && (
               <div className="flex gap-3 items-center">
                 <a className="catalog-link" href={`/media/${catalogId}`} target="_blank" rel="noreferrer">View title page ↗</a>

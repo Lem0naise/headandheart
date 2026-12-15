@@ -4456,10 +4456,31 @@ a.world-compare:hover {
   border-radius: .6rem;
 }
 
-.shared-preview img {
-  width: min(9rem, 100%);
-  height: auto;
+.shared-preview-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: .6rem;
   margin-bottom: .55rem;
+}
+
+.shared-preview-info {
+  display: flex;
+  align-items: center;
+  gap: .6rem;
+  min-width: 0;
+}
+
+.shared-preview-info p {
+  margin: 0;
+}
+
+.shared-preview img {
+  width: 3.2rem;
+  height: 4.5rem;
+  object-fit: cover;
+  border-radius: .35rem;
+  flex-shrink: 0;
 }
 
 .recommendation-actions {
