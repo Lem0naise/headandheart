@@ -102,9 +102,10 @@ export const importMediaRows = mutation({
       for (const item of existingDnf) await ctx.db.delete("dnfItems", item._id);
     }
 
-    // Linked items are matched by catalog id only; unlinked (manual/legacy)
-    // items are matched by normalized title + type. This keeps same-title but
-    // differently-verified entries distinct and never merges two verified ids.
+    // Rows with a verified catalog id match only that catalog work, keeping
+    // same-title remakes distinct. Unverified rows (most CSV imports) match
+    // either catalog id or normalized title + type so re-imports still detect
+    // existing catalog-linked entries.
     const libraryByCatalog = new Map<string, (typeof existingLibrary)[number]>();
     const libraryByTitle = new Map<string, (typeof existingLibrary)[number]>();
     const wishlistByCatalog = new Map<string, (typeof existingWishlist)[number]>();
@@ -117,19 +118,19 @@ export const importMediaRows = mutation({
     if (args.mode !== "replace") {
       for (const item of existingLibrary) {
         if (item.catalogId) libraryByCatalog.set(item.catalogId, item);
-        else libraryByTitle.set(`${item.type}|${normalizeTitleKey(item.title)}`, item);
+        libraryByTitle.set(`${item.type}|${normalizeTitleKey(item.title)}`, item);
       }
       for (const item of existingWishlist) {
         if (item.catalogId) wishlistByCatalog.set(item.catalogId, item);
-        else wishlistByTitle.set(`${item.type}|${normalizeTitleKey(item.title)}`, item);
+        wishlistByTitle.set(`${item.type}|${normalizeTitleKey(item.title)}`, item);
       }
       for (const item of existingCurrently) {
         if (item.catalogId) currentlyByCatalog.set(item.catalogId, item);
-        else currentlyByTitle.set(`${item.type}|${normalizeTitleKey(item.title)}`, item);
+        currentlyByTitle.set(`${item.type}|${normalizeTitleKey(item.title)}`, item);
       }
       for (const item of existingDnf) {
         if (item.catalogId) dnfByCatalog.set(item.catalogId, item);
-        else dnfByTitle.set(`${item.type}|${normalizeTitleKey(item.title)}`, item);
+        dnfByTitle.set(`${item.type}|${normalizeTitleKey(item.title)}`, item);
       }
     }
 

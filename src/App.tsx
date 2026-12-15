@@ -6596,10 +6596,14 @@ function ImportModal({
   const existingKeys = useMemo(() => {
     const set = new Set<string>();
     if (!workspace) return set;
-    workspace.library.forEach((i) => set.add(`library|${i.type}|${i.catalogId ?? normalizeTitleKey(i.title)}`));
-    workspace.currently.forEach((i) => set.add(`currently|${i.type}|${i.catalogId ?? normalizeTitleKey(i.title)}`));
-    workspace.wishlist.forEach((i) => set.add(`wishlist|${i.type}|${i.catalogId ?? normalizeTitleKey(i.title)}`));
-    (workspace.dnf ?? []).forEach((i) => set.add(`dnf|${i.type}|${i.catalogId ?? normalizeTitleKey(i.title)}`));
+    const add = (status: AppMode, i: { type: MediaType; title: string; catalogId?: string }) => {
+      set.add(`${status}|${i.type}|title:${normalizeTitleKey(i.title)}`);
+      if (i.catalogId) set.add(`${status}|${i.type}|catalog:${i.catalogId}`);
+    };
+    workspace.library.forEach((i) => add("library", i));
+    workspace.currently.forEach((i) => add("currently", i));
+    workspace.wishlist.forEach((i) => add("wishlist", i));
+    (workspace.dnf ?? []).forEach((i) => add("dnf", i));
     return set;
   }, [workspace]);
 
@@ -6691,14 +6695,15 @@ function ImportModal({
     let intraDupes = 0;
 
     for (const row of activeRows) {
-      const k = `${row.status}|${row.type}|${row.catalogId ?? normalizeTitleKey(row.title)}`;
+      const titleKey = `${row.status}|${row.type}|title:${normalizeTitleKey(row.title)}`;
+      const k = row.catalogId ? `${row.status}|${row.type}|catalog:${row.catalogId}` : titleKey;
       if (seen.has(k)) {
         intraDupes++;
         continue;
       }
       seen.add(k);
       deduped.push(row);
-      if (existingKeys.has(k)) {
+      if (existingKeys.has(k) || existingKeys.has(titleKey)) {
         existingMatches++;
       } else {
         fresh.push(row);
