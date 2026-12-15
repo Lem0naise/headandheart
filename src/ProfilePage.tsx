@@ -48,6 +48,8 @@ interface ProfilePageProps {
   footerContent?: React.ReactNode;
   /** Invoked after saving when the user's handle changed or was cleared. */
   onUsernameChanged?: (nextUsername: string | undefined) => void;
+  /** Optional inline actions (Wishlist, Log, etc.) shown in the entry detail modal. */
+  entryActions?: (entry: MediaEntry) => React.ReactNode;
 }
 
 type ActivitySort =
@@ -147,9 +149,11 @@ function CompactPosterRating({ entry }: { entry: MediaEntry }) {
 function ProfileEntryModal({
   entry,
   onClose,
+  actions,
 }: {
   entry: MediaEntry;
   onClose: () => void;
+  actions?: React.ReactNode;
 }) {
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
@@ -220,14 +224,19 @@ function ProfileEntryModal({
             {entry.notes && (
               <p className="entry-note mt-2">{entry.notes}</p>
             )}
-            {entry.catalogId && (
-              <a
-                href={`/media/${entry.catalogId}`}
-                className="text-sm font-medium mt-1"
-                style={{ color: "var(--color-accent)" }}
-              >
-                View media page <span aria-hidden="true">→</span>
-              </a>
+            {(entry.catalogId || actions) && (
+              <div className="profile-entry-actions">
+                {actions}
+                {entry.catalogId && (
+                  <a
+                    href={`/media/${entry.catalogId}`}
+                    className="text-sm font-medium"
+                    style={{ color: "var(--color-accent)" }}
+                  >
+                    View media page <span aria-hidden="true">→</span>
+                  </a>
+                )}
+              </div>
             )}
           </div>
         </div>
@@ -263,6 +272,7 @@ export default function ProfilePage({
   lockedAction,
   footerContent,
   onUsernameChanged,
+  entryActions,
 }: ProfilePageProps) {
   const generateUploadUrl = useMutation(api.users.generateUploadUrl);
   const updateUserProfile = useMutation(api.users.updateUserProfile);
@@ -1141,6 +1151,7 @@ export default function ProfilePage({
         <ProfileEntryModal
           entry={selectedEntry}
           onClose={() => setSelectedEntry(null)}
+          actions={entryActions?.(selectedEntry)}
         />
       )}
     </div>

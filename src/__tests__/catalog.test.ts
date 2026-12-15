@@ -210,12 +210,11 @@ void test("import backfill reports missing catalogue links and patchImportedMeta
 });
 
 
-void test("manual review access is restricted to allowlisted emails", async (context) => {
-  const old = process.env.MANUAL_REVIEW_EMAILS;
-  process.env.MANUAL_REVIEW_EMAILS = "dev@example.com";
+void test("manual review access is restricted to allowlisted immutable user IDs", async (context) => {
+  const old = process.env.MANUAL_REVIEW_USER_IDS;
   context.after(() => {
-    if (old === undefined) delete process.env.MANUAL_REVIEW_EMAILS;
-    else process.env.MANUAL_REVIEW_EMAILS = old;
+    if (old === undefined) delete process.env.MANUAL_REVIEW_USER_IDS;
+    else process.env.MANUAL_REVIEW_USER_IDS = old;
   });
   const t = convexTest(schema, {
     "./_generated/api.js": () => import("../../convex/_generated/api"),
@@ -225,7 +224,10 @@ void test("manual review access is restricted to allowlisted emails", async (con
     allowed: await ctx.db.insert("users", { email: "dev@example.com" }),
     other: await ctx.db.insert("users", { email: "other@example.com" }),
   }));
+  process.env.MANUAL_REVIEW_USER_IDS = ids.allowed;
   assert.equal((await t.withIdentity({ subject: ids.allowed }).query(api.catalogReview.access, {})).allowed, true);
   assert.equal((await t.withIdentity({ subject: ids.other }).query(api.catalogReview.access, {})).allowed, false);
   assert.equal((await t.query(api.catalogReview.access, {})).allowed, false);
+  process.env.MANUAL_REVIEW_USER_IDS = "";
+  assert.equal((await t.withIdentity({ subject: ids.allowed }).query(api.catalogReview.access, {})).allowed, false);
 });

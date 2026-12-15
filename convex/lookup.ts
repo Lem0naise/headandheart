@@ -956,7 +956,9 @@ export const backfillPlan = internalAction({
   }> => {
     const items = await ctx.runQuery(internal.catalog.backfillCandidates, {}) as BackfillItem[];
     const groups = buildBackfillGroups(items);
-    const ordered = [...groups.values()].sort((a, b) => a.key.localeCompare(b.key));
+    const ordered = [...groups.values()].sort((a, b) =>
+      a.key < b.key ? -1 : a.key > b.key ? 1 : 0
+    );
     const offset = Math.max(0, Math.floor(args.offset));
     const limit = Math.max(1, Math.min(80, Math.floor(args.limit)));
     let page: BackfillGroup[];
@@ -986,7 +988,11 @@ export const backfillPlan = internalAction({
         },
       };
       try {
-        const results = await searchCatalogCandidates(group.type, group.title);
+        const results = await cachedFetch(
+          `review-search:${group.type}:${normalizeCatalogTitle(group.title)}`,
+          10 * 60_000,
+          () => searchCatalogCandidates(group.type, group.title)
+        );
         const exact = uniqueCandidates(results, group.type, group.title);
         if (exact.length === 0) {
           decisions.push({
@@ -1077,6 +1083,7 @@ export const backfillApply = internalAction({
       type: mediaTypeValidator,
       providerId: v.string(),
     })),
+    manualReview: v.optional(v.boolean()),
   },
   handler: async (ctx, args): Promise<{
     key: string;
@@ -1116,31 +1123,37 @@ export const backfillApply = internalAction({
         });
         let catalogId: Id<"catalog">;
         if (existing) {
-          if (!catalogTitleMatches(match.type, group.title, existing.title)) {
+          if (!args.manualReview && !catalogTitleMatches(match.type, group.title, existing.title)) {
             results.push({ key: match.key, linked: 0, skipped: "existing catalog title mismatch" });
             continue;
           }
           catalogId = existing._id;
         } else {
-          const payload = await fetchCatalogPayload(match.type, providerId);
+          const payload = await cachedFetch(
+            `review-details:${match.type}:${providerId}`,
+            10 * 60_000,
+            () => fetchCatalogPayload(match.type, providerId)
+          );
           if (!payload) {
             results.push({ key: match.key, linked: 0, skipped: "provider returned no record" });
             continue;
           }
-          if (!catalogTitleMatches(match.type, group.title, payload.title)) {
+          if (!args.manualReview && !catalogTitleMatches(match.type, group.title, payload.title)) {
             results.push({ key: match.key, linked: 0, skipped: "provider title mismatch" });
             continue;
           }
-          const storedCreators = group.items
-            .map((item) => item.creator)
-            .filter((creator): creator is string => Boolean(creator && creator.trim()));
-          if (
-            payload.creator &&
-            storedCreators.length > 0 &&
-            !storedCreators.some((stored) => creatorsMatch(stored, payload.creator!))
-          ) {
-            results.push({ key: match.key, linked: 0, skipped: "creator mismatch" });
-            continue;
+          if (!args.manualReview) {
+            const storedCreators = group.items
+              .map((item) => item.creator)
+              .filter((creator): creator is string => Boolean(creator && creator.trim()));
+            if (
+              payload.creator &&
+              storedCreators.length > 0 &&
+              !storedCreators.some((stored) => creatorsMatch(stored, payload.creator!))
+            ) {
+              results.push({ key: match.key, linked: 0, skipped: "creator mismatch" });
+              continue;
+            }
           }
           catalogId = await ctx.runMutation(internal.catalog.upsert, payload);
         }

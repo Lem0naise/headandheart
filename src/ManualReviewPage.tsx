@@ -18,6 +18,8 @@ type ReviewDecision = {
   title: string;
   itemCount: number;
   status: "ready" | "needs_review";
+  providerId?: string;
+  providerTitle?: string;
   reason?: string;
   stored?: {
     titles: string[];
@@ -54,22 +56,24 @@ export default function ManualReviewPage() {
   const [linkingKey, setLinkingKey] = useState<string | null>(null);
   const [query, setQuery] = useState("");
   const [typeFilter, setTypeFilter] = useState<"all" | MediaType>("all");
-  const cancelledRef = useRef(false);
-  const startedRef = useRef(false);
+  const scanRunRef = useRef(0);
 
   const scanQueue = useCallback(async () => {
+    const runId = ++scanRunRef.current;
+    setDecisions([]);
+    setScannedCount(0);
     setScanning(true);
     setDoneScanning(false);
     setError(null);
     let afterKey: string | undefined;
     let count = 0;
     try {
-      while (!cancelledRef.current) {
+      while (scanRunRef.current === runId) {
         const res = await scan({
           limit: 20,
           ...(afterKey ? { afterKey } : {}),
         });
-        if (cancelledRef.current) return;
+        if (scanRunRef.current !== runId) return;
         const batch = (res.decisions ?? []) as ReviewDecision[];
         if (batch.length === 0) break;
         setDecisions((prev) => {
@@ -80,22 +84,19 @@ export default function ManualReviewPage() {
         setScannedCount(count);
         afterKey = batch[batch.length - 1]?.key;
       }
-      if (!cancelledRef.current) setDoneScanning(true);
+      if (scanRunRef.current === runId) setDoneScanning(true);
     } catch (err) {
-      if (!cancelledRef.current) setError(errorText(err, "Could not scan the review queue."));
+      if (scanRunRef.current === runId) setError(errorText(err, "Could not scan the review queue."));
     } finally {
-      if (!cancelledRef.current) setScanning(false);
+      if (scanRunRef.current === runId) setScanning(false);
     }
   }, [scan]);
 
   useEffect(() => {
-    if (access?.allowed && !startedRef.current) {
-      startedRef.current = true;
-      cancelledRef.current = false;
-      void scanQueue();
-    }
+    if (!access?.allowed) return;
+    void scanQueue();
     return () => {
-      cancelledRef.current = true;
+      scanRunRef.current += 1;
     };
   }, [access?.allowed, scanQueue]);
 
@@ -154,16 +155,10 @@ export default function ManualReviewPage() {
     return (
       <section className="collection-content manual-review-page page-sheet empty-state">
         <h1 className="text-3xl">Manual review</h1>
-        {access.reason === "unconfigured" ? (
-          <p className="margin-note mt-3">
-            This developer page is locked. Set <code>MANUAL_REVIEW_EMAILS</code> in the Convex
-            environment to a comma-separated list of allowed account emails.
-          </p>
-        ) : access.reason === "signed-out" ? (
-          <p className="margin-note mt-3">Sign in with an authorized developer account to review legacy title links.</p>
-        ) : (
-          <p className="margin-note mt-3">This page is restricted to authorized developer accounts.</p>
-        )}
+        <p className="margin-note mt-3">
+          This developer page is restricted. Sign in with an authorized developer account; access
+          is configured with the <code>MANUAL_REVIEW_USER_IDS</code> Convex environment variable.
+        </p>
       </section>
     );
   }
@@ -193,7 +188,19 @@ export default function ManualReviewPage() {
             <div className="import-progress-bar">
               <div className="progress-fill manual-review-progress-fill" />
             </div>
-            <p className="margin-note mt-1">Searching providers for the remaining unlinked titles…</p>
+            <div className="flex items-center justify-between gap-2 mt-1">
+              <p className="margin-note">Searching providers for the remaining unlinked titles…</p>
+              <button
+                type="button"
+                className="btn btn-danger btn-sm"
+                onClick={() => {
+                  scanRunRef.current += 1;
+                  setScanning(false);
+                }}
+              >
+                Stop scanning
+              </button>
+            </div>
           </div>
         )}
         {error && <p role="alert" className="error-banner mt-3">{error}</p>}
@@ -236,6 +243,17 @@ export default function ManualReviewPage() {
         <div className="manual-review-list mt-4">
           {visible.map((decision) => {
             const typeLabel = TYPE_LABELS[decision.type];
+            const candidates: ReviewCandidate[] =
+              decision.candidates && decision.candidates.length > 0
+                ? decision.candidates
+                : decision.providerId
+                ? [{
+                    title: decision.providerTitle ?? decision.title,
+                    providerId: decision.providerId,
+                    creator: decision.stored?.creators[0],
+                    poster: decision.stored?.posters[0],
+                  }]
+                : [];
             return (
               <article key={decision.key} className="page-sheet manual-review-card">
                 <div className="manual-review-stored">
@@ -249,7 +267,7 @@ export default function ManualReviewPage() {
                     {decision.stored?.posters.length ? (
                       <div className="manual-review-stored-posters">
                         {decision.stored.posters.map((poster) => (
-                          <img key={poster} src={poster} alt="" className="manual-review-poster" />
+                          <img key={poster} src={poster} alt="" className="manual-review-poster" loading="lazy" referrerPolicy="no-referrer" />
                         ))}
                       </div>
                     ) : null}
@@ -262,13 +280,13 @@ export default function ManualReviewPage() {
                   )}
                 </div>
                 <div className="manual-review-candidates">
-                  {(decision.candidates ?? []).length === 0 ? (
+                  {candidates.length === 0 ? (
                     <p className="margin-note">No provider candidates were returned. Search manually or refine the stored title later.</p>
                   ) : (
-                    (decision.candidates ?? []).map((candidate) => (
+                    candidates.map((candidate) => (
                       <div key={`${candidate.providerId ?? candidate.title}`} className="manual-review-candidate">
                         {candidate.poster ? (
-                          <img src={candidate.poster} alt="" className="manual-review-poster" loading="lazy" />
+                          <img src={candidate.poster} alt="" className="manual-review-poster" loading="lazy" referrerPolicy="no-referrer" />
                         ) : (
                           <div className="manual-review-poster manual-review-poster-placeholder" aria-hidden="true">—</div>
                         )}
@@ -283,7 +301,8 @@ export default function ManualReviewPage() {
                         <button
                           type="button"
                           className="btn btn-primary btn-sm"
-                          disabled={!candidate.providerId || linkingKey === decision.key}
+                          aria-label={`Link ${decision.title} to ${candidate.title}`}
+                          disabled={!candidate.providerId || linkingKey !== null}
                           onClick={() => void linkCandidate(decision, candidate)}
                         >
                           {linkingKey === decision.key ? "Linking…" : "Link title page"}

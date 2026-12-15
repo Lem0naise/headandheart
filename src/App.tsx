@@ -710,30 +710,49 @@ function FindTitlePage({ item }: { item: Recommendation }) {
   );
 }
 
-function WishlistAction({ item, listId, workspace }: {
+function WishlistAction({ item, listId, workspace, extraActions }: {
   item: Recommendation;
   listId?: string;
   workspace?: WorkspaceData | null;
+  extraActions?: ReactNode;
 }) {
   const { isAuthenticated, isLoading } = useConvexAuth();
   const save = useMutation(api.lists.saveRecommendation);
+  const addWishlist = useMutation(api.wishlist.addWishlistItem);
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState("");
   const [possible, setPossible] = useState(false);
   const [saved, setSaved] = useState<{status: AppMode; id: string} | null>(null);
   const match = findExistingMediaMatch(workspace, item.title, item.type, "wishlist", item.catalogId);
   const exact = match && item.catalogId && match.catalogId === item.catalogId ? match : null;
-  const current = exact ? { status: exact.status, id: exact._id } : saved;
-  if (isLoading) return <span role="status">Loading…</span>;
+  const current = exact
+    ? { status: exact.status, id: exact._id }
+    : saved ?? (!listId && !item.catalogId && match ? { status: match.status, id: match._id } : null);
+  if (isLoading) {
+    return (
+      <div className="recommendation-actions">
+        <span role="status">Loading…</span>
+        {extraActions}
+      </div>
+    );
+  }
   if (!isAuthenticated) {
     const path = window.location.pathname + (item.membershipId ? `#pick-${item.membershipId}` : "");
-    return <a className="btn btn-ghost btn-sm" href={`/?returnTo=${encodeURIComponent(path)}#auth-card`}>Sign in to save</a>;
+    return (
+      <div className="recommendation-actions">
+        <a className="btn btn-ghost btn-sm" href={`/?returnTo=${encodeURIComponent(path)}#auth-card`}>Sign in to save</a>
+        {extraActions}
+      </div>
+    );
   }
   if (current) {
     return (
-      <a href={journalUrl(current.status, current.id)} className="btn btn-ghost btn-sm">
-        {current.status === "wishlist" ? "In Wishlist ✓" : `View · ${statusLabel(current.status)}`}
-      </a>
+      <div className="recommendation-actions">
+        <a href={journalUrl(current.status, current.id)} className="btn btn-ghost btn-sm">
+          {current.status === "wishlist" ? "In Wishlist ✓" : `View · ${statusLabel(current.status)}`}
+        </a>
+        {extraActions}
+      </div>
     );
   }
   const add = async (allowSeparate = false) => {
@@ -741,16 +760,26 @@ function WishlistAction({ item, listId, workspace }: {
     setBusy(true);
     setMessage("");
     try {
-      const result = await save(listId
-        ? { listId, membershipId: item.membershipId, expectedTitle: item.title, allowSeparate }
-        : { catalogId: item.catalogId, allowSeparate });
-      if (result.status === "ambiguous") {
-        setPossible(true);
+      if (listId) {
+        const result = await save({ listId, membershipId: item.membershipId, expectedTitle: item.title, allowSeparate });
+        if (result.status === "ambiguous") setPossible(true);
+        else setSaved({ status: result.status === "added" ? "wishlist" : result.status, id: result.id });
+      } else if (item.catalogId) {
+        const result = await save({ catalogId: item.catalogId, allowSeparate });
+        if (result.status === "ambiguous") setPossible(true);
+        else setSaved({ status: result.status === "added" ? "wishlist" : result.status, id: result.id });
       } else {
-        setSaved({ status: result.status === "added" ? "wishlist" : result.status, id: result.id });
+        const id = await addWishlist({
+          title: item.title,
+          type: item.type,
+          dateAdded: Date.now(),
+          creator: item.creator,
+          posterUrl: item.posterUrl,
+        });
+        setSaved({ status: "wishlist", id });
       }
     } catch {
-      setMessage("Couldn’t save this title. Check your connection or reopen the list.");
+      setMessage("Couldn’t save this title. Check your connection or try again.");
     } finally {
       setBusy(false);
     }
@@ -768,6 +797,7 @@ function WishlistAction({ item, listId, workspace }: {
         onClick={() => void add(possible)}>
         {busy ? "Saving…" : possible ? "Save separately" : "+ Wishlist"}
       </button>
+      {extraActions}
       {message && <p role="alert" className="text-sm">{message}</p>}
     </div>
   );
@@ -849,10 +879,17 @@ function MediaPage({ id, workspace, onToast }: {
           {page.genres?.length ? <p className="margin-note">{page.genres.join(" · ")}</p> : null}
         </div>
       </div>
-      {!journalEntry && <div className="flex flex-wrap items-center gap-3">
-        <WishlistAction item={item} workspace={workspace} />
-        {workspace && <button className="btn btn-ghost btn-sm" onClick={() => setLogging(true)}>Log this title</button>}
-      </div>}
+      {!journalEntry && (
+        <WishlistAction
+          item={item}
+          workspace={workspace}
+          extraActions={workspace ? (
+            <button type="button" className="btn btn-ghost btn-sm" onClick={() => setLogging(true)}>
+              Log this title
+            </button>
+          ) : undefined}
+        />
+      )}
       {page.globalRating != null && (
         <div className="world-compare">
           <span>{source}</span><strong>{page.globalRating}/5</strong>
@@ -1067,8 +1104,14 @@ function HomeSidebar({
   );
 }
 
-function SharedListPage({ listId, workspace }: { listId: string; workspace?: WorkspaceData | null }) {
+function SharedListPage({ listId, workspace, onToast }: {
+  listId: string;
+  workspace?: WorkspaceData | null;
+  onToast?: (message: string) => void;
+}) {
+
   const [preview, setPreview] = useState<string | null>(null);
+  const [loggingItem, setLoggingItem] = useState<Recommendation | null>(null);
   const list = useQuery(api.lists.getSharedList, { listId });
   useEffect(() => {
     if (list && window.location.hash.startsWith("#pick-")) {
@@ -1125,7 +1168,27 @@ function SharedListPage({ listId, workspace }: { listId: string; workspace?: Wor
                     {content}
                   </button>
                 )}
-                <WishlistAction item={item} listId={listId} workspace={workspace} />
+                <WishlistAction
+                  item={{ ...item, membershipId: item.membershipId }}
+                  listId={listId}
+                  workspace={workspace}
+                  extraActions={workspace ? (
+                    <button
+                      type="button"
+                      className="btn btn-ghost btn-sm"
+                      onClick={() => setLoggingItem({
+                        title: item.title,
+                        type: item.type,
+                        creator: item.creator,
+                        posterUrl: item.posterUrl,
+                        catalogId: item.catalogId,
+                        membershipId: item.membershipId,
+                      })}
+                    >
+                      Log this title
+                    </button>
+                  ) : undefined}
+                />
                 {preview === item.membershipId && (
                   <div className="shared-preview">
                     {item.posterUrl && <img src={item.posterUrl} alt="" referrerPolicy="no-referrer" />}
@@ -1139,6 +1202,15 @@ function SharedListPage({ listId, workspace }: { listId: string; workspace?: Wor
           );
         })}
       </ol>
+      {loggingItem && workspace && (
+        <MediaModal
+          initialPick={loggingItem}
+          workspace={workspace}
+          ratingSystem={workspace.settings.ratingSystem}
+          onClose={() => setLoggingItem(null)}
+          onSuccess={(message) => { if (message) onToast?.(message); }}
+        />
+      )}
     </section>
   );
 }
@@ -1151,6 +1223,7 @@ function UsernameProfileRoute({
   onOpenCompare,
   onSignIn,
   onToast,
+  entryActions,
 }: {
   username: string;
   backLabel: string;
@@ -1159,6 +1232,7 @@ function UsernameProfileRoute({
   onOpenCompare: (handle: string) => void;
   onSignIn: () => void;
   onToast: (msg: string) => void;
+  entryActions?: (entry: MediaEntry) => ReactNode;
 }) {
   const profile = useQuery(api.users.getProfileByUsername, { username });
   const sendFriendRequest = useMutation(api.users.sendFriendRequest);
@@ -1391,6 +1465,7 @@ function UsernameProfileRoute({
             onBack={onBack}
             onToast={onToast}
             onUsernameChanged={profile.isSelf ? onUsernameChanged : undefined}
+            entryActions={entryActions}
           />
         </Suspense>
       </ViewErrorBoundary>
@@ -1608,6 +1683,7 @@ export default function App() {
   const [showAddModal, setShowAddModal] = useState(false);
   const [showImport, setShowImport] = useState(false);
   const [showExport, setShowExport] = useState(false);
+  const [recommendationLogItem, setRecommendationLogItem] = useState<Recommendation | null>(null);
 
   const liveEntries = useQuery(
     api.mediaEntries.getWorkspaceData,
@@ -1737,7 +1813,6 @@ export default function App() {
     cachedWorkspace?.userId === currentUserId;
   const workspace = liveWorkspace ?? (cacheMatchesCurrentUser ? cachedWorkspace : null);
   const ratingSystem: RatingSystem = workspace?.settings.ratingSystem ?? "head_heart";
-
   // Show the persistent authenticated shell if signed in, or while auth resolves with a cached snapshot.
   // First-time logged-out visitors see LandingPage immediately while auth resolves in the background.
   const hasWorkspaceShell =
@@ -1745,6 +1820,27 @@ export default function App() {
     (authLoading && cachedWorkspace !== null && cacheMatchesCurrentUser);
   const showWelcome = !hasWorkspaceShell;
   const isReadOnly = !isAuthenticated;
+  const renderProfileEntryActions = useCallback((entry: MediaEntry): ReactNode => {
+    if (!workspace || isReadOnly) return null;
+    const item: Recommendation = {
+      title: entry.title,
+      type: entry.type,
+      creator: entry.creator,
+      posterUrl: entry.posterUrl,
+      catalogId: entry.catalogId,
+    };
+    return (
+      <WishlistAction
+        item={item}
+        workspace={workspace}
+        extraActions={(
+          <button type="button" className="btn btn-ghost btn-sm" onClick={() => setRecommendationLogItem(item)}>
+            Log this title
+          </button>
+        )}
+      />
+    );
+  }, [workspace, isReadOnly]);
   const myUsername = workspace?.settings.username;
   const isViewingOwnUsernameRoute =
     route.kind === "profile" &&
@@ -1928,7 +2024,7 @@ export default function App() {
           </ViewErrorBoundary>
         ) : route.kind === "list" ? (
           <ViewErrorBoundary>
-            <SharedListPage listId={route.listId} workspace={liveWorkspace} />
+            <SharedListPage listId={route.listId} workspace={liveWorkspace} onToast={setToast} />
           </ViewErrorBoundary>
         ) : route.kind === "media" ? (
           <ViewErrorBoundary>
@@ -1968,6 +2064,7 @@ export default function App() {
             onOpenCompare={(handle) => navigate(`/compare/${encodeURIComponent(handle)}`)}
             onSignIn={navigateToSignIn}
             onToast={(msg) => setToast(msg)}
+            entryActions={renderProfileEntryActions}
           />
         ) : (
           <>
@@ -2097,6 +2194,7 @@ export default function App() {
                           onBack={() => openHomeView("home")}
                           onToast={(msg) => setToast(msg)}
                           onUsernameChanged={replaceWithProfileUrl}
+                          entryActions={renderProfileEntryActions}
                         />
                       ) : (
                         <StatsLoadingSkeleton />
@@ -2195,6 +2293,16 @@ export default function App() {
         <Suspense fallback={null}>
           <ExportModal onClose={() => setShowExport(false)} />
         </Suspense>
+      )}
+
+      {!isReadOnly && recommendationLogItem && workspace && (
+        <MediaModal
+          initialPick={recommendationLogItem}
+          workspace={workspace}
+          ratingSystem={ratingSystem}
+          onClose={() => setRecommendationLogItem(null)}
+          onSuccess={(message) => { if (message) setToast(message); }}
+        />
       )}
 
       {toast && (
@@ -4449,15 +4557,17 @@ function escapeSearchRegExp(raw: string): string {
 }
 
 function HighlightedSearchText({ text, query }: { text: string; query: string }) {
-  const tokens = query
+  const rawTokens = query
     .trim()
     .split(/\s+/)
     .filter(Boolean)
-    .map(escapeSearchRegExp)
     .sort((a, b) => b.length - a.length);
-  if (tokens.length === 0) return <>{text}</>;
-  const pattern = new RegExp(`(${tokens.join("|")})`, "gi");
-  const tokenSet = new Set(tokens.map((token) => token.toLowerCase()));
+  if (rawTokens.length === 0) return <>{text}</>;
+  const pattern = new RegExp(
+    `(${rawTokens.map(escapeSearchRegExp).join("|")})`,
+    "gi"
+  );
+  const tokenSet = new Set(rawTokens.map((token) => token.toLowerCase()));
   const parts = text.split(pattern);
   return (
     <>
@@ -4599,7 +4709,8 @@ function MediaSearchAutocomplete({
         autoFocus={autoFocus}
       />
       {active && (
-        <div className="autocomplete-dropdown" ref={dropdownRef} id={listId} role="listbox">
+        <div className="autocomplete-dropdown" ref={dropdownRef}>
+          <div id={listId} role="listbox">
           {results.map((result, index) => {
             const isLocalCatalogue = Boolean(result.catalogId);
             return (
@@ -4613,6 +4724,7 @@ function MediaSearchAutocomplete({
                   role="option"
                   id={`${listId}-option-${index}`}
                   aria-selected={index === safeActiveIndex}
+                  tabIndex={-1}
                   data-autocomplete-index={index}
                   className="autocomplete-item text-left flex items-center gap-2 flex-1 min-w-0"
                   onMouseDown={e => e.preventDefault()}
@@ -4646,6 +4758,7 @@ function MediaSearchAutocomplete({
               </div>
             );
           })}
+          </div>
           {!local || (needProvider && !remote) ? <p className="p-2 text-sm" role="status">Searching…</p>
             : !remote ? <button type="button" className="autocomplete-item w-full text-left"
               onMouseDown={e => e.preventDefault()}
@@ -6779,6 +6892,7 @@ function ImportModal({
           remaining.push(...targets.slice(i));
           break;
         }
+        if (item.needsCatalog) stillNeedsCatalog = false;
 
         if (results.length > 0) {
           const targetKey = normalizeTitleKey(item.title);
