@@ -7,7 +7,6 @@ import { handleTabListKeyDown } from "./filterNav";
 import type { Id } from "../convex/_generated/dataModel";
 import {
   DEFAULT_PROFILE_VISIBILITY,
-  PROFILE_PRIVACY_OPTIONS,
   PROFILE_SHOWCASE_OPTIONS,
   computeJournalStats,
   filterEntriesByMediaType,
@@ -19,9 +18,7 @@ import {
   type MediaEntry,
   type MediaType,
   type MediaTypeFilter,
-  type ProfilePrivacy,
   type ProfileShowcaseMode,
-  type ProfileVisibility,
   type UserSettings,
 } from "./types";
 import {
@@ -280,8 +277,6 @@ export default function ProfilePage({
   const updateUserProfile = useMutation(api.users.updateUserProfile);
   const updateUserSettings = useMutation(api.users.updateUserSettings);
 
-  const initialVisibility: ProfileVisibility =
-    settings.profileVisibility ?? DEFAULT_PROFILE_VISIBILITY;
   const savedShowcase: ProfileShowcaseMode = settings.profileShowcase ?? "all";
 
   const [editing, setEditing] = useState(false);
@@ -301,7 +296,6 @@ export default function ProfilePage({
   // taken username) doesn't upload the same avatar again on retry.
   const uploadedAvatarRef = useRef<{ blob: Blob; storageId: Id<"_storage"> } | null>(null);
   const [clearAvatar, setClearAvatar] = useState(false);
-  const [visibility, setVisibility] = useState<ProfileVisibility>(initialVisibility);
   const [editShowcase, setEditShowcase] = useState<ProfileShowcaseMode>(savedShowcase);
   const [optimisticShowcase, setOptimisticShowcase] = useState<{
     mode: ProfileShowcaseMode;
@@ -310,9 +304,7 @@ export default function ProfilePage({
   const [savingShowcase, setSavingShowcase] = useState(false);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [privacy, setPrivacy] = useState<ProfilePrivacy>(settings.profilePrivacy ?? "friends");
-  const [discoverable, setDiscoverable] = useState(settings.discoverable ?? false);
-  const [shareNotes, setShareNotes] = useState(settings.shareNotes ?? false);
+
 
   const cleanedUsername = username.trim().toLowerCase().replace(/^@+/, "");
   const [debouncedUsername, setDebouncedUsername] = useState(cleanedUsername);
@@ -505,10 +497,6 @@ export default function ProfilePage({
         avatarStorageId,
         clearAvatar: clearAvatar && !avatarStorageId ? true : undefined,
         profileShowcase: editShowcase,
-        profileVisibility: visibility,
-        profilePrivacy: privacy,
-        discoverable,
-        shareNotes,
       });
 
       setPendingBlob(null);
@@ -538,18 +526,12 @@ export default function ProfilePage({
     setAvatarPreview(settings.avatarUrl);
     setPendingBlob(null);
     setClearAvatar(false);
-    setVisibility(settings.profileVisibility ?? DEFAULT_PROFILE_VISIBILITY);
-    setPrivacy(settings.profilePrivacy ?? "friends");
-    setDiscoverable(settings.discoverable ?? false);
-    setShareNotes(settings.shareNotes ?? false);
     setEditShowcase(settings.profileShowcase ?? "all");
     setError(null);
     setEditing(true);
   };
 
-  const activeVisibility = isEditing
-    ? visibility
-    : (settings.profileVisibility ?? DEFAULT_PROFILE_VISIBILITY);
+  const activeVisibility = settings.profileVisibility ?? DEFAULT_PROFILE_VISIBILITY;
 
   const computeInitials = (name: string) =>
     (name.trim() || "?")
@@ -817,10 +799,10 @@ export default function ProfilePage({
             </div>
 
             <div>
-              <label className="block text-xs opacity-75 mb-1">Top 5 showcase</label>
+              <label className="block text-xs opacity-75 mb-1">Showcase section</label>
               <select
                 className="select w-full"
-                aria-label="Top 5 showcase mode"
+                aria-label="Showcase section"
                 value={editShowcase}
                 onChange={(e) => setEditShowcase(e.target.value as ProfileShowcaseMode)}
               >
@@ -832,96 +814,9 @@ export default function ProfilePage({
               </select>
             </div>
 
-            <div>
-              <label className="block text-xs opacity-75 mb-2">Show on profile</label>
-              <div className="profile-toggle-grid">
-                <label className="profile-toggle-item">
-                  <span>Top 5 showcase</span>
-                  <input
-                    type="checkbox"
-                    checked={visibility.showTopMovies}
-                    onChange={(e) =>
-                      setVisibility((v) => ({ ...v, showTopMovies: e.target.checked }))
-                    }
-                  />
-                </label>
-                <label className="profile-toggle-item">
-                  <span>Journal stats</span>
-                  <input
-                    type="checkbox"
-                    checked={visibility.showJournalStats}
-                    onChange={(e) =>
-                      setVisibility((v) => ({ ...v, showJournalStats: e.target.checked }))
-                    }
-                  />
-                </label>
-                <label className="profile-toggle-item">
-                  <span>Contribution graph</span>
-                  <input
-                    type="checkbox"
-                    checked={visibility.showContributionGraph}
-                    onChange={(e) =>
-                      setVisibility((v) => ({ ...v, showContributionGraph: e.target.checked }))
-                    }
-                  />
-                </label>
-                <label className="profile-toggle-item">
-                  <span>Heatmap</span>
-                  <input
-                    type="checkbox"
-                    checked={visibility.showHeatmapAndScatter}
-                    onChange={(e) =>
-                      setVisibility((v) => ({ ...v, showHeatmapAndScatter: e.target.checked }))
-                    }
-                  />
-                </label>
-              </div>
-            </div>
-
-            <div>
-              <label className="block text-xs opacity-75 mb-2">Privacy</label>
-              <div className="profile-toggle-grid">
-                <label className="profile-toggle-item">
-                  <span>Who can see my journal</span>
-                  <select
-                    className="select"
-                    aria-label="Who can see my journal"
-                    value={privacy}
-                    onChange={(e) => setPrivacy(e.target.value as ProfilePrivacy)}
-                  >
-                    {PROFILE_PRIVACY_OPTIONS.map((opt) => (
-                      <option key={opt.value} value={opt.value}>
-                        {opt.label}
-                      </option>
-                    ))}
-                  </select>
-                </label>
-                <label className="profile-toggle-item">
-                  <span>Let people find me by name</span>
-                  <input
-                    type="checkbox"
-                    checked={discoverable}
-                    onChange={(e) => setDiscoverable(e.target.checked)}
-                  />
-                </label>
-                <label className="profile-toggle-item">
-                  <span>Show my notes to viewers</span>
-                  <input
-                    type="checkbox"
-                    checked={shareNotes}
-                    onChange={(e) => setShareNotes(e.target.checked)}
-                  />
-                </label>
-              </div>
-              <p className="text-xs opacity-60 mt-1.5">
-                Anyone with your @username can see your name, bio and photo.
-                Each list has its own visibility setting, even when your journal is private.
-              </p>
-            </div>
-
             {error && <div className="error-banner">{error}</div>}
 
-            <div className="flex justify-end gap-2">
+            <div className="flex justify-end gap-2 profile-edit-actions">
               {settings.displayName && (
                 <button
                   type="button"

@@ -2164,6 +2164,7 @@ export default function App() {
                 ) : (
                   <SettingsPage
                     ratingSystem={ratingSystem}
+                    settings={workspace.settings}
                     theme={theme}
                     onThemeToggle={toggleTheme}
                     colorTheme={colorTheme}
@@ -6378,6 +6379,7 @@ function CompleteModal({
 
 function SettingsPage({
   ratingSystem,
+  settings,
   theme,
   onThemeToggle,
   colorTheme,
@@ -6387,6 +6389,7 @@ function SettingsPage({
   onToast,
 }: {
   ratingSystem: RatingSystem;
+  settings: UserSettings;
   theme: Theme;
   onThemeToggle: () => void;
   colorTheme: ColorThemeId;
@@ -6396,8 +6399,38 @@ function SettingsPage({
   onToast: (msg: string) => void;
 }) {
   const updateUserSettings = useMutation(api.users.updateUserSettings);
+  const updateUserProfile = useMutation(api.users.updateUserProfile);
   const [saving, setSaving] = useState(false);
   const [savingTheme, setSavingTheme] = useState(false);
+  const [savingPrivacy, setSavingPrivacy] = useState(false);
+  const [privacy, setPrivacy] = useState(settings.profilePrivacy ?? "friends");
+  const [privacyVisibility, setPrivacyVisibility] = useState(
+    settings.profileVisibility ?? {
+      showTopMovies: true, showJournalStats: true, showContributionGraph: true, showHeatmapAndScatter: true,
+    }
+  );
+  const [discoverable, setDiscoverable] = useState(settings.discoverable ?? false);
+  const [shareNotes, setShareNotes] = useState(settings.shareNotes ?? false);
+
+  const handleSavePrivacy = async () => {
+    if (savingPrivacy) return;
+    setSavingPrivacy(true);
+    try {
+      await updateUserProfile({
+        displayName: settings.displayName?.trim() || "Journaler",
+        profilePrivacy: privacy,
+        profileVisibility: privacyVisibility,
+        discoverable,
+        shareNotes,
+      });
+      onToast("Privacy settings updated.");
+    } catch (error) {
+      console.error("Failed to update privacy:", error);
+      onToast("Failed to update privacy settings.");
+    } finally {
+      setSavingPrivacy(false);
+    }
+  };
 
   const handlePickSystem = async (next: RatingSystem) => {
     if (next === ratingSystem || saving) return;
@@ -6485,6 +6518,59 @@ function SettingsPage({
                 <span>{opt.label}</span>
               </button>
             ))}
+          </div>
+        </div>
+        <div>
+          <h2 className="text-xl mb-1">Profile &amp; privacy</h2>
+          <p className="text-sm opacity-75 mb-3">
+            Control who can see your journal and which profile sections are visible.
+          </p>
+          <div className="profile-toggle-grid">
+            <label className="profile-toggle-item">
+              <span>Who can see my journal</span>
+              <select
+                className="select"
+                aria-label="Who can see my journal"
+                value={privacy}
+                onChange={(e) => setPrivacy(e.target.value as typeof privacy)}
+              >
+                {PROFILE_PRIVACY_OPTIONS.map((opt) => (
+                  <option key={opt.value} value={opt.value}>{opt.label}</option>
+                ))}
+              </select>
+            </label>
+            <label className="profile-toggle-item">
+              <span>Let people find me by name</span>
+              <input type="checkbox" checked={discoverable} onChange={(e) => setDiscoverable(e.target.checked)} />
+            </label>
+            <label className="profile-toggle-item">
+              <span>Show my notes to viewers</span>
+              <input type="checkbox" checked={shareNotes} onChange={(e) => setShareNotes(e.target.checked)} />
+            </label>
+          </div>
+          <div className="profile-toggle-grid mt-2">
+            {([
+              ["showTopMovies", "Show top favourites"],
+              ["showJournalStats", "Show journal stats"],
+              ["showContributionGraph", "Show contribution graph"],
+              ["showHeatmapAndScatter", "Show heatmap"],
+            ] as const).map(([key, label]) => (
+              <label key={key} className="profile-toggle-item">
+                <span>{label}</span>
+                <input
+                  type="checkbox"
+                  checked={privacyVisibility[key]}
+                  onChange={(e) =>
+                    setPrivacyVisibility((current) => ({ ...current, [key]: e.target.checked }))
+                  }
+                />
+              </label>
+            ))}
+          </div>
+          <div className="flex justify-end mt-3">
+            <button type="button" className="btn btn-primary btn-sm" disabled={savingPrivacy} onClick={() => void handleSavePrivacy()}>
+              {savingPrivacy ? "Saving…" : "Save privacy settings"}
+            </button>
           </div>
         </div>
         <div className="settings-row">
