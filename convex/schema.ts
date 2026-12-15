@@ -112,6 +112,8 @@ export default defineSchema({
     })
         .index("by_requester", ["requesterId"])
         .index("by_addressee", ["addresseeId"])
+        .index("by_requester_and_status", ["requesterId", "status"])
+        .index("by_addressee_and_status", ["addresseeId", "status"])
         .index("by_pair", ["requesterId", "addresseeId"]),
 
     // Media entries for finished movies, books, TV shows, video games, board games

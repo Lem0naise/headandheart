@@ -35,6 +35,8 @@ import {
   type WorkspaceData,
 } from "../types";
 import { parseCsvImport } from "../importers";
+import { parseHomeState, parseRoutePath, serializeHomeState } from "../urlState";
+import { validateMediaFields } from "../../convex/validation";
 import type { Id } from "../../convex/_generated/dataModel";
 
 function makeEntry(overrides: Partial<MediaEntry> = {}): MediaEntry {
@@ -1042,5 +1044,74 @@ describe("getProfileByUsername privacy boundaries (projectProfileByUsername)", (
     assert.equal(selfView.library[0].notes, "PRIVATE JOURNAL NOTE");
     assert.equal(selfView.library[0].relogs?.[0].notes, "PRIVATE RELOG NOTE");
     assert.equal(selfView.settings.profilePrivacy, "private");
+  });
+});
+
+describe("URL state syncing (src/urlState)", () => {
+  it("parses valid home filters and drops invalid/malicious values safely", () => {
+    const parsed = parseHomeState(
+      "?status=currently&type=book&tag=%23cozy&q=left%20hand&sort=alphaAZ&weight=72&item=wishlist%3Aabc123&view=stats&year=2025"
+    );
+    assert.equal(parsed.statusFilter, "currently");
+    assert.equal(parsed.typeFilter, "book");
+    assert.equal(parsed.tagFilter, "cozy");
+    assert.equal(parsed.searchQuery, "left hand");
+    assert.equal(parsed.sortOption, "alphaAZ");
+    assert.equal(parsed.headWeight, 72);
+    assert.deepEqual(parsed.inspectingKey, { id: "abc123", status: "wishlist" });
+    assert.equal(parsed.view, "stats");
+    assert.equal(parsed.wrappedYear, 2025);
+
+    const bad = parseHomeState(
+      "?status=evil&type=<script>&tag=&sort=drop&weight=9999&item=library%3A%3Cscript%3E&view=unknown&year=99999"
+    );
+    assert.equal(bad.statusFilter, "all");
+    assert.equal(bad.typeFilter, "all");
+    assert.equal(bad.tagFilter, null);
+    assert.equal(bad.sortOption, "dateNewest");
+    assert.equal(bad.headWeight, 50);
+    assert.equal(bad.inspectingKey, null);
+    assert.equal(bad.view, "home");
+    assert.equal(bad.wrappedYear, undefined);
+  });
+
+  it("round-trips serialized state and omits defaults", () => {
+    assert.equal(serializeHomeState({ ...parseHomeState("") }), "/");
+    const state = parseHomeState("?status=dnf&tag=cozy&q=test&view=lists");
+    const url = serializeHomeState(state);
+    assert.ok(url.startsWith("/?"));
+    const roundTrip = parseHomeState(url.slice(url.indexOf("?")));
+    assert.equal(roundTrip.statusFilter, "dnf");
+    assert.equal(roundTrip.tagFilter, "cozy");
+    assert.equal(roundTrip.searchQuery, "test");
+    assert.equal(roundTrip.view, "lists");
+    assert.equal(serializeHomeState(roundTrip, "auth-card").endsWith("#auth-card"), true);
+  });
+
+  it("parses public routes and safely handles malformed profile encoding", () => {
+    assert.deepEqual(parseRoutePath("/about"), { kind: "about" });
+    assert.deepEqual(parseRoutePath("/import/"), { kind: "import" });
+    assert.deepEqual(parseRoutePath("/u/@Some_Handle"), { kind: "profile", username: "Some_Handle" });
+    assert.deepEqual(parseRoutePath("/u/%E0%A4%A"), { kind: "profile", username: "%E0%A4%A" });
+    assert.deepEqual(parseRoutePath("/unknown"), { kind: "home" });
+  });
+});
+
+describe("Server-side media input bounds (convex/validation)", () => {
+  it("accepts normal values and rejects oversized text or unsafe poster URLs", () => {
+    assert.doesNotThrow(() =>
+      validateMediaFields({
+        title: "Dune",
+        creator: "Denis Villeneuve",
+        notes: "Great",
+        posterUrl: "https://image.tmdb.org/t/p/w300/test.jpg",
+        tags: ["sci-fi"],
+      })
+    );
+    assert.throws(() => validateMediaFields({ title: "x".repeat(301) }), /Title/);
+    assert.throws(() => validateMediaFields({ notes: "x".repeat(10_001) }), /Notes/);
+    assert.throws(() => validateMediaFields({ posterUrl: "javascript:alert(1)" }), /poster|Poster|http/i);
+    assert.throws(() => validateMediaFields({ posterUrl: "not a url" }), /Poster URL/);
+    assert.throws(() => validateMediaFields({ tags: Array(21).fill("tag") }), /tags/);
   });
 });

@@ -50,7 +50,9 @@ convex/
 ## Data and behavior invariants
 
 - Convex keeps the three statuses in separate tables (`mediaEntries`, `currentlyItems`, `wishlistItems`) plus `userSettings`.
-- `api.mediaEntries.getWorkspaceData` loads all three collections + settings in a single query; the frontend caches this as a stale-while-revalidate snapshot in `localStorage` (`headandheart_workspace_v3`) for instant cold starts.
+- `api.mediaEntries.getWorkspaceData` loads the four journal collections while `api.users.getUserSettings` loads settings/avatar separately; the frontend combines them and caches a stale-while-revalidate snapshot in `localStorage` (`headandheart_workspace_v4`, written asynchronously).
+- Home UI state (view, filters, search, sort, weight, selected item) is synced to validated URL query params via `src/urlState.ts`; use `history.pushState` for meaningful navigation and `replaceState` for transient input.
+- External lookup actions in `convex/lookup.ts` require auth, are per-instance rate limited, cached/coalesced, and support `TMDB_READ_ACCESS_TOKEN` (Bearer header) ahead of the legacy query-string `TMDB_API_KEY`.
 - Keep a single persistent `<Content>` tree across `authLoading` transitions so browser tab switches or Convex reconnects never unmount modals or reset state.
 - All Convex functions authorize with `getAuthUserId(ctx)`. All `ctx.db.get`, `patch`, and `delete` calls require an explicit table name as the first argument.
 - Never hand-edit `convex/_generated/`; regenerate it with `npx convex codegen` after schema or Convex API changes.

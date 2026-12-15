@@ -19,6 +19,7 @@ import {
   useCallback,
   useDeferredValue,
   lazy,
+  memo,
   Suspense,
   type JSX,
   type ReactNode,
@@ -43,20 +44,25 @@ import {
   type StatusFilter,
   type RatingSystem,
   type UnifiedMedia,
+  type UserSettings,
   type WorkspaceData,
 } from "./types";
-import {
-  normalizeTitleKey,
-  parseCsvImport,
-  parseImportFile,
-  summarizeRows,
-  type GenericImportOptions,
-  type ImportedRow,
-  type ParseResult,
+import type {
+  GenericImportOptions,
+  ImportedRow,
+  ParseResult,
 } from "./importers";
+import {
+  parseHomeState,
+  parseRoutePath,
+  serializeHomeState,
+  type AppRoute,
+  type AppView as View,
+  type HomeUiState,
+  type InspectingKey,
+} from "./urlState";
 
-import LandingPage from "./LandingPage";
-
+const LandingPage = lazy(() => import("./LandingPage"));
 const StatsView = lazy(() => import("./Stats"));
 const WrappedView = lazy(() => import("./WrappedView"));
 const ListsPage = lazy(() => import("./ListsPage"));
@@ -65,36 +71,6 @@ const FriendsPage = lazy(() => import("./FriendsPage"));
 const ExportModal = lazy(() => import("./ExportModal"));
 const AboutPage = lazy(() => import("./AboutPage"));
 const ImportGuidePage = lazy(() => import("./ImportGuidePage"));
-
-type AppRoute =
-  | { kind: "home" }
-  | { kind: "about" }
-  | { kind: "import" }
-  | { kind: "profile"; username: string };
-
-function parseRoutePath(pathname: string): AppRoute {
-  const trimmed = pathname.replace(/\/+$/, "") || "/";
-  if (trimmed === "/about") return { kind: "about" };
-  if (trimmed === "/import") return { kind: "import" };
-  const profileMatch = /^\/u\/([^/]+)$/.exec(trimmed);
-  if (profileMatch) {
-    let decoded = profileMatch[1];
-    try {
-      decoded = decodeURIComponent(decoded);
-    } catch {
-      /* keep raw segment if malformed percent-encoding */
-    }
-    const handle = decoded.trim().replace(/^@+/, "");
-    if (handle) {
-      return { kind: "profile", username: handle };
-    }
-  }
-  return { kind: "home" };
-}
-
-function readRoutePath(): AppRoute {
-  return parseRoutePath(window.location.pathname);
-}
 
 function scrollToElementById(id: string, attempts = 8) {
   const el = document.getElementById(id);
@@ -107,7 +83,8 @@ function scrollToElementById(id: string, attempts = 8) {
   }
 }
 
-const WORKSPACE_CACHE_KEY = "headandheart_workspace_v3";
+const WORKSPACE_CACHE_KEY = "headandheart_workspace_v4";
+const LEGACY_WORKSPACE_CACHE_KEY = "headandheart_workspace_v3";
 const PENDING_RATING_SYSTEM_KEY = "headandheart_pending_rating_system";
 const PENDING_PROFILE_KEY = "headandheart_pending_profile";
 const COLOR_THEME_STORAGE_KEY = "headandheart_color_theme";
@@ -118,31 +95,114 @@ const LEGACY_CACHE_KEYS = [
   "headandheart_cache_owner_v1",
 ];
 
+let cacheWriteTimer: number | undefined;
+let pendingCacheValue: WorkspaceData | null = null;
+
+function isValidWorkspaceData(value: unknown): value is WorkspaceData {
+  if (!value || typeof value !== "object") return false;
+  const data = value as Partial<WorkspaceData>;
+  return (
+    typeof data.userId === "string" &&
+    Array.isArray(data.library) &&
+    Array.isArray(data.currently) &&
+    Array.isArray(data.wishlist) &&
+    (data.dnf === undefined || Array.isArray(data.dnf)) &&
+    Boolean(data.settings) &&
+    typeof data.settings === "object"
+  );
+}
+
 function getCachedWorkspace(): WorkspaceData | null {
   try {
     const raw = localStorage.getItem(WORKSPACE_CACHE_KEY);
     if (!raw) return null;
-    const parsed = JSON.parse(raw) as WorkspaceData;
-    if (!parsed || !Array.isArray(parsed.library)) return null;
+    const parsed: unknown = JSON.parse(raw);
+    if (!isValidWorkspaceData(parsed)) {
+      localStorage.removeItem(WORKSPACE_CACHE_KEY);
+      return null;
+    }
     return parsed;
   } catch {
     return null;
   }
 }
 
-function setCachedWorkspace(data: WorkspaceData) {
+function writeCachedWorkspaceNow() {
+  if (!pendingCacheValue) return;
+  const value = pendingCacheValue;
+  pendingCacheValue = null;
   try {
-    localStorage.setItem(WORKSPACE_CACHE_KEY, JSON.stringify(data));
+    localStorage.setItem(WORKSPACE_CACHE_KEY, JSON.stringify(value));
   } catch {
     /* ignore storage quota errors */
   }
 }
 
+function scheduleCachedWorkspaceWrite(data: WorkspaceData) {
+  pendingCacheValue = data;
+  if (cacheWriteTimer !== undefined) {
+    window.clearTimeout(cacheWriteTimer);
+  }
+  cacheWriteTimer = window.setTimeout(() => {
+    cacheWriteTimer = undefined;
+    if ("requestIdleCallback" in window) {
+      window.requestIdleCallback(() => writeCachedWorkspaceNow(), { timeout: 1000 });
+    } else {
+      writeCachedWorkspaceNow();
+    }
+  }, 150);
+}
+
+function clearWorkspaceCache() {
+  if (cacheWriteTimer !== undefined) {
+    window.clearTimeout(cacheWriteTimer);
+    cacheWriteTimer = undefined;
+  }
+  pendingCacheValue = null;
+  try {
+    localStorage.removeItem(WORKSPACE_CACHE_KEY);
+    localStorage.removeItem(LEGACY_WORKSPACE_CACHE_KEY);
+  } catch {
+    /* ignore */
+  }
+}
+
+function readPendingProfile(): { displayName?: string; bio?: string; avatarDataUrl?: string } | null {
+  try {
+    const raw = sessionStorage.getItem(PENDING_PROFILE_KEY);
+    if (!raw) return null;
+    return JSON.parse(raw) as { displayName?: string; bio?: string; avatarDataUrl?: string };
+  } catch {
+    return null;
+  }
+}
+
+function writePendingProfile(value: { displayName?: string; bio?: string; avatarDataUrl?: string }) {
+  try {
+    if (value.avatarDataUrl) {
+      sessionStorage.setItem(PENDING_PROFILE_KEY, JSON.stringify(value));
+    } else {
+      sessionStorage.setItem(PENDING_PROFILE_KEY, JSON.stringify(value));
+    }
+  } catch {
+    /* ignore */
+  }
+}
+
+function clearPendingProfile() {
+  try {
+    sessionStorage.removeItem(PENDING_PROFILE_KEY);
+    localStorage.removeItem(PENDING_PROFILE_KEY);
+  } catch {
+    /* ignore */
+  }
+}
+
 function clearAllCaches() {
+  clearWorkspaceCache();
+  clearPendingProfile();
   [
-    WORKSPACE_CACHE_KEY,
     PENDING_RATING_SYSTEM_KEY,
-    PENDING_PROFILE_KEY,
     COLOR_THEME_STORAGE_KEY,
     ...LEGACY_CACHE_KEYS,
   ].forEach((k) => {
@@ -344,6 +404,8 @@ const MEDIA_TYPES: { value: MediaType; label: string; icon: JSX.Element }[] = [
   { value: "boardgame", label: "Board", icon: Icons.dice },
 ];
 
+const MEDIA_TYPE_MAP = new Map(MEDIA_TYPES.map((item) => [item.value, item] as const));
+
 const RATING_SYSTEM_OPTIONS: {
   value: RatingSystem;
   label: string;
@@ -382,7 +444,6 @@ const RATING_SYSTEM_OPTIONS: {
   },
 ];
 
-type View = "home" | "stats" | "wrapped" | "lists" | "profile" | "friends";
 type Theme = "light" | "dark";
 
 function creatorPlaceholder(type: MediaType): string {
@@ -842,66 +903,178 @@ function UsernameProfileRoute({
 
 export default function App() {
   const { isLoading: authLoading, isAuthenticated } = useConvexAuth();
-  const [route, setRoute] = useState<AppRoute>(() => readRoutePath());
-  const [view, setView] = useState<View>("home");
+  const [route, setRoute] = useState<AppRoute>(() => parseRoutePath(window.location.pathname));
+  const [home, setHomeState] = useState<HomeUiState>(() => parseHomeState(window.location.search));
+  const homeRef = useRef(home);
+  const routeRef = useRef(route);
+  useEffect(() => {
+    homeRef.current = home;
+  }, [home]);
+  useEffect(() => {
+    routeRef.current = route;
+  }, [route]);
   const [profileBackView, setProfileBackView] = useState<View | null>(null);
-  const [wrappedYear, setWrappedYear] = useState<number | undefined>(undefined);
-  const [inspectingKey, setInspectingKey] = useState<{ id: string; status: AppMode } | null>(null);
-  const [statusFilter, setStatusFilter] = useState<StatusFilter>("all");
-  const [searchQuery, setSearchQuery] = useState("");
   const [theme, toggleTheme] = useTheme();
+  const searchFocusRef = useRef<(() => void) | null>(null);
+
+  const {
+    view,
+    statusFilter,
+    typeFilter,
+    tagFilter,
+    searchQuery,
+    sortOption,
+    headWeight,
+    inspectingKey,
+    wrappedYear,
+  } = home;
   const deferredSearchQuery = useDeferredValue(searchQuery);
 
-  const navigate = useCallback((path: RoutePath, hash?: string) => {
-    const cleanHash = hash ? hash.replace(/^#/, "") : "";
-    const targetUrl = cleanHash ? `${path}#${cleanHash}` : path;
-    const normalizedCurrent = window.location.pathname.replace(/\/+$/, "") || "/";
-    const normalizedTarget = path.replace(/\/+$/, "") || "/";
-    const currentHash = window.location.hash.replace(/^#/, "");
-    if (normalizedCurrent !== normalizedTarget || currentHash !== cleanHash) {
-      window.history.pushState({}, "", targetUrl);
-    }
-    const nextRoute = parseRoutePath(path);
-    setRoute(nextRoute);
-    if (nextRoute.kind !== "profile") {
-      setProfileBackView(null);
-    }
-    if (nextRoute.kind === "home") setView("home");
-    if (cleanHash) {
-      window.requestAnimationFrame(() => scrollToElementById(cleanHash));
-    } else {
-      window.scrollTo({ top: 0, behavior: "instant" });
-    }
-  }, []);
+  const writeHomeUrl = useCallback(
+    (state: HomeUiState, mode: "push" | "replace" = "push", hash?: string) => {
+      const url = serializeHomeState(state, hash);
+      const current = `${window.location.pathname}${window.location.search}${window.location.hash}`;
+      if (url !== current) {
+        window.history[mode === "push" ? "pushState" : "replaceState"]({}, "", url);
+      }
+    },
+    []
+  );
+
+  const updateHome = useCallback(
+    (
+      patch: Partial<HomeUiState> | ((prev: HomeUiState) => Partial<HomeUiState>),
+      mode: "push" | "replace" = "push"
+    ) => {
+      const prev = homeRef.current;
+      const partial = typeof patch === "function" ? patch(prev) : patch;
+      const next = { ...prev, ...partial };
+      homeRef.current = next;
+      setHomeState(next);
+      if (routeRef.current.kind !== "home") {
+        const nextRoute: AppRoute = { kind: "home" };
+        routeRef.current = nextRoute;
+        setRoute(nextRoute);
+      }
+      writeHomeUrl(next, mode);
+    },
+    [writeHomeUrl]
+  );
+
+  const navigate = useCallback(
+    (path: RoutePath, hash?: string) => {
+      const cleanHash = hash ? hash.replace(/^#/, "") : "";
+      const nextRoute = parseRoutePath(path);
+      let targetBase: string = path;
+      if (nextRoute.kind === "home") {
+        const nextHome = { ...homeRef.current, view: "home" as const };
+        homeRef.current = nextHome;
+        setHomeState(nextHome);
+        targetBase = serializeHomeState(nextHome);
+      }
+      const targetUrl = cleanHash ? `${targetBase}#${cleanHash}` : targetBase;
+      const current = `${window.location.pathname}${window.location.search}${window.location.hash}`;
+      if (current !== targetUrl) {
+        window.history.pushState({}, "", targetUrl);
+      }
+      routeRef.current = nextRoute;
+      setRoute(nextRoute);
+      if (nextRoute.kind !== "profile") {
+        setProfileBackView(null);
+      }
+      if (cleanHash) {
+        window.requestAnimationFrame(() => scrollToElementById(cleanHash));
+      } else {
+        window.scrollTo({ top: 0, behavior: "instant" });
+      }
+    },
+    []
+  );
 
   const navigateToSignIn = useCallback(() => {
     navigate("/", "auth-card");
   }, [navigate]);
 
   useEffect(() => {
-    const onPopState = () => setRoute(readRoutePath());
-    window.addEventListener("popstate", onPopState);
-    return () => window.removeEventListener("popstate", onPopState);
+    const syncFromLocation = () => {
+      const nextRoute = parseRoutePath(window.location.pathname);
+      routeRef.current = nextRoute;
+      setRoute(nextRoute);
+      if (nextRoute.kind === "home") {
+        const parsed = parseHomeState(window.location.search);
+        homeRef.current = parsed;
+        setHomeState(parsed);
+      }
+      const hash = window.location.hash.replace(/^#/, "");
+      if (hash) {
+        scrollToElementById(hash);
+      }
+    };
+    window.addEventListener("popstate", syncFromLocation);
+    window.addEventListener("hashchange", syncFromLocation);
+    return () => {
+      window.removeEventListener("popstate", syncFromLocation);
+      window.removeEventListener("hashchange", syncFromLocation);
+    };
   }, []);
 
   useEffect(() => {
+    if (home.inspectingKey) return;
     const initialHash = window.location.hash.replace(/^#/, "");
     if (initialHash) {
       scrollToElementById(initialHash);
     }
-  }, [route]);
+  }, [route, home.inspectingKey]);
 
   useEffect(() => {
+    let title = "Head & Heart — Pocket Media Journal for Movies, Books, TV & Games";
+    let canonicalPath = "/";
     if (route.kind === "about") {
-      document.title = "About Head & Heart — 2D Rating System & Cross-Media Journal";
+      title = "About Head & Heart — 2D Rating System & Cross-Media Journal";
+      canonicalPath = "/about";
     } else if (route.kind === "import") {
-      document.title = "Import from Letterboxd, Goodreads, StoryGraph, IMDb & BGG — Head & Heart";
+      title = "Import from Letterboxd, Goodreads, StoryGraph, IMDb & BGG — Head & Heart";
+      canonicalPath = "/import";
     } else if (route.kind === "profile") {
-      document.title = `@${route.username.toLowerCase()} — Head & Heart`;
-    } else {
-      document.title = "Head & Heart — Pocket Media Journal for Movies, Books, TV & Games";
+      const handle = route.username.toLowerCase();
+      title = `@${handle} — Head & Heart`;
+      canonicalPath = `/u/${encodeURIComponent(handle)}`;
     }
-  }, [route]);
+    document.title = title;
+
+    let canonical = document.querySelector<HTMLLinkElement>('link[rel="canonical"]');
+    if (!canonical) {
+      canonical = document.createElement("link");
+      canonical.rel = "canonical";
+      document.head.appendChild(canonical);
+    }
+    canonical.href = `https://headandheart.app${canonicalPath}`;
+
+    let robots = document.querySelector<HTMLMetaElement>('meta[name="robots"]');
+    const hasFilterState =
+      route.kind === "home" &&
+      Boolean(
+        statusFilter !== "all" ||
+          typeFilter !== "all" ||
+          tagFilter ||
+          searchQuery ||
+          sortOption !== "dateNewest" ||
+          headWeight !== 50 ||
+          inspectingKey ||
+          view !== "home" ||
+          wrappedYear !== undefined
+      );
+    if (hasFilterState) {
+      if (!robots) {
+        robots = document.createElement("meta");
+        robots.name = "robots";
+        document.head.appendChild(robots);
+      }
+      robots.content = "noindex,follow";
+    } else if (robots) {
+      robots.remove();
+    }
+  }, [route, statusFilter, typeFilter, tagFilter, searchQuery, sortOption, headWeight, inspectingKey, view, wrappedYear]);
 
   const [cachedWorkspace, setCachedWorkspaceState] = useState<WorkspaceData | null>(() =>
     getCachedWorkspace()
@@ -915,10 +1088,24 @@ export default function App() {
   const [showImport, setShowImport] = useState(false);
   const [showExport, setShowExport] = useState(false);
 
-  const liveWorkspace = useQuery(
+  const liveEntries = useQuery(
     api.mediaEntries.getWorkspaceData,
     isAuthenticated ? {} : "skip"
-  ) as WorkspaceData | null | undefined;
+  ) as Omit<WorkspaceData, "settings"> | null | undefined;
+  const liveSettings = useQuery(
+    api.users.getUserSettings,
+    isAuthenticated ? {} : "skip"
+  ) as UserSettings | undefined;
+  const liveWorkspace = useMemo<WorkspaceData | null | undefined>(() => {
+    if (liveEntries === undefined || liveSettings === undefined) return undefined;
+    if (liveEntries === null) return null;
+    return { ...liveEntries, settings: liveSettings };
+  }, [liveEntries, liveSettings]);
+
+  const currentUserId = useQuery(
+    api.users.getCurrentUserId,
+    isAuthenticated ? {} : "skip"
+  ) as string | null | undefined;
 
   // Only subscribe to the (cheap) friend count while the Profile view is open.
   const liveFriendCount = useQuery(
@@ -935,14 +1122,25 @@ export default function App() {
   const updateUserProfile = useMutation(api.users.updateUserProfile);
   const generateUploadUrl = useMutation(api.users.generateUploadUrl);
 
-  // Sync live workspace into localStorage (stale-while-revalidate)
+  // Sync live workspace into localStorage without blocking the main thread.
   useEffect(() => {
     if (liveWorkspace) {
-      setCachedWorkspace(liveWorkspace);
-      // eslint-disable-next-line react-hooks/set-state-in-effect -- hydrate fallback cache from live query
-      setCachedWorkspaceState(liveWorkspace);
+      scheduleCachedWorkspaceWrite(liveWorkspace);
     }
   }, [liveWorkspace]);
+
+  // Drop stale cached data when auth ends or a different user signs in.
+  useEffect(() => {
+    const signedOut = !authLoading && !isAuthenticated;
+    const differentUser =
+      isAuthenticated &&
+      typeof currentUserId === "string" &&
+      cachedWorkspace !== null &&
+      cachedWorkspace.userId !== currentUserId;
+    if (signedOut || differentUser) {
+      clearWorkspaceCache();
+    }
+  }, [authLoading, isAuthenticated, currentUserId, cachedWorkspace]);
 
   // Apply pending rating system chosen during sign-up
   useEffect(() => {
@@ -968,38 +1166,10 @@ export default function App() {
   // Apply pending profile (name, optional bio & avatar) chosen during sign-up
   useEffect(() => {
     if (!isAuthenticated || !liveWorkspace || applyingPendingProfileRef.current) return;
-    let raw: string | null = null;
-    try {
-      raw = localStorage.getItem(PENDING_PROFILE_KEY);
-      if (!raw) return;
-    } catch {
-      return;
-    }
-    let pending: {
-      displayName?: string;
-      bio?: string;
-      avatarDataUrl?: string;
-    };
-    try {
-      pending = JSON.parse(raw) as {
-        displayName?: string;
-        bio?: string;
-        avatarDataUrl?: string;
-      };
-    } catch {
-      try {
-        localStorage.removeItem(PENDING_PROFILE_KEY);
-      } catch {
-        /* ignore */
-      }
-      return;
-    }
+    const pending = readPendingProfile();
+    if (!pending) return;
     if (!pending.displayName?.trim()) {
-      try {
-        localStorage.removeItem(PENDING_PROFILE_KEY);
-      } catch {
-        /* ignore */
-      }
+      clearPendingProfile();
       return;
     }
     applyingPendingProfileRef.current = true;
@@ -1028,11 +1198,7 @@ export default function App() {
         bio: pending.bio?.trim() || undefined,
         avatarStorageId,
       });
-      try {
-        localStorage.removeItem(PENDING_PROFILE_KEY);
-      } catch {
-        /* ignore */
-      }
+      clearPendingProfile();
     };
     void applyProfile()
       .catch((err) => {
@@ -1051,12 +1217,18 @@ export default function App() {
     return () => window.clearTimeout(timeout);
   }, [toast]);
 
-  const workspace = liveWorkspace ?? cachedWorkspace;
+  const cacheMatchesCurrentUser =
+    !isAuthenticated ||
+    typeof currentUserId !== "string" ||
+    cachedWorkspace?.userId === currentUserId;
+  const workspace = liveWorkspace ?? (cacheMatchesCurrentUser ? cachedWorkspace : null);
   const ratingSystem: RatingSystem = workspace?.settings.ratingSystem ?? "head_heart";
 
   // Show the persistent authenticated shell if signed in, or while auth resolves with a cached snapshot.
   // First-time logged-out visitors see LandingPage immediately while auth resolves in the background.
-  const hasWorkspaceShell = isAuthenticated || (authLoading && cachedWorkspace !== null);
+  const hasWorkspaceShell =
+    isAuthenticated ||
+    (authLoading && cachedWorkspace !== null && cacheMatchesCurrentUser);
   const showWelcome = !hasWorkspaceShell;
   const isReadOnly = !isAuthenticated;
   const myUsername = workspace?.settings.username;
@@ -1065,44 +1237,89 @@ export default function App() {
     Boolean(myUsername) &&
     route.username.trim().toLowerCase() === myUsername!.trim().toLowerCase();
 
-  const replaceWithProfileUrl = useCallback((nextHandle: string | undefined) => {
-    setProfileBackView(null);
-    if (nextHandle) {
-      const targetPath = `/u/${nextHandle}` as RoutePath;
-      window.history.replaceState({}, "", targetPath);
-      setRoute({ kind: "profile", username: nextHandle });
-    } else {
-      window.history.replaceState({}, "", "/");
-      setRoute({ kind: "home" });
-      setView("profile");
-    }
-  }, []);
+  const replaceWithProfileUrl = useCallback(
+    (nextHandle: string | undefined) => {
+      setProfileBackView(null);
+      if (nextHandle) {
+        const targetPath = `/u/${encodeURIComponent(nextHandle)}` as RoutePath;
+        window.history.replaceState({}, "", targetPath);
+        const nextRoute: AppRoute = { kind: "profile", username: nextHandle };
+        routeRef.current = nextRoute;
+        setRoute(nextRoute);
+      } else {
+        const nextRoute: AppRoute = { kind: "home" };
+        const nextHome = { ...homeRef.current, view: "profile" as const };
+        routeRef.current = nextRoute;
+        homeRef.current = nextHome;
+        setRoute(nextRoute);
+        setHomeState(nextHome);
+        writeHomeUrl(nextHome, "replace");
+      }
+    },
+    [writeHomeUrl]
+  );
 
   const openHomeView = useCallback(
     (nextView: View) => {
       setProfileBackView(null);
       if (nextView === "profile") {
         if (myUsername) {
-          navigate(`/u/${myUsername}`);
+          navigate(`/u/${encodeURIComponent(myUsername)}`);
           return;
         }
       }
-      if (route.kind !== "home") {
-        window.history.pushState({}, "", "/");
-        setRoute({ kind: "home" });
+      const next = { ...homeRef.current, view: nextView };
+      homeRef.current = next;
+      setHomeState(next);
+      if (routeRef.current.kind !== "home") {
+        const nextRoute: AppRoute = { kind: "home" };
+        routeRef.current = nextRoute;
+        setRoute(nextRoute);
+        writeHomeUrl(next, "push");
         window.scrollTo({ top: 0, behavior: "instant" });
+      } else {
+        writeHomeUrl(next, "push");
       }
-      setView(nextView);
     },
-    [myUsername, navigate, route.kind]
+    [myUsername, navigate, writeHomeUrl]
   );
 
   const handleOpenAdd = useCallback(() => {
     if (isReadOnly) return;
     if (route.kind !== "home") navigate("/");
-    setView("home");
+    else updateHome({ view: "home" }, "replace");
     setShowAddModal(true);
-  }, [isReadOnly, route, navigate]);
+  }, [isReadOnly, route, navigate, updateHome]);
+
+  const handleSearchChange = useCallback(
+    (q: string) => updateHome({ searchQuery: q }, "replace"),
+    [updateHome]
+  );
+  const handleStatusFilterChange = useCallback(
+    (f: StatusFilter) => updateHome({ statusFilter: f, inspectingKey: null }, "push"),
+    [updateHome]
+  );
+  const handleTypeFilterChange = useCallback(
+    (f: MediaType | "all") => updateHome({ typeFilter: f, inspectingKey: null }, "push"),
+    [updateHome]
+  );
+  const handleTagFilterChange = useCallback(
+    (t: string | null) => updateHome({ tagFilter: t, inspectingKey: null }, "push"),
+    [updateHome]
+  );
+  const handleSortOptionChange = useCallback(
+    (s: SortOption) => updateHome({ sortOption: s }, "push"),
+    [updateHome]
+  );
+  const handleHeadWeightChange = useCallback(
+    (w: number) => updateHome({ headWeight: w }, "replace"),
+    [updateHome]
+  );
+  const handleInspectKeyChange = useCallback(
+    (next: InspectingKey | null) =>
+      updateHome({ inspectingKey: next }, next ? "push" : "replace"),
+    [updateHome]
+  );
 
   return (
     <>
@@ -1112,7 +1329,8 @@ export default function App() {
         currentView={view}
         onViewChange={openHomeView}
         searchQuery={searchQuery}
-        onSearchChange={setSearchQuery}
+        onSearchChange={handleSearchChange}
+        searchFocusRef={searchFocusRef}
         theme={theme}
         onThemeToggle={toggleTheme}
         isEffectivelyAuthenticated={hasWorkspaceShell}
@@ -1149,7 +1367,6 @@ export default function App() {
                 onStartImport={() => {
                   if (hasWorkspaceShell) {
                     navigate("/");
-                    setView("home");
                     setShowImport(true);
                   } else {
                     navigate("/", "auth-card");
@@ -1175,20 +1392,14 @@ export default function App() {
               const targetView = profileBackView;
               setProfileBackView(null);
               if (targetView && hasWorkspaceShell) {
-                window.history.pushState({}, "", "/");
-                setRoute({ kind: "home" });
-                setView(targetView);
-                window.scrollTo({ top: 0, behavior: "instant" });
+                openHomeView(targetView);
               } else {
                 navigate("/");
               }
             }}
             onOpenFriends={() => {
               setProfileBackView(null);
-              window.history.pushState({}, "", "/");
-              setRoute({ kind: "home" });
-              setView("friends");
-              window.scrollTo({ top: 0, behavior: "instant" });
+              openHomeView("friends");
             }}
             onUsernameChanged={replaceWithProfileUrl}
             onSignIn={navigateToSignIn}
@@ -1201,16 +1412,25 @@ export default function App() {
                 <Content
                   workspace={workspace}
                   statusFilter={statusFilter}
-                  onStatusFilterChange={setStatusFilter}
+                  onStatusFilterChange={handleStatusFilterChange}
+                  typeFilter={typeFilter}
+                  onTypeFilterChange={handleTypeFilterChange}
+                  tagFilter={tagFilter}
+                  onTagFilterChange={handleTagFilterChange}
+                  sortOption={sortOption}
+                  onSortOptionChange={handleSortOptionChange}
+                  headWeight={headWeight}
+                  onHeadWeightChange={handleHeadWeightChange}
                   searchQuery={deferredSearchQuery}
-                  onSearchChange={setSearchQuery}
+                  onSearchChange={handleSearchChange}
+                  onFocusSearch={() => searchFocusRef.current?.()}
                   ratingSystem={ratingSystem}
                   readOnly={isReadOnly}
                   showAddModal={showAddModal}
                   onOpenAddModal={() => setShowAddModal(true)}
                   onCloseAddModal={() => setShowAddModal(false)}
                   inspectingKey={inspectingKey}
-                  onInspectKeyChange={setInspectingKey}
+                  onInspectKeyChange={handleInspectKeyChange}
                   onToast={setToast}
                 />
               ) : view === "stats" ? (
@@ -1223,10 +1443,9 @@ export default function App() {
                           ratingSystem={ratingSystem}
                           yearlyGoals={workspace.settings.yearlyGoals}
                           readOnly={isReadOnly}
-                          onBack={() => setView("home")}
+                          onBack={() => openHomeView("home")}
                           onOpenWrapped={(yr) => {
-                            setWrappedYear(yr);
-                            setView("wrapped");
+                            updateHome({ view: "wrapped", wrappedYear: yr }, "push");
                           }}
                           onToast={(msg) => setToast(msg)}
                         />
@@ -1245,7 +1464,7 @@ export default function App() {
                           entries={workspace.library}
                           initialYear={wrappedYear}
                           displayName={workspace.settings.displayName}
-                          onBack={() => setView("stats")}
+                          onBack={() => updateHome({ view: "stats" }, "push")}
                         />
                       ) : (
                         <StatsLoadingSkeleton />
@@ -1258,12 +1477,17 @@ export default function App() {
                   <ViewErrorBoundary>
                     <Suspense fallback={<StatsLoadingSkeleton />}>
                       <ListsPage
-                        onBack={() => setView("home")}
+                        onBack={() => openHomeView("home")}
                         onToast={(msg) => setToast(msg)}
                         onInspectItem={(itemStatus, itemId) => {
-                          if (itemStatus === "dnf") setStatusFilter("dnf");
-                          setInspectingKey({ id: itemId, status: itemStatus });
-                          setView("home");
+                          updateHome(
+                            {
+                              ...(itemStatus === "dnf" ? { statusFilter: "dnf" as const } : {}),
+                              inspectingKey: { id: itemId, status: itemStatus },
+                              view: "home",
+                            },
+                            "push"
+                          );
                         }}
                       />
                     </Suspense>
@@ -1278,8 +1502,8 @@ export default function App() {
                           entries={workspace.library}
                           settings={workspace.settings}
                           friendCount={myFriendCount}
-                          onOpenFriends={() => setView("friends")}
-                          onBack={() => setView("home")}
+                          onOpenFriends={() => openHomeView("friends")}
+                          onBack={() => openHomeView("home")}
                           onToast={(msg) => setToast(msg)}
                           onUsernameChanged={replaceWithProfileUrl}
                         />
@@ -1294,12 +1518,12 @@ export default function App() {
                   <ViewErrorBoundary>
                     <Suspense fallback={<StatsLoadingSkeleton />}>
                       <FriendsPage
-                        onBack={() => setView("home")}
+                        onBack={() => openHomeView("home")}
                         onOpenProfile={() => openHomeView("profile")}
                         onToast={(msg) => setToast(msg)}
                         onOpenUsernameProfile={(handle) => {
                           setProfileBackView("friends");
-                          navigate(`/u/${handle}`);
+                          navigate(`/u/${encodeURIComponent(handle)}`);
                         }}
                       />
                     </Suspense>
@@ -1310,12 +1534,14 @@ export default function App() {
 
             {showWelcome && (
               <ViewErrorBoundary>
-                <LandingPage
-                  authCard={<SignInForm />}
-                  onNavigate={navigate}
-                  theme={theme}
-                  onThemeToggle={toggleTheme}
-                />
+                <Suspense fallback={<div className="collection-content"><LoadingSkeleton /></div>}>
+                  <LandingPage
+                    authCard={<SignInForm />}
+                    onNavigate={navigate}
+                    theme={theme}
+                    onThemeToggle={toggleTheme}
+                  />
+                </Suspense>
               </ViewErrorBoundary>
             )}
           </>
@@ -1409,6 +1635,7 @@ function Header({
   onViewChange,
   searchQuery,
   onSearchChange,
+  searchFocusRef,
   theme,
   onThemeToggle,
   isEffectivelyAuthenticated,
@@ -1425,6 +1652,7 @@ function Header({
   onViewChange: (v: View) => void;
   searchQuery: string;
   onSearchChange: (q: string) => void;
+  searchFocusRef: { current: (() => void) | null };
   theme: Theme;
   onThemeToggle: () => void;
   isEffectivelyAuthenticated: boolean;
@@ -1438,6 +1666,28 @@ function Header({
   const { signOut } = useAuthActions();
   const [menuOpen, setMenuOpen] = useState(false);
   const dropdownRef = useRef<HTMLDivElement | null>(null);
+  const desktopSearchRef = useRef<HTMLInputElement | null>(null);
+  const mobileSearchRef = useRef<HTMLInputElement | null>(null);
+
+  useEffect(() => {
+    searchFocusRef.current = () => {
+      const desktop = desktopSearchRef.current;
+      const mobile = mobileSearchRef.current;
+      const target =
+        desktop && desktop.offsetParent !== null
+          ? desktop
+          : mobile && mobile.offsetParent !== null
+          ? mobile
+          : desktop ?? mobile;
+      if (target) {
+        target.focus();
+        target.select();
+      }
+    };
+    return () => {
+      searchFocusRef.current = null;
+    };
+  }, [searchFocusRef]);
 
   // Close dropdown on outside click or Escape
   useEffect(() => {
@@ -1474,6 +1724,7 @@ function Header({
           <div className="header-search hidden md:flex">
             <span className="search-icon" aria-hidden="true">{Icons.search}</span>
             <input
+              ref={desktopSearchRef}
               type="text"
               className="search-input"
               placeholder="Search titles or notes… (/)"
@@ -1676,6 +1927,7 @@ function Header({
         <div className="header-search header-search-mobile flex md:hidden">
           <span className="search-icon" aria-hidden="true">{Icons.search}</span>
           <input
+            ref={mobileSearchRef}
             type="text"
             className="search-input"
             placeholder="Search titles or notes…"
@@ -1736,14 +1988,11 @@ function SignInForm() {
           if (flow === "signUp") {
             try {
               localStorage.setItem(PENDING_RATING_SYSTEM_KEY, selectedSystem);
-              localStorage.setItem(
-                PENDING_PROFILE_KEY,
-                JSON.stringify({
-                  displayName: displayName.trim(),
-                  bio: bio.trim() || undefined,
-                  avatarDataUrl,
-                })
-              );
+              writePendingProfile({
+                displayName: displayName.trim(),
+                bio: bio.trim() || undefined,
+                avatarDataUrl,
+              });
             } catch {
               /* ignore */
             }
@@ -1878,8 +2127,17 @@ function Content({
   workspace,
   statusFilter,
   onStatusFilterChange,
+  typeFilter,
+  onTypeFilterChange,
+  tagFilter,
+  onTagFilterChange,
+  sortOption,
+  onSortOptionChange,
+  headWeight,
+  onHeadWeightChange,
   searchQuery,
   onSearchChange,
+  onFocusSearch,
   ratingSystem,
   readOnly,
   showAddModal,
@@ -1892,39 +2150,73 @@ function Content({
   workspace: WorkspaceData | null;
   statusFilter: StatusFilter;
   onStatusFilterChange: (f: StatusFilter) => void;
+  typeFilter: MediaType | "all";
+  onTypeFilterChange: (f: MediaType | "all") => void;
+  tagFilter: string | null;
+  onTagFilterChange: (t: string | null) => void;
+  sortOption: SortOption;
+  onSortOptionChange: (s: SortOption) => void;
+  headWeight: number;
+  onHeadWeightChange: (w: number) => void;
   searchQuery: string;
   onSearchChange: (q: string) => void;
+  onFocusSearch: () => void;
   ratingSystem: RatingSystem;
   readOnly: boolean;
   showAddModal: boolean;
   onOpenAddModal: () => void;
   onCloseAddModal: () => void;
-  inspectingKey: { id: string; status: AppMode } | null;
-  onInspectKeyChange: (next: { id: string; status: AppMode } | null) => void;
+  inspectingKey: InspectingKey | null;
+  onInspectKeyChange: (next: InspectingKey | null) => void;
   onToast: (msg: string) => void;
 }) {
-  const [typeFilter, setTypeFilter] = useState<MediaType | "all">("all");
-  const [tagFilter, setTagFilter] = useState<string | null>(null);
-  const [sortOption, setSortOption] = useState<SortOption>("dateNewest");
-  const [headWeight, setHeadWeight] = useState(50);
   const [editingItem, setEditingItem] = useState<UnifiedMedia | null>(null);
   const [completingItem, setCompletingItem] = useState<CurrentlyItem | null>(null);
   const [droppingItem, setDroppingItem] = useState<CurrentlyItem | null>(null);
   const [reexperiencingItem, setReexperiencingItem] = useState<MediaEntry | null>(null);
 
+  const promoteToCurrently = useMutation(api.currently.promoteToCurrently);
+  const resumeDnf = useMutation(api.dnf.resumeDnf);
+
+  const handleCardStart = useCallback(
+    async (wishlistItemId: Id<"wishlistItems">) => {
+      await promoteToCurrently({ wishlistItemId });
+    },
+    [promoteToCurrently]
+  );
+  const handleCardResumeDnf = useCallback(
+    async (dnfItemId: Id<"dnfItems">) => {
+      await resumeDnf({ dnfItemId });
+    },
+    [resumeDnf]
+  );
+  const handleCardInspect = useCallback(
+    (id: string, status: AppMode) => onInspectKeyChange({ id, status }),
+    [onInspectKeyChange]
+  );
+  const handleCardComplete = useCallback((item: CurrentlyItem) => {
+    setCompletingItem(item);
+  }, []);
+  const handleCardTagClick = useCallback(
+    (tag: string) => {
+      onTagFilterChange(tagFilter === tag ? null : tag);
+      onInspectKeyChange(null);
+    },
+    [onTagFilterChange, onInspectKeyChange, tagFilter]
+  );
+
   const counts = useMemo(() => {
-    const matchesType = (t: MediaType) => typeFilter === "all" || t === typeFilter;
-    const library = (workspace?.library ?? []).filter((i) => matchesType(i.type)).length;
-    const currently = (workspace?.currently ?? []).filter((i) => matchesType(i.type)).length;
-    const wishlist = (workspace?.wishlist ?? []).filter((i) => matchesType(i.type)).length;
-    const dnf = (workspace?.dnf ?? []).filter((i) => matchesType(i.type)).length;
-    return {
-      all: library + currently + wishlist,
-      library,
-      currently,
-      wishlist,
-      dnf,
-    };
+    let library = 0;
+    let currently = 0;
+    let wishlist = 0;
+    let dnf = 0;
+    if (workspace) {
+      for (const i of workspace.library) if (typeFilter === "all" || i.type === typeFilter) library++;
+      for (const i of workspace.currently) if (typeFilter === "all" || i.type === typeFilter) currently++;
+      for (const i of workspace.wishlist) if (typeFilter === "all" || i.type === typeFilter) wishlist++;
+      for (const i of workspace.dnf ?? []) if (typeFilter === "all" || i.type === typeFilter) dnf++;
+    }
+    return { all: library + currently + wishlist, library, currently, wishlist, dnf };
   }, [workspace, typeFilter]);
 
   const allUnified = useMemo<UnifiedMedia[]>(() => {
@@ -1952,6 +2244,26 @@ function Content({
       })),
     ];
   }, [workspace]);
+
+  const indexedItems = useMemo(() => {
+    return allUnified.map((item) => {
+      const typeLabel = MEDIA_TYPE_MAP.get(item.type)?.label ?? "";
+      const dnfReason = item.status === "dnf" ? item.reason : undefined;
+      const tags = item.tags ?? [];
+      const haystack = [
+        item.title,
+        item.creator ?? "",
+        item.notes ?? "",
+        dnfReason ?? "",
+        tags.join(" "),
+        tags.map((t) => `#${t}`).join(" "),
+        typeLabel,
+      ]
+        .join("\n")
+        .toLowerCase();
+      return { item, haystack };
+    });
+  }, [allUnified]);
 
   const availableTags = useMemo(() => {
     const countsMap = new Map<string, number>();
@@ -1990,67 +2302,60 @@ function Content({
   const filteredItems = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
     const qTag = q.replace(/^#+/, "");
-    let list = allUnified;
+    const matchesQuery = (haystack: string) =>
+      haystack.includes(q) || (qTag !== q && haystack.includes(qTag));
+    let list = indexedItems;
 
     if (statusFilter === "all") {
       // Keep default All feed uncluttered: DNF items appear under the DNF tab, or when searching / filtering by tag
       if (!q && !tagFilter) {
-        list = list.filter((item) => item.status !== "dnf");
+        list = list.filter(({ item }) => item.status !== "dnf");
       }
     } else {
-      list = list.filter((item) => item.status === statusFilter);
+      list = list.filter(({ item }) => item.status === statusFilter);
     }
     if (typeFilter !== "all") {
-      list = list.filter((item) => item.type === typeFilter);
+      list = list.filter(({ item }) => item.type === typeFilter);
     }
     if (tagFilter) {
-      list = list.filter((item) => item.tags?.includes(tagFilter));
+      list = list.filter(({ item }) => item.tags?.includes(tagFilter));
     }
     if (q) {
-      list = list.filter((item) => {
-        const typeInfo = MEDIA_TYPES.find((t) => t.value === item.type);
-        const dnfReason = item.status === "dnf" ? item.reason : undefined;
-        return (
-          item.title.toLowerCase().includes(q) ||
-          item.creator?.toLowerCase().includes(q) ||
-          item.notes?.toLowerCase().includes(q) ||
-          dnfReason?.toLowerCase().includes(q) ||
-          item.tags?.some((t) => t.includes(qTag)) ||
-          typeInfo?.label.toLowerCase().includes(q)
-        );
-      });
+      list = list.filter(({ haystack }) => matchesQuery(haystack));
     }
 
-    const sorted = [...list];
+    const items = list.map(({ item }) => item);
     switch (effectiveSortOption) {
       case "dateNewest":
-        sorted.sort((a, b) => b.activityDate - a.activityDate);
+        items.sort((a, b) => b.activityDate - a.activityDate);
         break;
       case "dateOldest":
-        sorted.sort((a, b) => a.activityDate - b.activityDate);
+        items.sort((a, b) => a.activityDate - b.activityDate);
         break;
       case "alphaAZ":
-        sorted.sort((a, b) => a.title.localeCompare(b.title));
+        items.sort((a, b) => a.title.localeCompare(b.title));
         break;
       case "alphaZA":
-        sorted.sort((a, b) => b.title.localeCompare(a.title));
+        items.sort((a, b) => b.title.localeCompare(a.title));
         break;
       case "rating":
       case "ratingAscending": {
         const dir = effectiveSortOption === "rating" ? -1 : 1;
-        sorted.sort((a, b) => {
-          const scoreA = a.status === "library" ? getNormalizedScore(a, headWeight) : null;
-          const scoreB = b.status === "library" ? getNormalizedScore(b, headWeight) : null;
-          if (scoreA === null && scoreB === null) return b.activityDate - a.activityDate;
-          if (scoreA === null) return 1;
-          if (scoreB === null) return -1;
-          return (scoreA - scoreB) * dir;
+        const decorated = items.map((item) => ({
+          item,
+          score: item.status === "library" ? getNormalizedScore(item, headWeight) : null,
+        }));
+        decorated.sort((a, b) => {
+          if (a.score === null && b.score === null) return b.item.activityDate - a.item.activityDate;
+          if (a.score === null) return 1;
+          if (b.score === null) return -1;
+          return (a.score - b.score) * dir;
         });
-        break;
+        return decorated.map((entry) => entry.item);
       }
     }
-    return sorted;
-  }, [allUnified, statusFilter, typeFilter, tagFilter, searchQuery, effectiveSortOption, headWeight]);
+    return items;
+  }, [indexedItems, statusFilter, typeFilter, tagFilter, searchQuery, effectiveSortOption, headWeight]);
 
   // Global keyboard shortcuts: '/' or 'f' focuses search, 'n' opens quick log
   useEffect(() => {
@@ -2062,12 +2367,8 @@ function Content({
       const key = e.key.toLowerCase();
 
       if ((key === "/" || key === "f") && !modalOpen && !isInput && !e.ctrlKey && !e.metaKey && !e.altKey) {
-        const searchInput = document.querySelector<HTMLInputElement>("header .search-input");
-        if (searchInput) {
-          e.preventDefault();
-          searchInput.focus();
-          searchInput.select();
-        }
+        e.preventDefault();
+        onFocusSearch();
         return;
       }
 
@@ -2080,9 +2381,10 @@ function Content({
     };
     window.addEventListener("keydown", handleKeyDown);
     return () => window.removeEventListener("keydown", handleKeyDown);
-  }, [readOnly, onOpenAddModal]);
+  }, [readOnly, onOpenAddModal, onFocusSearch]);
 
   const defaultAddStatus: AppMode = statusFilter === "all" ? "library" : statusFilter;
+  const existingTags = useMemo(() => availableTags.map((t) => t.tag), [availableTags]);
 
   return (
     <div className="collection-content flex flex-col gap-3">
@@ -2109,7 +2411,7 @@ function Content({
             className="select select-compact"
             aria-label="Filter by media type"
             value={typeFilter}
-            onChange={(e) => setTypeFilter(e.target.value as MediaType | "all")}
+            onChange={(e) => onTypeFilterChange(e.target.value as MediaType | "all")}
           >
             <option value="all">All media</option>
             {MEDIA_TYPES.map((t) => (
@@ -2122,7 +2424,7 @@ function Content({
               className="select select-compact"
               aria-label="Filter by tag"
               value={tagFilter ?? ""}
-              onChange={(e) => setTagFilter(e.target.value || null)}
+              onChange={(e) => onTagFilterChange(e.target.value || null)}
             >
               <option value="">All tags</option>
               {availableTags.map((t) => (
@@ -2137,7 +2439,7 @@ function Content({
             className="select select-compact"
             aria-label="Sort entries"
             value={effectiveSortOption}
-            onChange={(e) => setSortOption(e.target.value as SortOption)}
+            onChange={(e) => onSortOptionChange(e.target.value as SortOption)}
           >
             <option value="dateNewest">Newest</option>
             <option value="dateOldest">Oldest</option>
@@ -2154,7 +2456,7 @@ function Content({
             <button
               type="button"
               className="tag-chip is-active"
-              onClick={() => setTagFilter(null)}
+              onClick={() => onTagFilterChange(null)}
             >
               <span>#{tagFilter}</span>
               <span aria-hidden="true">×</span>
@@ -2170,7 +2472,7 @@ function Content({
               min="0"
               max="100"
               value={headWeight}
-              onChange={(e) => setHeadWeight(Number(e.target.value))}
+              onChange={(e) => onHeadWeightChange(Number(e.target.value))}
               className="slider"
               aria-label="Head versus heart weighting"
             />
@@ -2185,7 +2487,7 @@ function Content({
           initialStatus={defaultAddStatus}
           initialType={typeFilter === "all" ? undefined : typeFilter}
           ratingSystem={ratingSystem}
-          existingTags={availableTags.map((t) => t.tag)}
+          existingTags={existingTags}
           workspace={workspace}
           onLogReexperience={(entry) => {
             onCloseAddModal();
@@ -2204,7 +2506,7 @@ function Content({
         <MediaModal
           existing={editingItem}
           ratingSystem={ratingSystem}
-          existingTags={availableTags.map((t) => t.tag)}
+          existingTags={existingTags}
           onClose={() => setEditingItem(null)}
           onSuccess={onToast}
         />
@@ -2248,7 +2550,7 @@ function Content({
               : undefined
           }
           onSelectTag={(tag) => {
-            setTagFilter(tag);
+            onTagFilterChange(tag);
             onInspectKeyChange(null);
           }}
           onToast={onToast}
@@ -2317,7 +2619,7 @@ function Content({
               <button
                 type="button"
                 className="btn btn-ghost btn-sm"
-                onClick={() => setTagFilter(null)}
+                onClick={() => onTagFilterChange(null)}
               >
                 Clear #{tagFilter}
               </button>
@@ -2344,7 +2646,7 @@ function Content({
               <button
                 type="button"
                 className="btn btn-ghost btn-sm"
-                onClick={() => setTypeFilter("all")}
+                onClick={() => onTypeFilterChange("all")}
               >
                 All media
               </button>
@@ -2364,11 +2666,11 @@ function Content({
               item={item}
               showStatusBadge={statusFilter === "all"}
               headWeight={isSortingByRating ? headWeight : 50}
-              onInspect={() => onInspectKeyChange({ id: item._id, status: item.status })}
-              onComplete={
-                item.status === "currently" ? () => setCompletingItem(item) : undefined
-              }
-              onTagClick={(tag) => setTagFilter((cur) => (cur === tag ? null : tag))}
+              onInspect={handleCardInspect}
+              onComplete={item.status === "currently" ? handleCardComplete : undefined}
+              onTagClick={handleCardTagClick}
+              onStart={handleCardStart}
+              onResumeDnf={handleCardResumeDnf}
               onToast={onToast}
               readOnly={readOnly}
             />
@@ -2465,35 +2767,36 @@ function getProgressDisplay(
   return { hasProgress: true, isSeasonEpisodeTracked, progressPct, progressLabel };
 }
 
-function MediaCard({
+const MediaCard = memo(function MediaCard({
   item,
   showStatusBadge,
   headWeight = 50,
   onInspect,
   onComplete,
   onTagClick,
+  onStart,
+  onResumeDnf,
   onToast,
   readOnly,
 }: {
   item: UnifiedMedia;
   showStatusBadge: boolean;
   headWeight?: number;
-  onInspect: () => void;
-  onComplete?: () => void;
+  onInspect: (id: string, status: AppMode) => void;
+  onComplete?: (item: CurrentlyItem) => void;
   onTagClick?: (tag: string) => void;
+  onStart: (wishlistItemId: Id<"wishlistItems">) => Promise<void>;
+  onResumeDnf: (dnfItemId: Id<"dnfItems">) => Promise<void>;
   onToast?: (message: string) => void;
   readOnly?: boolean;
 }) {
-  const promoteToCurrently = useMutation(api.currently.promoteToCurrently);
-  const resumeDnf = useMutation(api.dnf.resumeDnf);
-
   const [busy, setBusy] = useState(false);
 
   const entry = item.status === "library" ? item : null;
   const wishlist = item.status === "wishlist" ? item : null;
   const currently = item.status === "currently" ? item : null;
   const dnf = item.status === "dnf" ? item : null;
-  const typeInfo = MEDIA_TYPES.find((t) => t.value === item.type);
+  const typeInfo = MEDIA_TYPE_MAP.get(item.type);
 
   const effectiveSystem = entry
     ? entry.ratingSystem ??
@@ -2508,7 +2811,7 @@ function MediaCard({
     if (!wishlist) return;
     setBusy(true);
     try {
-      await promoteToCurrently({ wishlistItemId: wishlist._id });
+      await onStart(wishlist._id);
       onToast?.("Moved to In Progress.");
     } catch (error) {
       console.error("Failed to start item:", error);
@@ -2521,7 +2824,7 @@ function MediaCard({
     if (!dnf) return;
     setBusy(true);
     try {
-      await resumeDnf({ dnfItemId: dnf._id });
+      await onResumeDnf(dnf._id);
       onToast?.("Picked back up in In Progress.");
     } catch (error) {
       console.error("Failed to resume DNF item:", error);
@@ -2537,7 +2840,7 @@ function MediaCard({
   return (
     <article
       className={`journal-entry type-${item.type} ${dnf ? "is-dnf" : ""}`}
-      onClick={onInspect}
+      onClick={() => onInspect(item._id, item.status)}
     >
       <div className="entry-layout">
         {item.posterUrl && (
@@ -2547,6 +2850,9 @@ function MediaCard({
             className="entry-poster"
             loading="lazy"
             decoding="async"
+            width={44}
+            height={62}
+            referrerPolicy="no-referrer"
           />
         )}
 
@@ -2590,7 +2896,7 @@ function MediaCard({
                     <button
                       type="button"
                       className="action-btn action-btn-accent"
-                      onClick={onComplete}
+                      onClick={() => onComplete(currently)}
                     >
                       {Icons.check}
                       <span>Finish</span>
@@ -2682,7 +2988,7 @@ function MediaCard({
       </div>
     </article>
   );
-}
+});
 
 /** Detail modal opened when clicking a card — preserves list scroll position on close. */
 function MediaDetailModal({
@@ -2931,7 +3237,13 @@ function MediaDetailModal({
         <div className="detail-body">
           <div className="detail-head">
             {item.posterUrl && (
-              <img src={item.posterUrl} alt="" className="detail-poster" />
+              <img
+                src={item.posterUrl}
+                alt=""
+                className="detail-poster"
+                decoding="async"
+                referrerPolicy="no-referrer"
+              />
             )}
             <div className="min-w-0 flex-1">
               <h2 className="detail-title">{item.title}</h2>
@@ -5196,6 +5508,40 @@ const IMPORT_EXPORT_QUICK_LINKS: { label: string; href: string }[] = [
   { label: "BGG", href: "https://boardgamegeek.com/" },
 ];
 
+function normalizeTitleKey(title: string): string {
+  return title.trim().toLocaleLowerCase().replace(/\s+/g, " ");
+}
+
+function summarizeImportRows(rows: ImportedRow[]) {
+  let library = 0;
+  let currently = 0;
+  let wishlist = 0;
+  let dnf = 0;
+  let rated = 0;
+  let withNotes = 0;
+  let missingPosters = 0;
+  for (const row of rows) {
+    if (row.status === "library") {
+      library++;
+      if (
+        (row.headRating !== undefined && row.heartRating !== undefined) ||
+        row.rating !== undefined
+      ) {
+        rated++;
+      }
+    } else if (row.status === "currently") {
+      currently++;
+    } else if (row.status === "dnf") {
+      dnf++;
+    } else {
+      wishlist++;
+    }
+    if (row.notes) withNotes++;
+    if (!row.posterUrl) missingPosters++;
+  }
+  return { total: rows.length, library, currently, wishlist, dnf, rated, withNotes, missingPosters };
+}
+
 function ImportModal({
   workspace,
   onClose,
@@ -5351,7 +5697,7 @@ function ImportModal({
       : parsed.rows;
   }, [parsed, includeDnf]);
 
-  const summary = useMemo(() => summarizeRows(activeRows), [activeRows]);
+  const summary = useMemo(() => summarizeImportRows(activeRows), [activeRows]);
 
   const { dedupedRows, newRows, existingMatchCount, intraFileDupeCount } = useMemo(() => {
     const seen = new Set<string>();
@@ -5399,6 +5745,7 @@ function ImportModal({
       setConfirmedReplace(false);
       setFileName(file.name);
       try {
+        const { parseCsvImport, parseImportFile } = await import("./importers");
         const lower = file.name.toLowerCase();
         const isZip =
           lower.endsWith(".zip") ||
@@ -5432,11 +5779,13 @@ function ImportModal({
   const handleGenericOptionChange = (next: GenericImportOptions) => {
     setGenericOptions(next);
     if (rawCsvText && parsed?.source === "generic") {
-      try {
-        setParsed(parseCsvImport(rawCsvText, fileName ?? undefined, next));
-      } catch (error) {
-        setMessage(error instanceof Error ? error.message : "Could not re-parse CSV.");
-      }
+      void import("./importers")
+        .then(({ parseCsvImport }) => {
+          setParsed(parseCsvImport(rawCsvText, fileName ?? undefined, next));
+        })
+        .catch((error: unknown) => {
+          setMessage(error instanceof Error ? error.message : "Could not re-parse CSV.");
+        });
     }
   };
 

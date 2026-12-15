@@ -379,6 +379,20 @@ export const updateUserProfile = mutation({
     if (!userId) throw new Error("Not authenticated");
     const trimmedName = args.displayName.trim();
     if (!trimmedName) throw new ConvexError("Name is required.");
+    if (trimmedName.length > 80) throw new ConvexError("Name must be 80 characters or fewer.");
+    if (args.bio !== undefined && args.bio.trim().length > 500) {
+      throw new ConvexError("Bio must be 500 characters or fewer.");
+    }
+    if (args.avatarStorageId && !args.clearAvatar) {
+      const metadata = await ctx.db.system.get("_storage", args.avatarStorageId);
+      if (!metadata) throw new ConvexError("Avatar upload was not found.");
+      if (!metadata.contentType?.startsWith("image/")) {
+        throw new ConvexError("Avatar must be an image file.");
+      }
+      if (metadata.size > 2 * 1024 * 1024) {
+        throw new ConvexError("Avatar image must be 2 MB or smaller.");
+      }
+    }
 
     const existing = await ctx.db
       .query("userSettings")
@@ -543,11 +557,21 @@ export const getMyFriendCount = query({
   handler: async (ctx) => {
     const userId = await getAuthUserId(ctx);
     if (!userId) return 0;
-    const [asRequester, asAddressee] = await getFriendshipRows(ctx, userId);
-    return (
-      asRequester.filter((f) => f.status === "accepted").length +
-      asAddressee.filter((f) => f.status === "accepted").length
-    );
+    const [asRequester, asAddressee] = await Promise.all([
+      ctx.db
+        .query("friendships")
+        .withIndex("by_requester_and_status", (q) =>
+          q.eq("requesterId", userId).eq("status", "accepted")
+        )
+        .collect(),
+      ctx.db
+        .query("friendships")
+        .withIndex("by_addressee_and_status", (q) =>
+          q.eq("addresseeId", userId).eq("status", "accepted")
+        )
+        .collect(),
+    ]);
+    return asRequester.length + asAddressee.length;
   },
 });
 

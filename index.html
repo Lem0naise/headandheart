@@ -31,12 +31,8 @@
     content="One pocket journal for movies, books, TV shows, video games, and board games. Free, exportable, and shareable with friends on your terms." />
   <meta name="twitter:image" content="https://headandheart.app/og-image.jpg" />
 
-  <!-- Fonts -->
-  <link rel="preconnect" href="https://fonts.googleapis.com" />
-  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-  <link
-    href="https://fonts.googleapis.com/css2?family=Patrick+Hand&display=swap"
-    rel="stylesheet" />
+  <!-- Fonts (self-hosted) -->
+  <link rel="preload" href="/fonts/patrick-hand-latin.woff2" as="font" type="font/woff2" crossorigin />
 
   <!-- Structured Data -->
   <script type="application/ld+json">
@@ -62,27 +58,7 @@
   </script>
 
   <!-- Pre-paint theme initialization -->
-  <script>
-    (function () {
-      try {
-        var saved = localStorage.getItem("headandheart_theme");
-        var theme = saved === "light" || saved === "dark"
-          ? saved
-          : (window.matchMedia("(prefers-color-scheme: light)").matches ? "light" : "dark");
-        document.documentElement.dataset.theme = theme;
-        var accent = localStorage.getItem("headandheart_color_theme");
-        if (
-          accent &&
-          ["ocean", "forest", "lavender", "amber", "coral", "teal", "crimson", "indigo", "mono"].indexOf(accent) !== -1
-        ) {
-          document.documentElement.dataset.accent = accent;
-        }
-        if (window.location.pathname.indexOf("/u/") === 0) {
-          document.documentElement.dataset.routeHydrating = "1";
-        }
-      } catch (e) {}
-    })();
-  </script>
+  <script src="/theme-init.js"></script>
 </head>
 
 <body>
