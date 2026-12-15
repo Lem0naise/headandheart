@@ -6,6 +6,9 @@ import {
   activeRatingSystemValidator,
   normalizeMediaEntryRating,
   normalizeSettingsRatingSystem,
+  type ActiveRatingSystem,
+  type StoredRatingSystem,
+  type StoredRelog,
 } from "./ratingHelpers";
 
 export const ratingSystemValidator = activeRatingSystemValidator;
@@ -207,25 +210,155 @@ const USERNAME_RE = /^[a-z0-9_.-]+$/;
 const SEARCH_MIN_CHARS = 2;
 const SEARCH_LIMIT = 12;
 
+export const RESERVED_USERNAMES = new Set<string>([
+  "admin",
+  "api",
+  "about",
+  "import",
+  "u",
+  "user",
+  "users",
+  "profile",
+  "settings",
+  "friends",
+  "lists",
+  "stats",
+  "wrapped",
+  "login",
+  "signin",
+  "signup",
+  "logout",
+  "help",
+  "support",
+  "headandheart",
+  "null",
+  "undefined",
+]);
+
+/** Trims, lowercases, and strips leading `@` symbols from a raw username string. */
+export function normalizeUsername(raw: string): string {
+  return raw.trim().toLowerCase().replace(/^@+/, "");
+}
+
+export type UsernameFormatResult =
+  | { ok: true; normalized?: string }
+  | { ok: false; normalized: string; reason: string };
+
+/**
+ * Pure username format validator (no DB lookup).
+ * Empty input returns `{ ok: true, normalized: undefined }` so callers can clear a handle.
+ */
+export function checkUsernameFormat(raw: string): UsernameFormatResult {
+  const cleaned = normalizeUsername(raw);
+  if (!cleaned) {
+    return { ok: true, normalized: undefined };
+  }
+  if (!USERNAME_RE.test(cleaned)) {
+    return {
+      ok: false,
+      normalized: cleaned,
+      reason:
+        "Usernames can only contain letters, numbers, underscores, dots and hyphens.",
+    };
+  }
+  if (cleaned.startsWith(".") || cleaned.endsWith(".")) {
+    return {
+      ok: false,
+      normalized: cleaned,
+      reason: "Usernames cannot start or end with a dot.",
+    };
+  }
+  if (cleaned.includes("..")) {
+    return {
+      ok: false,
+      normalized: cleaned,
+      reason: "Usernames cannot contain consecutive dots.",
+    };
+  }
+  if (RESERVED_USERNAMES.has(cleaned)) {
+    return {
+      ok: false,
+      normalized: cleaned,
+      reason: "That username is reserved.",
+    };
+  }
+  if (cleaned.length < USERNAME_MIN || cleaned.length > USERNAME_MAX) {
+    return {
+      ok: false,
+      normalized: cleaned,
+      reason: `Usernames must be between ${USERNAME_MIN} and ${USERNAME_MAX} characters.`,
+    };
+  }
+  return { ok: true, normalized: cleaned };
+}
+
 /**
  * Normalises and validates a username. Returns undefined for an empty input
  * (clears the handle) and throws a user-facing ConvexError for invalid input.
  */
-function validateUsername(raw: string): string | undefined {
-  const cleaned = raw.trim().toLowerCase().replace(/^@+/, "");
-  if (!cleaned) return undefined;
-  if (!USERNAME_RE.test(cleaned)) {
-    throw new ConvexError(
-      "Usernames can only contain letters, numbers, underscores, dots and hyphens."
-    );
+export function validateUsername(raw: string): string | undefined {
+  const result = checkUsernameFormat(raw);
+  if (!result.ok) {
+    throw new ConvexError(result.reason);
   }
-  if (cleaned.length < USERNAME_MIN || cleaned.length > USERNAME_MAX) {
-    throw new ConvexError(
-      `Usernames must be between ${USERNAME_MIN} and ${USERNAME_MAX} characters.`
-    );
-  }
-  return cleaned;
+  return result.normalized;
 }
+
+/**
+ * Lightweight live availability check for a candidate @username.
+ * Validates format + reserved slugs and checks uniqueness via `by_username`,
+ * treating the signed-in caller's own current username as available.
+ */
+export const checkUsernameAvailability = query({
+  args: {
+    username: v.string(),
+  },
+  handler: async (ctx, args) => {
+    const viewerId = await getAuthUserId(ctx);
+    if (!viewerId) {
+      return {
+        available: false,
+        reason: "Sign in to check availability.",
+      };
+    }
+
+    const cleaned = normalizeUsername(args.username);
+    if (!cleaned) {
+      return {
+        available: false,
+        reason: "Enter a username to check availability.",
+      };
+    }
+
+    const existing = await ctx.db
+      .query("userSettings")
+      .withIndex("by_username", (q) => q.eq("username", cleaned))
+      .first();
+
+    if (existing && existing.userId === viewerId) {
+      return { available: true, normalized: cleaned };
+    }
+
+    const format = checkUsernameFormat(args.username);
+    if (!format.ok) {
+      return {
+        available: false,
+        normalized: format.normalized,
+        reason: format.reason,
+      };
+    }
+
+    if (existing) {
+      return {
+        available: false,
+        normalized: cleaned,
+        reason: "Already taken.",
+      };
+    }
+
+    return { available: true, normalized: cleaned };
+  },
+});
 
 /** Updates the current user's profile info (name, handle, bio, avatar, showcase, visibility and privacy). */
 export const updateUserProfile = mutation({
@@ -254,7 +387,7 @@ export const updateUserProfile = mutation({
 
     // Re-saving an unchanged (possibly legacy) handle skips the new rules so it
     // never blocks unrelated edits like bio or privacy.
-    const rawUsername = args.username?.trim().toLowerCase().replace(/^@+/, "");
+    const rawUsername = args.username !== undefined ? normalizeUsername(args.username) : undefined;
     const normalizedUsername =
       args.username === undefined
         ? undefined
@@ -584,12 +717,198 @@ export const removeFriend = mutation({
   },
 });
 
-const HIDDEN_VISIBILITY = {
+export const HIDDEN_VISIBILITY = {
   showTopMovies: false,
   showJournalStats: false,
   showContributionGraph: false,
   showHeatmapAndScatter: false,
 };
+
+export type ProfilePrivacyValue = "private" | "friends" | "public";
+export type FriendRelationValue =
+  | "none"
+  | "accepted"
+  | "pending_outgoing"
+  | "pending_incoming";
+export type ProfileShowcaseValue =
+  | "all"
+  | "each"
+  | "movie"
+  | "book"
+  | "tvshow"
+  | "videogame"
+  | "boardgame";
+
+export interface ProfileVisibilityValue {
+  showTopMovies: boolean;
+  showJournalStats: boolean;
+  showContributionGraph: boolean;
+  showHeatmapAndScatter: boolean;
+}
+
+export interface RawProfileSettings<UserId extends string = string> {
+  userId: UserId;
+  ratingSystem?: StoredRatingSystem;
+  displayName?: string;
+  username?: string;
+  bio?: string;
+  profilePrivacy?: ProfilePrivacyValue;
+  discoverable?: boolean;
+  shareNotes?: boolean;
+  profileShowcase?: ProfileShowcaseValue;
+  profileVisibility?: ProfileVisibilityValue;
+}
+
+export interface RawProfileMediaEntry<EntryId extends string = string> {
+  _id: EntryId;
+  userId?: string;
+  title: string;
+  type: "movie" | "book" | "tvshow" | "videogame" | "boardgame";
+  headRating?: number;
+  heartRating?: number;
+  rating?: number;
+  ratingSystem?: StoredRatingSystem;
+  dateWatched: number;
+  creator?: string;
+  posterUrl?: string;
+  notes?: string;
+  isFavorite?: boolean;
+  tags?: string[];
+  relogs?: StoredRelog[];
+}
+
+export function canViewFullProfile(opts: {
+  isSelf: boolean;
+  privacy: ProfilePrivacyValue;
+  relation: FriendRelationValue;
+}): boolean {
+  return (
+    opts.isSelf ||
+    opts.privacy === "public" ||
+    (opts.privacy === "friends" && opts.relation === "accepted")
+  );
+}
+
+/**
+ * Pure server-side privacy projection for `getProfileByUsername`.
+ * Enforces:
+ * - Never exposes `targetUserId` or `userId` to unauthenticated visitors.
+ * - Returns `library: []` and `HIDDEN_VISIBILITY` when `!canViewFull`.
+ * - Strips `notes` (and `relogs[].notes`) unless `isSelf || shareNotes`.
+ * - Strips `isFavorite` unless `isSelf || visibility.showTopMovies`.
+ * - Normalizes legacy `score_10` ratings to `stars_5` (0.5–5.0).
+ */
+export function projectProfileByUsername<
+  UserId extends string,
+  FriendshipId extends string,
+  EntryId extends string,
+>(opts: {
+  viewerId: UserId | null;
+  settings: RawProfileSettings<UserId>;
+  avatarUrl?: string;
+  relation: FriendRelationValue;
+  friendshipId?: FriendshipId;
+  friendCount: number;
+  entries: RawProfileMediaEntry<EntryId>[];
+}) {
+  const isAuthenticatedViewer = opts.viewerId !== null;
+  const isSelf = Boolean(opts.viewerId && opts.viewerId === opts.settings.userId);
+  const privacy: ProfilePrivacyValue = opts.settings.profilePrivacy ?? "friends";
+  const relation: FriendRelationValue =
+    isAuthenticatedViewer && !isSelf ? opts.relation : "none";
+  const friendshipId =
+    isAuthenticatedViewer && !isSelf ? opts.friendshipId : undefined;
+
+  const canViewFull = canViewFullProfile({ isSelf, privacy, relation });
+  const visibility = opts.settings.profileVisibility ?? DEFAULT_PROFILE_VISIBILITY;
+  const shareNotes = opts.settings.shareNotes ?? false;
+  const includeNotes = isSelf || shareNotes;
+  const includeFavorite = isSelf || visibility.showTopMovies;
+
+  const library = canViewFull
+    ? opts.entries.map((e) => {
+        const normalized = normalizeMediaEntryRating(e);
+        return {
+          _id: e._id,
+          title: e.title,
+          type: e.type,
+          headRating: e.headRating,
+          heartRating: e.heartRating,
+          rating: normalized.rating,
+          ratingSystem: normalized.ratingSystem,
+          dateWatched: e.dateWatched,
+          creator: e.creator,
+          posterUrl: e.posterUrl,
+          notes: includeNotes ? e.notes : undefined,
+          isFavorite: includeFavorite ? e.isFavorite : undefined,
+          tags: e.tags,
+          relogs: normalized.relogs?.map((r) => ({
+            ...r,
+            notes: includeNotes ? r.notes : undefined,
+          })),
+        };
+      })
+    : [];
+
+  const projectedSettings: {
+    ratingSystem: ActiveRatingSystem;
+    displayName: string;
+    username?: string;
+    bio?: string;
+    avatarUrl?: string;
+    profileShowcase: ProfileShowcaseValue;
+    profileVisibility: ProfileVisibilityValue;
+    profilePrivacy?: ProfilePrivacyValue;
+    discoverable?: boolean;
+    shareNotes?: boolean;
+  } = {
+    ratingSystem: normalizeSettingsRatingSystem(opts.settings.ratingSystem),
+    displayName: opts.settings.displayName ?? "Journaler",
+    username: opts.settings.username,
+    bio: opts.settings.bio,
+    avatarUrl: opts.avatarUrl,
+    profileShowcase: opts.settings.profileShowcase ?? "all",
+    profileVisibility: canViewFull ? visibility : HIDDEN_VISIBILITY,
+    ...(isSelf
+      ? {
+          profilePrivacy: privacy,
+          discoverable: opts.settings.discoverable ?? false,
+          shareNotes,
+        }
+      : {}),
+  };
+
+  const result: {
+    found: true;
+    isSelf: boolean;
+    isAuthenticatedViewer: boolean;
+    targetUserId?: UserId;
+    canViewFull: boolean;
+    privacy: ProfilePrivacyValue;
+    relation: FriendRelationValue;
+    friendshipId?: FriendshipId;
+    friendCount: number;
+    settings: typeof projectedSettings;
+    library: typeof library;
+  } = {
+    found: true,
+    isSelf,
+    isAuthenticatedViewer,
+    canViewFull,
+    privacy,
+    relation,
+    friendCount: opts.friendCount,
+    settings: projectedSettings,
+    library,
+  };
+  if (isAuthenticatedViewer) {
+    result.targetUserId = opts.settings.userId;
+  }
+  if (friendshipId) {
+    result.friendshipId = friendshipId;
+  }
+  return result;
+}
 
 /**
  * Loads another user's profile, gated server-side by their privacy setting:
@@ -704,5 +1023,81 @@ export const getPublicProfile = query({
       friendshipId,
       friendCount,
     };
+  },
+});
+
+/**
+ * Loads a profile by its unique @username for shareable `/u/:username` URLs.
+ * Works for BOTH signed-in AND signed-out visitors while strictly enforcing
+ * privacy boundaries server-side (never leaking notes, internal userIds, or
+ * library items when unauthorized).
+ */
+export const getProfileByUsername = query({
+  args: {
+    username: v.string(),
+  },
+  handler: async (ctx, args) => {
+    const normalized = normalizeUsername(args.username);
+    if (!normalized) {
+      return { found: false as const };
+    }
+
+    const [settings, viewerId] = await Promise.all([
+      ctx.db
+        .query("userSettings")
+        .withIndex("by_username", (q) => q.eq("username", normalized))
+        .first(),
+      getAuthUserId(ctx),
+    ]);
+
+    if (!settings) {
+      return { found: false as const };
+    }
+
+    const isSelf = Boolean(viewerId && viewerId === settings.userId);
+    const [avatarUrl, [targetAsReq, targetAsAdd]] = await Promise.all([
+      settings.avatarStorageId
+        ? ctx.storage.getUrl(settings.avatarStorageId).then((url) => url ?? undefined)
+        : Promise.resolve(undefined),
+      getFriendshipRows(ctx, settings.userId),
+    ]);
+
+    const friendCount =
+      targetAsReq.filter((f) => f.status === "accepted").length +
+      targetAsAdd.filter((f) => f.status === "accepted").length;
+
+    let relation: FriendRelationValue = "none";
+    let friendshipId: Id<"friendships"> | undefined;
+    if (viewerId && !isSelf) {
+      const outRel = targetAsAdd.find((f) => f.requesterId === viewerId);
+      const inRel = targetAsReq.find((f) => f.addresseeId === viewerId);
+      if (outRel) {
+        relation = outRel.status === "accepted" ? "accepted" : "pending_outgoing";
+        friendshipId = outRel._id;
+      } else if (inRel) {
+        relation = inRel.status === "accepted" ? "accepted" : "pending_incoming";
+        friendshipId = inRel._id;
+      }
+    }
+
+    const privacy = settings.profilePrivacy ?? "friends";
+    const canViewFull = canViewFullProfile({ isSelf, privacy, relation });
+
+    const entries = canViewFull
+      ? await ctx.db
+          .query("mediaEntries")
+          .withIndex("by_user", (q) => q.eq("userId", settings.userId))
+          .collect()
+      : [];
+
+    return projectProfileByUsername({
+      viewerId,
+      settings,
+      avatarUrl,
+      relation,
+      friendshipId,
+      friendCount,
+      entries,
+    });
   },
 });

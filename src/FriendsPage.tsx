@@ -9,6 +9,7 @@ import ProfilePage from "./ProfilePage";
 interface FriendsPageProps {
   onBack: () => void;
   onToast: (msg: string) => void;
+  onOpenUsernameProfile?: (username: string) => void;
 }
 
 function AvatarCircle({ name, avatarUrl }: { name: string; avatarUrl?: string }) {
@@ -47,7 +48,11 @@ function errorMessage(err: unknown, fallback: string): string {
   return fallback;
 }
 
-export default function FriendsPage({ onBack, onToast }: FriendsPageProps) {
+export default function FriendsPage({
+  onBack,
+  onToast,
+  onOpenUsernameProfile,
+}: FriendsPageProps) {
   const [searchText, setSearchText] = useState("");
   const debouncedSearch = useDebouncedValue(searchText.trim(), SEARCH_DEBOUNCE_MS);
   const searchNeedle = debouncedSearch.replace(/^@+/, "");
@@ -77,6 +82,25 @@ export default function FriendsPage({ onBack, onToast }: FriendsPageProps) {
   const searchPending =
     searchTyped.length >= SEARCH_MIN_CHARS &&
     (searchText.trim() !== debouncedSearch || liveSearchResults === undefined);
+
+  const openUserProfile = (user: { userId: string; username?: string }) => {
+    if (user.username && onOpenUsernameProfile) {
+      onOpenUsernameProfile(user.username);
+      return;
+    }
+    setViewedUserId(user.userId);
+    window.scrollTo({ top: 0, behavior: "smooth" });
+  };
+
+  const handleCopyProfileLink = async (handle: string) => {
+    const url = `${window.location.origin}/u/${handle}`;
+    try {
+      await navigator.clipboard.writeText(url);
+      onToast("Profile link copied.");
+    } catch {
+      onToast(`Profile link: ${url}`);
+    }
+  };
 
   const handleSendRequest = async (targetUserId: string) => {
     setBusyId(targetUserId);
@@ -287,10 +311,7 @@ export default function FriendsPage({ onBack, onToast }: FriendsPageProps) {
                     <button
                       type="button"
                       className="friend-row-main"
-                      onClick={() => {
-                        setViewedUserId(user.userId);
-                        window.scrollTo({ top: 0, behavior: "smooth" });
-                      }}
+                      onClick={() => openUserProfile(user)}
                     >
                       <AvatarCircle name={user.displayName} avatarUrl={user.avatarUrl} />
                       <div className="min-w-0 flex-1 text-left">
@@ -308,10 +329,7 @@ export default function FriendsPage({ onBack, onToast }: FriendsPageProps) {
                       <button
                         type="button"
                         className="btn btn-ghost btn-sm"
-                        onClick={() => {
-                          setViewedUserId(user.userId);
-                          window.scrollTo({ top: 0, behavior: "smooth" });
-                        }}
+                        onClick={() => openUserProfile(user)}
                       >
                         Profile
                       </button>
@@ -371,10 +389,7 @@ export default function FriendsPage({ onBack, onToast }: FriendsPageProps) {
                   <button
                     type="button"
                     className="friend-row-main"
-                    onClick={() => {
-                      setViewedUserId(req.userId);
-                      window.scrollTo({ top: 0, behavior: "smooth" });
-                    }}
+                    onClick={() => openUserProfile(req)}
                   >
                     <AvatarCircle name={req.displayName} avatarUrl={req.avatarUrl} />
                     <div className="min-w-0 flex-1 text-left">
@@ -419,10 +434,7 @@ export default function FriendsPage({ onBack, onToast }: FriendsPageProps) {
                     <button
                       type="button"
                       className="friend-row-main"
-                      onClick={() => {
-                        setViewedUserId(req.userId);
-                        window.scrollTo({ top: 0, behavior: "smooth" });
-                      }}
+                      onClick={() => openUserProfile(req)}
                     >
                       <AvatarCircle name={req.displayName} avatarUrl={req.avatarUrl} />
                       <div className="min-w-0 flex-1 text-left">
@@ -472,10 +484,7 @@ export default function FriendsPage({ onBack, onToast }: FriendsPageProps) {
                 <button
                   type="button"
                   className="friend-row-main"
-                  onClick={() => {
-                    setViewedUserId(friend.userId);
-                    window.scrollTo({ top: 0, behavior: "smooth" });
-                  }}
+                  onClick={() => openUserProfile(friend)}
                 >
                   <AvatarCircle name={friend.displayName} avatarUrl={friend.avatarUrl} />
                   <div className="min-w-0 flex-1 text-left">
@@ -492,13 +501,20 @@ export default function FriendsPage({ onBack, onToast }: FriendsPageProps) {
                   <button
                     type="button"
                     className="btn btn-primary btn-sm"
-                    onClick={() => {
-                      setViewedUserId(friend.userId);
-                      window.scrollTo({ top: 0, behavior: "smooth" });
-                    }}
+                    onClick={() => openUserProfile(friend)}
                   >
                     View Profile
                   </button>
+                  {friend.username && (
+                    <button
+                      type="button"
+                      className="btn btn-ghost btn-sm"
+                      onClick={() => void handleCopyProfileLink(friend.username!)}
+                      title={`Copy link to @${friend.username}`}
+                    >
+                      Copy link
+                    </button>
+                  )}
                   <button
                     type="button"
                     className="btn btn-ghost btn-sm"

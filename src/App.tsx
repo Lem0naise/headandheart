@@ -6,6 +6,7 @@ import {
   useQuery,
   useAction,
 } from "convex/react";
+import { ConvexError } from "convex/values";
 import { api } from "../convex/_generated/api";
 import type { Id } from "../convex/_generated/dataModel";
 import { useAuthActions } from "@convex-dev/auth/react";
@@ -32,6 +33,7 @@ import {
   resizeAvatarFile,
   resolveMovedNotes,
   type ColorThemeId,
+  type FriendRelation,
   type MediaEntry,
   type MediaType,
   type RoutePath,
@@ -64,11 +66,34 @@ const ExportModal = lazy(() => import("./ExportModal"));
 const AboutPage = lazy(() => import("./AboutPage"));
 const ImportGuidePage = lazy(() => import("./ImportGuidePage"));
 
-function readRoutePath(): RoutePath {
-  const pathname = window.location.pathname.replace(/\/+$/, "");
-  if (pathname === "/about") return "/about";
-  if (pathname === "/import") return "/import";
-  return "/";
+type AppRoute =
+  | { kind: "home" }
+  | { kind: "about" }
+  | { kind: "import" }
+  | { kind: "profile"; username: string };
+
+function parseRoutePath(pathname: string): AppRoute {
+  const trimmed = pathname.replace(/\/+$/, "") || "/";
+  if (trimmed === "/about") return { kind: "about" };
+  if (trimmed === "/import") return { kind: "import" };
+  const profileMatch = /^\/u\/([^/]+)$/.exec(trimmed);
+  if (profileMatch) {
+    let decoded = profileMatch[1];
+    try {
+      decoded = decodeURIComponent(decoded);
+    } catch {
+      /* keep raw segment if malformed percent-encoding */
+    }
+    const handle = decoded.trim().replace(/^@+/, "");
+    if (handle) {
+      return { kind: "profile", username: handle };
+    }
+  }
+  return { kind: "home" };
+}
+
+function readRoutePath(): AppRoute {
+  return parseRoutePath(window.location.pathname);
 }
 
 function scrollToElementById(id: string, attempts = 8) {
@@ -568,10 +593,268 @@ class ViewErrorBoundary extends Component<{ children: ReactNode }, { failed: boo
   }
 }
 
+function UsernameProfileRoute({
+  username,
+  isAuthenticated,
+  backLabel,
+  onBack,
+  onOpenFriends,
+  onNavigate,
+  onSignIn,
+  onToast,
+}: {
+  username: string;
+  isAuthenticated: boolean;
+  backLabel: string;
+  onBack: () => void;
+  onOpenFriends: () => void;
+  onNavigate: (path: RoutePath) => void;
+  onSignIn: () => void;
+  onToast: (msg: string) => void;
+}) {
+  const profile = useQuery(api.users.getProfileByUsername, { username });
+  const sendFriendRequest = useMutation(api.users.sendFriendRequest);
+  const respondToFriendRequest = useMutation(api.users.respondToFriendRequest);
+  const removeFriend = useMutation(api.users.removeFriend);
+  const [busy, setBusy] = useState(false);
+
+  const normalizedHandle = username.trim().toLowerCase().replace(/^@+/, "");
+
+  useEffect(() => {
+    if (profile && profile.found) {
+      const handle = profile.settings.username ?? normalizedHandle;
+      const name = profile.settings.displayName?.trim();
+      document.title =
+        name && name !== "Journaler"
+          ? `${name} (@${handle}) — Head & Heart`
+          : `@${handle} — Head & Heart`;
+    } else if (profile && !profile.found) {
+      document.title = `@${normalizedHandle} — Head & Heart`;
+    }
+  }, [profile, normalizedHandle]);
+
+  if (profile === undefined) {
+    return (
+      <div className="collection-content">
+        <StatsLoadingSkeleton />
+      </div>
+    );
+  }
+
+  if (!profile.found) {
+    return (
+      <div className="collection-content">
+        <section className="page-sheet empty-state">
+          <h1 className="text-3xl mb-2">
+            No journaler found at @{normalizedHandle}
+          </h1>
+          <p className="margin-note mb-5">
+            Double-check the handle, or head back to Head &amp; Heart.
+          </p>
+          <button
+            type="button"
+            className="btn btn-primary btn-sm"
+            onClick={onBack}
+          >
+            {backLabel}
+          </button>
+        </section>
+      </div>
+    );
+  }
+
+  const targetUserId = profile.targetUserId;
+  const friendshipId = profile.friendshipId;
+  const relation: FriendRelation = profile.relation;
+
+  const extractErr = (err: unknown, fallback: string) =>
+    err instanceof ConvexError && typeof err.data === "string"
+      ? err.data
+      : fallback;
+
+  const handleSendRequest = async () => {
+    if (!targetUserId) return;
+    setBusy(true);
+    try {
+      await sendFriendRequest({ targetUserId });
+      onToast("Friend request sent.");
+    } catch (err) {
+      console.error("Failed to send friend request:", err);
+      onToast(extractErr(err, "Could not send friend request."));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleRespond = async (accept: boolean) => {
+    if (!friendshipId) return;
+    setBusy(true);
+    try {
+      await respondToFriendRequest({ friendshipId, accept });
+      onToast(accept ? "Friend request accepted!" : "Request declined.");
+    } catch (err) {
+      console.error("Failed to respond to request:", err);
+      onToast(extractErr(err, "Could not update request."));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleRemove = async (label = "Removed friend.") => {
+    if (!friendshipId) return;
+    setBusy(true);
+    try {
+      await removeFriend({ friendshipId });
+      onToast(label);
+    } catch (err) {
+      console.error("Failed to remove friend:", err);
+      onToast(extractErr(err, "Could not remove friend."));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  let headerAction: ReactNode = undefined;
+  if (!profile.isSelf && profile.isAuthenticatedViewer && targetUserId) {
+    if (relation === "accepted") {
+      headerAction = (
+        <button
+          type="button"
+          className="btn btn-ghost btn-sm"
+          disabled={busy}
+          onClick={() => void handleRemove()}
+        >
+          Friends ✓ · Remove
+        </button>
+      );
+    } else if (relation === "pending_outgoing") {
+      headerAction = (
+        <button
+          type="button"
+          className="btn btn-ghost btn-sm"
+          disabled={busy}
+          onClick={() => void handleRemove("Request cancelled.")}
+        >
+          Request sent · Cancel
+        </button>
+      );
+    } else if (relation === "pending_incoming") {
+      headerAction = (
+        <div className="flex items-center gap-2">
+          <button
+            type="button"
+            className="btn btn-primary btn-sm"
+            disabled={busy}
+            onClick={() => void handleRespond(true)}
+          >
+            Accept
+          </button>
+          <button
+            type="button"
+            className="btn btn-ghost btn-sm"
+            disabled={busy}
+            onClick={() => void handleRespond(false)}
+          >
+            Decline
+          </button>
+        </div>
+      );
+    } else {
+      headerAction = (
+        <button
+          type="button"
+          className="btn btn-primary btn-sm"
+          disabled={busy}
+          onClick={() => void handleSendRequest()}
+        >
+          + Add friend
+        </button>
+      );
+    }
+  }
+
+  const lockedMessage = !profile.isAuthenticatedViewer
+    ? profile.privacy === "private"
+      ? "This journal is private."
+      : `This journal is only visible to friends of @${profile.settings.username ?? normalizedHandle}.`
+    : profile.privacy === "private"
+    ? "This journal is private."
+    : relation === "pending_outgoing"
+    ? "Friend request sent. Their journal will appear here once they accept."
+    : relation === "pending_incoming"
+    ? "Accept their friend request to see their journal."
+    : "Add them as a friend to see their journal and ratings.";
+
+  const lockedAction =
+    !profile.isAuthenticatedViewer && !profile.canViewFull ? (
+      <button
+        type="button"
+        className="btn btn-primary btn-sm"
+        onClick={onSignIn}
+      >
+        Sign in to connect / view this journal
+      </button>
+    ) : undefined;
+
+  const footerContent =
+    !profile.isAuthenticatedViewer && profile.canViewFull ? (
+      <section className="page-sheet almanac-section text-center">
+        <p className="text-xl mb-1">Start your own pocket media journal</p>
+        <p className="margin-note mb-4">
+          Track movies, books, TV shows, video games, and board games in one quiet place — free and private by default.
+        </p>
+        <button
+          type="button"
+          className="btn btn-primary btn-sm"
+          onClick={onSignIn}
+        >
+          Start your journal — free
+        </button>
+      </section>
+    ) : undefined;
+
+  return (
+    <div className="collection-content">
+      <ViewErrorBoundary>
+        <Suspense fallback={<StatsLoadingSkeleton />}>
+          <ProfilePage
+            key={profile.settings.username ?? normalizedHandle}
+            entries={profile.library}
+            settings={profile.settings}
+            friendCount={profile.friendCount}
+            onOpenFriends={profile.isSelf && isAuthenticated ? onOpenFriends : undefined}
+            readOnly={!profile.isSelf}
+            locked={!profile.canViewFull}
+            lockedMessage={lockedMessage}
+            lockedAction={lockedAction}
+            footerContent={footerContent}
+            headerAction={headerAction}
+            backLabel={backLabel}
+            onBack={onBack}
+            onToast={onToast}
+            onUsernameChanged={
+              profile.isSelf
+                ? (nextHandle) => {
+                    if (nextHandle) {
+                      onNavigate(`/u/${nextHandle}`);
+                    } else {
+                      onBack();
+                    }
+                  }
+                : undefined
+            }
+          />
+        </Suspense>
+      </ViewErrorBoundary>
+    </div>
+  );
+}
+
 export default function App() {
   const { isLoading: authLoading, isAuthenticated } = useConvexAuth();
-  const [route, setRoute] = useState<RoutePath>(() => readRoutePath());
+  const [route, setRoute] = useState<AppRoute>(() => readRoutePath());
   const [view, setView] = useState<View>("home");
+  const [profileBackView, setProfileBackView] = useState<View | null>(null);
   const [wrappedYear, setWrappedYear] = useState<number | undefined>(undefined);
   const [inspectingKey, setInspectingKey] = useState<{ id: string; status: AppMode } | null>(null);
   const [statusFilter, setStatusFilter] = useState<StatusFilter>("all");
@@ -582,19 +865,28 @@ export default function App() {
   const navigate = useCallback((path: RoutePath, hash?: string) => {
     const cleanHash = hash ? hash.replace(/^#/, "") : "";
     const targetUrl = cleanHash ? `${path}#${cleanHash}` : path;
-    const currentPath = window.location.pathname.replace(/\/+$/, "") || "/";
+    const normalizedCurrent = window.location.pathname.replace(/\/+$/, "") || "/";
+    const normalizedTarget = path.replace(/\/+$/, "") || "/";
     const currentHash = window.location.hash.replace(/^#/, "");
-    if (currentPath !== path || currentHash !== cleanHash) {
+    if (normalizedCurrent !== normalizedTarget || currentHash !== cleanHash) {
       window.history.pushState({}, "", targetUrl);
     }
-    setRoute(path);
-    if (path === "/") setView("home");
+    const nextRoute = parseRoutePath(path);
+    setRoute(nextRoute);
+    if (nextRoute.kind !== "profile") {
+      setProfileBackView(null);
+    }
+    if (nextRoute.kind === "home") setView("home");
     if (cleanHash) {
       window.requestAnimationFrame(() => scrollToElementById(cleanHash));
     } else {
       window.scrollTo({ top: 0, behavior: "instant" });
     }
   }, []);
+
+  const navigateToSignIn = useCallback(() => {
+    navigate("/", "auth-card");
+  }, [navigate]);
 
   useEffect(() => {
     const onPopState = () => setRoute(readRoutePath());
@@ -610,12 +902,15 @@ export default function App() {
   }, [route]);
 
   useEffect(() => {
-    document.title =
-      route === "/about"
-        ? "About Head & Heart — 2D Rating System & Cross-Media Journal"
-        : route === "/import"
-        ? "Import from Letterboxd, Goodreads, StoryGraph, IMDb & BGG — Head & Heart"
-        : "Head & Heart — Pocket Media Journal for Movies, Books, TV & Games";
+    if (route.kind === "about") {
+      document.title = "About Head & Heart — 2D Rating System & Cross-Media Journal";
+    } else if (route.kind === "import") {
+      document.title = "Import from Letterboxd, Goodreads, StoryGraph, IMDb & BGG — Head & Heart";
+    } else if (route.kind === "profile") {
+      document.title = `@${route.username.toLowerCase()} — Head & Heart`;
+    } else {
+      document.title = "Head & Heart — Pocket Media Journal for Movies, Books, TV & Games";
+    }
   }, [route]);
 
   const [cachedWorkspace, setCachedWorkspaceState] = useState<WorkspaceData | null>(() =>
@@ -777,7 +1072,7 @@ export default function App() {
 
   const handleOpenAdd = useCallback(() => {
     if (isReadOnly) return;
-    if (route !== "/") navigate("/");
+    if (route.kind !== "home") navigate("/");
     setView("home");
     setShowAddModal(true);
   }, [isReadOnly, route, navigate]);
@@ -789,7 +1084,12 @@ export default function App() {
         onNavigate={navigate}
         currentView={view}
         onViewChange={(v) => {
-          if (route !== "/") navigate("/");
+          setProfileBackView(null);
+          if (route.kind !== "home") {
+            window.history.pushState({}, "", "/");
+            setRoute({ kind: "home" });
+            window.scrollTo({ top: 0, behavior: "instant" });
+          }
           setView(v);
         }}
         searchQuery={searchQuery}
@@ -810,7 +1110,7 @@ export default function App() {
       />
 
       <main className="app-main">
-        {route === "/about" ? (
+        {route.kind === "about" ? (
           <ViewErrorBoundary>
             <Suspense fallback={<div className="collection-content"><LoadingSkeleton /></div>}>
               <AboutPage
@@ -821,7 +1121,7 @@ export default function App() {
               />
             </Suspense>
           </ViewErrorBoundary>
-        ) : route === "/import" ? (
+        ) : route.kind === "import" ? (
           <ViewErrorBoundary>
             <Suspense fallback={<div className="collection-content"><LoadingSkeleton /></div>}>
               <ImportGuidePage
@@ -841,6 +1141,40 @@ export default function App() {
               />
             </Suspense>
           </ViewErrorBoundary>
+        ) : route.kind === "profile" ? (
+          <UsernameProfileRoute
+            username={route.username}
+            isAuthenticated={isAuthenticated}
+            backLabel={
+              profileBackView === "friends" && hasWorkspaceShell
+                ? "← Back to Friends"
+                : hasWorkspaceShell
+                ? "← Back to Journal"
+                : "← Back to Home"
+            }
+            onBack={() => {
+              const targetView = profileBackView;
+              setProfileBackView(null);
+              if (targetView && hasWorkspaceShell) {
+                window.history.pushState({}, "", "/");
+                setRoute({ kind: "home" });
+                setView(targetView);
+                window.scrollTo({ top: 0, behavior: "instant" });
+              } else {
+                navigate("/");
+              }
+            }}
+            onOpenFriends={() => {
+              setProfileBackView(null);
+              window.history.pushState({}, "", "/");
+              setRoute({ kind: "home" });
+              setView("friends");
+              window.scrollTo({ top: 0, behavior: "instant" });
+            }}
+            onNavigate={navigate}
+            onSignIn={navigateToSignIn}
+            onToast={(msg) => setToast(msg)}
+          />
         ) : (
           <>
             {hasWorkspaceShell && (
@@ -942,6 +1276,10 @@ export default function App() {
                       <FriendsPage
                         onBack={() => setView("home")}
                         onToast={(msg) => setToast(msg)}
+                        onOpenUsernameProfile={(handle) => {
+                          setProfileBackView("friends");
+                          navigate(`/u/${handle}`);
+                        }}
                       />
                     </Suspense>
                   </ViewErrorBoundary>
@@ -964,7 +1302,7 @@ export default function App() {
       </main>
 
       {/* Mobile bottom bar sits outside sticky <header> to prevent fixed-positioning glitches */}
-      {hasWorkspaceShell && route === "/" && (
+      {hasWorkspaceShell && route.kind === "home" && (
         <nav className="mobile-bottom-nav md:hidden" aria-label="Primary navigation">
           <button
             className={view === "home" ? "active" : ""}
@@ -1055,7 +1393,7 @@ function Header({
   onOpenExport,
   onSignOut,
 }: {
-  route: RoutePath;
+  route: AppRoute;
   onNavigate: (path: RoutePath, hash?: string) => void;
   currentView: View;
   onViewChange: (v: View) => void;
@@ -1106,7 +1444,7 @@ function Header({
           <span>Head &amp; Heart</span>
         </button>
 
-        {isEffectivelyAuthenticated && route === "/" && currentView === "home" && (
+        {isEffectivelyAuthenticated && route.kind === "home" && currentView === "home" && (
           <div className="header-search hidden md:flex">
             <span className="search-icon" aria-hidden="true">{Icons.search}</span>
             <input
@@ -1133,7 +1471,7 @@ function Header({
           <nav className="header-actions" aria-label="Public navigation">
             <a
               href="/import"
-              className={`header-nav-link ${route === "/import" ? "active" : ""}`}
+              className={`header-nav-link ${route.kind === "import" ? "active" : ""}`}
               onClick={(e) => {
                 e.preventDefault();
                 onNavigate("/import");
@@ -1143,7 +1481,7 @@ function Header({
             </a>
             <a
               href="/about"
-              className={`header-nav-link ${route === "/about" ? "active" : ""}`}
+              className={`header-nav-link ${route.kind === "about" ? "active" : ""}`}
               onClick={(e) => {
                 e.preventDefault();
                 onNavigate("/about");
@@ -1163,7 +1501,7 @@ function Header({
               type="button"
               className="btn btn-primary btn-sm"
               onClick={() => {
-                if (route !== "/") {
+                if (route.kind !== "home") {
                   onNavigate("/", "auth-card");
                 } else {
                   document.getElementById("auth-card")?.scrollIntoView({ behavior: "smooth", block: "center" });
@@ -1341,7 +1679,7 @@ function Header({
       </div>
 
       {/* Mobile Search Bar */}
-      {isEffectivelyAuthenticated && route === "/" && currentView === "home" && (
+      {isEffectivelyAuthenticated && route.kind === "home" && currentView === "home" && (
         <div className="header-search header-search-mobile flex md:hidden">
           <span className="search-icon" aria-hidden="true">{Icons.search}</span>
           <input
