@@ -13,9 +13,17 @@ import {
 import {
   computeJournalStats,
   computeWrappedStats,
+  findExistingMediaMatch,
   getNormalizedScore,
+  mergeTags,
+  normalizeMediaTitle,
+  resolveMovedNotes,
+  type CurrentlyItem,
+  type DnfItem,
   type MediaEntry,
   type RatingSystem,
+  type WishlistItem,
+  type WorkspaceData,
 } from "../types";
 import { parseCsvImport } from "../importers";
 import type { Id } from "../../convex/_generated/dataModel";
@@ -592,5 +600,162 @@ describe("Security & state-transition simulations (auth, ownership, privacy, rat
     assert.equal(projected.rating, 4);
     assert.equal(projected.relogs?.[0].ratingSystem, "stars_5");
     assert.equal(projected.relogs?.[0].rating, 3.5);
+  });
+});
+
+describe("Existing media duplicate detection & move merge helpers (Issue #16)", () => {
+  function makeWorkspace(partial: Partial<WorkspaceData> = {}): WorkspaceData {
+    return {
+      userId: "user_1",
+      library: [],
+      currently: [],
+      wishlist: [],
+      dnf: [],
+      settings: { ratingSystem: "head_heart" },
+      ...partial,
+    };
+  }
+
+  function makeWishlist(overrides: Partial<WishlistItem> = {}): WishlistItem {
+    return {
+      _id: "wl_1" as Id<"wishlistItems">,
+      title: "Dune",
+      type: "movie",
+      dateAdded: Date.UTC(2026, 1, 10),
+      ...overrides,
+    };
+  }
+
+  function makeCurrently(overrides: Partial<CurrentlyItem> = {}): CurrentlyItem {
+    return {
+      _id: "cur_1" as Id<"currentlyItems">,
+      title: "Dune",
+      type: "book",
+      dateStarted: Date.UTC(2026, 2, 1),
+      progress: 40,
+      ...overrides,
+    };
+  }
+
+  function makeDnf(overrides: Partial<DnfItem> = {}): DnfItem {
+    return {
+      _id: "dnf_1" as Id<"dnfItems">,
+      title: "Infinite Jest",
+      type: "book",
+      dateDropped: Date.UTC(2026, 0, 15),
+      ...overrides,
+    };
+  }
+
+  it("normalizes titles by trimming, lowercasing, and collapsing internal whitespace", () => {
+    assert.equal(normalizeMediaTitle("  The   Matrix  "), "the matrix");
+    assert.equal(normalizeMediaTitle("DUNE"), "dune");
+    assert.equal(normalizeMediaTitle("   "), "");
+  });
+
+  it("returns null for empty titles or missing workspace", () => {
+    const ws = makeWorkspace({ wishlist: [makeWishlist()] });
+    assert.equal(findExistingMediaMatch(null, "Dune", "movie"), null);
+    assert.equal(findExistingMediaMatch(undefined, "Dune", "movie"), null);
+    assert.equal(findExistingMediaMatch(ws, "   ", "movie"), null);
+  });
+
+  it("matches case-insensitively and enforces media type boundaries", () => {
+    const ws = makeWorkspace({
+      wishlist: [makeWishlist({ title: "Dune", type: "movie", tags: ["scifi"] })],
+      currently: [makeCurrently({ title: "Dune", type: "book" })],
+      dnf: [makeDnf({ title: "Infinite Jest", type: "book" })],
+      library: [makeEntry({ title: "Past Lives", type: "movie" })],
+    });
+
+    const movieMatch = findExistingMediaMatch(ws, "  dUnE ", "movie");
+    assert.equal(movieMatch?.status, "wishlist");
+    assert.equal(movieMatch?._id, "wl_1");
+
+    const bookMatch = findExistingMediaMatch(ws, "DUNE", "book");
+    assert.equal(bookMatch?.status, "currently");
+    assert.equal(bookMatch?._id, "cur_1");
+
+    // Different type should not collide
+    assert.equal(findExistingMediaMatch(ws, "Dune", "tvshow"), null);
+
+    const dnfMatch = findExistingMediaMatch(ws, "infinite   jest", "book");
+    assert.equal(dnfMatch?.status, "dnf");
+    assert.equal(dnfMatch?._id, "dnf_1");
+
+    const libMatch = findExistingMediaMatch(ws, "past lives", "movie");
+    assert.equal(libMatch?.status, "library");
+    assert.equal(libMatch?._id, "entry_1");
+  });
+
+  it("prioritizes active/queued pipeline statuses over library when logging Done, and same status otherwise", () => {
+    const ws = makeWorkspace({
+      wishlist: [makeWishlist({ _id: "wl_dune" as Id<"wishlistItems">, title: "Dune", type: "movie" })],
+      library: [makeEntry({ _id: "lib_dune" as Id<"mediaEntries">, title: "Dune", type: "movie" })],
+    });
+
+    // Default / logging as Done -> prefers wishlist so it graduates cleanly instead of being orphaned
+    assert.equal(findExistingMediaMatch(ws, "Dune", "movie")?.status, "wishlist");
+    assert.equal(findExistingMediaMatch(ws, "Dune", "movie", "library")?.status, "wishlist");
+
+    // When also in currently + wishlist -> prefers currently for Done, but prefers wishlist when targeting wishlist
+    const wsBoth = makeWorkspace({
+      currently: [
+        makeCurrently({ _id: "cur_dune" as Id<"currentlyItems">, title: "Dune", type: "movie" }),
+      ],
+      wishlist: [makeWishlist({ _id: "wl_dune" as Id<"wishlistItems">, title: "Dune", type: "movie" })],
+      dnf: [makeDnf({ _id: "dnf_dune" as Id<"dnfItems">, title: "Dune", type: "movie" })],
+      library: [makeEntry({ _id: "lib_dune" as Id<"mediaEntries">, title: "Dune", type: "movie" })],
+    });
+    assert.equal(findExistingMediaMatch(wsBoth, "Dune", "movie", "library")?.status, "currently");
+    assert.equal(findExistingMediaMatch(wsBoth, "Dune", "movie", "wishlist")?.status, "wishlist");
+    assert.equal(findExistingMediaMatch(wsBoth, "Dune", "movie", "dnf")?.status, "dnf");
+  });
+
+  it("picks the most recent item when multiple matches already exist in the same collection", () => {
+    const ws = makeWorkspace({
+      library: [
+        makeEntry({
+          _id: "older" as Id<"mediaEntries">,
+          title: "Solaris",
+          type: "movie",
+          dateWatched: Date.UTC(2020, 0, 1),
+        }),
+        makeEntry({
+          _id: "newer" as Id<"mediaEntries">,
+          title: "Solaris",
+          type: "movie",
+          dateWatched: Date.UTC(2026, 4, 1),
+        }),
+      ],
+    });
+    const match = findExistingMediaMatch(ws, "Solaris", "movie");
+    assert.equal(match?._id, "newer");
+  });
+
+  it("merges existing and new tags with normalization, deduplication, and 10-tag cap", () => {
+    assert.deepEqual(
+      mergeTags(["Sci-Fi", "classic"], ["#sci-fi", "IMAX", "2026"]),
+      ["sci-fi", "classic", "imax", "2026"]
+    );
+    assert.deepEqual(mergeTags(undefined, ["new-tag"]), ["new-tag"]);
+    assert.deepEqual(mergeTags(["kept"], []), ["kept"]);
+    assert.deepEqual(mergeTags(undefined, undefined), []);
+
+    const many = mergeTags(
+      ["t1", "t2", "t3", "t4", "t5", "t6"],
+      ["t7", "t8", "t9", "t10", "t11", "t12"]
+    );
+    assert.equal(many.length, 10);
+    assert.deepEqual(many, ["t1", "t2", "t3", "t4", "t5", "t6", "t7", "t8", "t9", "t10"]);
+  });
+
+  it("preserves existing notes when new notes are blank, and prefers new notes when provided", () => {
+    assert.equal(resolveMovedNotes("Recommended by Sam", ""), "Recommended by Sam");
+    assert.equal(resolveMovedNotes("Recommended by Sam", "   "), "Recommended by Sam");
+    assert.equal(resolveMovedNotes("Recommended by Sam", undefined), "Recommended by Sam");
+    assert.equal(resolveMovedNotes("Recommended by Sam", "Loved every frame!"), "Loved every frame!");
+    assert.equal(resolveMovedNotes("   ", "   "), undefined);
+    assert.equal(resolveMovedNotes(undefined, undefined), undefined);
   });
 });

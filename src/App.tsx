@@ -24,10 +24,13 @@ import {
 } from "react";
 import {
   COLOR_THEMES,
+  findExistingMediaMatch,
   getNormalizedScore,
+  mergeTags,
   normalizeTag,
   reexperienceVerb,
   resizeAvatarFile,
+  resolveMovedNotes,
   type ColorThemeId,
   type MediaEntry,
   type MediaType,
@@ -325,19 +328,19 @@ const RATING_SYSTEM_OPTIONS: {
   {
     value: "head_heart",
     label: "Head & Heart",
-    description: "",
+    description: "Rate craft (Head) & enjoyment (Heart) separately on a 6×6 grid",
     preview: "4.5",
   },
   {
     value: "stars_5",
     label: "5 Stars",
-    description: "",
+    description: "Classic 0.5–5 star scale with half-stars",
     preview: "★★★★½",
   },
   {
     value: "thumbs",
     label: "Thumbs",
-    description: "",
+    description: "Quick thumbs up or thumbs down",
     preview: (
       <span className="inline-flex items-center gap-1">
         <span className="thumb-preview-icon">{Icons.thumbUp}</span>
@@ -349,7 +352,7 @@ const RATING_SYSTEM_OPTIONS: {
   {
     value: "none",
     label: "Notes only",
-    description: "",
+    description: "No scores — just dates and thoughts",
     preview: "✎",
   },
 ];
@@ -371,6 +374,14 @@ function statusLabel(status: StatusFilter): string {
   if (status === "currently") return "In Progress";
   if (status === "dnf") return "DNF";
   return "Wishlist";
+}
+
+function matchDatePhrase(item: UnifiedMedia): string {
+  const dateText = formatShortDate(item.activityDate);
+  if (item.status === "library") return `logged ${dateText}`;
+  if (item.status === "currently") return `started ${dateText}`;
+  if (item.status === "dnf") return `dropped ${dateText}`;
+  return `added ${dateText}`;
 }
 
 function formatShortDate(timestamp: number): string {
@@ -1636,6 +1647,15 @@ function Content({
     [workspace]
   );
 
+  const showRatingSort =
+    (statusFilter === "all" || statusFilter === "library") && ratingSystem !== "none";
+  const effectiveSortOption: SortOption =
+    !showRatingSort && (sortOption === "rating" || sortOption === "ratingAscending")
+      ? "dateNewest"
+      : sortOption;
+  const isSortingByRating =
+    showRatingSort && (effectiveSortOption === "rating" || effectiveSortOption === "ratingAscending");
+
   const filteredItems = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
     const qTag = q.replace(/^#+/, "");
@@ -1671,7 +1691,7 @@ function Content({
     }
 
     const sorted = [...list];
-    switch (sortOption) {
+    switch (effectiveSortOption) {
       case "dateNewest":
         sorted.sort((a, b) => b.activityDate - a.activityDate);
         break;
@@ -1686,7 +1706,7 @@ function Content({
         break;
       case "rating":
       case "ratingAscending": {
-        const dir = sortOption === "rating" ? -1 : 1;
+        const dir = effectiveSortOption === "rating" ? -1 : 1;
         sorted.sort((a, b) => {
           const scoreA = a.status === "library" ? getNormalizedScore(a, headWeight) : null;
           const scoreB = b.status === "library" ? getNormalizedScore(b, headWeight) : null;
@@ -1699,7 +1719,7 @@ function Content({
       }
     }
     return sorted;
-  }, [allUnified, statusFilter, typeFilter, tagFilter, searchQuery, sortOption, headWeight]);
+  }, [allUnified, statusFilter, typeFilter, tagFilter, searchQuery, effectiveSortOption, headWeight]);
 
   // Global keyboard shortcuts: '/' or 'f' focuses search, 'n' opens quick log
   useEffect(() => {
@@ -1730,11 +1750,6 @@ function Content({
     window.addEventListener("keydown", handleKeyDown);
     return () => window.removeEventListener("keydown", handleKeyDown);
   }, [readOnly, onOpenAddModal]);
-
-  const showRatingSort =
-    (statusFilter === "all" || statusFilter === "library") && ratingSystem !== "none";
-  const isSortingByRating =
-    showRatingSort && (sortOption === "rating" || sortOption === "ratingAscending");
 
   const defaultAddStatus: AppMode = statusFilter === "all" ? "library" : statusFilter;
 
@@ -1790,7 +1805,7 @@ function Content({
           <select
             className="select select-compact"
             aria-label="Sort entries"
-            value={sortOption}
+            value={effectiveSortOption}
             onChange={(e) => setSortOption(e.target.value as SortOption)}
           >
             <option value="dateNewest">Newest</option>
@@ -1840,6 +1855,15 @@ function Content({
           initialType={typeFilter === "all" ? undefined : typeFilter}
           ratingSystem={ratingSystem}
           existingTags={availableTags.map((t) => t.tag)}
+          workspace={workspace}
+          onLogReexperience={(entry) => {
+            onCloseAddModal();
+            setReexperiencingItem(entry);
+          }}
+          onEditExisting={(item) => {
+            onCloseAddModal();
+            setEditingItem(item);
+          }}
           onClose={onCloseAddModal}
           onSuccess={onToast}
         />
@@ -3292,13 +3316,16 @@ function MediaSearchAutocomplete({
   );
 }
 
-/** Unified Add / Edit modal supporting all three statuses and any rating system (optional). */
+/** Unified Add / Edit modal supporting all statuses and any rating system (optional). */
 function MediaModal({
   existing,
   initialStatus = "library",
   initialType,
   ratingSystem,
   existingTags = [],
+  workspace,
+  onLogReexperience,
+  onEditExisting,
   onClose,
   onSuccess,
 }: {
@@ -3307,6 +3334,9 @@ function MediaModal({
   initialType?: MediaType;
   ratingSystem: RatingSystem;
   existingTags?: string[];
+  workspace?: WorkspaceData | null;
+  onLogReexperience?: (entry: MediaEntry) => void;
+  onEditExisting?: (item: UnifiedMedia) => void;
   onClose: () => void;
   onSuccess?: (message: string) => void;
 }) {
@@ -3436,6 +3466,19 @@ function MediaModal({
   const [bulkMode, setBulkMode] = useState(false);
   const [bulkText, setBulkText] = useState("");
   const [loading, setLoading] = useState(false);
+  const [declinedMoveKey, setDeclinedMoveKey] = useState<string | null>(null);
+
+  const existingMatch = useMemo(
+    () => (isEditing ? null : findExistingMediaMatch(workspace, title, type, status)),
+    [isEditing, workspace, title, type, status]
+  );
+
+  const canMoveExistingMatch = Boolean(
+    existingMatch && existingMatch.status !== "library" && existingMatch.status !== status
+  );
+  const matchKey = existingMatch ? `${existingMatch.status}:${existingMatch._id}` : null;
+  const shouldMoveExisting =
+    canMoveExistingMatch && matchKey !== null && declinedMoveKey !== matchKey;
 
   // Escape to close
   useEffect(() => {
@@ -3587,6 +3630,91 @@ function MediaModal({
           });
           onSuccess?.("Saved.");
         }
+      } else if (
+        shouldMoveExisting &&
+        existingMatch &&
+        existingMatch.status !== "library" &&
+        existingMatch.status !== status
+      ) {
+        const r = status === "library" ? buildRatingPayload() : null;
+        const mergedTags = mergeTags(existingMatch.tags, finalTags);
+        const mergedNotes = resolveMovedNotes(existingMatch.notes, trimmedNotes);
+        const mergedCreator = trimmedCreator ?? existingMatch.creator;
+        const mergedPosterUrl = posterUrl ?? existingMatch.posterUrl;
+        const matchProgressSource =
+          existingMatch.status === "currently" || existingMatch.status === "dnf"
+            ? existingMatch
+            : undefined;
+        const userEnteredProgress =
+          progress > 0 || (useSeasonEpisode && (currentSeason > 0 || currentEpisode > 0));
+        const resolvedProgress =
+          status === "currently"
+            ? userEnteredProgress
+              ? progress
+              : matchProgressSource?.progress ?? 0
+            : status === "dnf"
+              ? userEnteredProgress
+                ? progress > 0
+                  ? progress
+                  : undefined
+                : matchProgressSource?.progress
+              : undefined;
+        const resolvedTotalPages =
+          type === "book"
+            ? totalPages > 0
+              ? totalPages
+              : matchProgressSource?.totalPages
+            : undefined;
+        const resolvedTotalEpisodes =
+          type === "tvshow"
+            ? totalEpisodes > 0
+              ? totalEpisodes
+              : matchProgressSource?.totalEpisodes
+            : undefined;
+        const resolvedSeason =
+          type === "tvshow"
+            ? userEnteredProgress
+              ? useSeasonEpisode && currentSeason > 0
+                ? currentSeason
+                : undefined
+              : matchProgressSource?.currentSeason
+            : undefined;
+        const resolvedEpisode =
+          type === "tvshow"
+            ? userEnteredProgress
+              ? useSeasonEpisode && currentEpisode > 0
+                ? currentEpisode
+                : undefined
+              : matchProgressSource?.currentEpisode
+            : undefined;
+
+        await moveItemStatus({
+          fromStatus: existingMatch.status,
+          toStatus: status,
+          libraryId: undefined,
+          currentlyId: existingMatch.status === "currently" ? existingMatch._id : undefined,
+          wishlistId: existingMatch.status === "wishlist" ? existingMatch._id : undefined,
+          dnfId: existingMatch.status === "dnf" ? existingMatch._id : undefined,
+          title: trimmedTitle,
+          type,
+          date: timestamp,
+          creator: mergedCreator,
+          notes: mergedNotes,
+          reason: status === "dnf" ? trimmedReason : undefined,
+          posterUrl: mergedPosterUrl,
+          headRating: r?.headRating,
+          heartRating: r?.heartRating,
+          rating: r?.rating,
+          ratingSystem: r?.ratingSystem,
+          isFavorite: status === "library" ? isFavorite : undefined,
+          progress: resolvedProgress,
+          totalPages: resolvedTotalPages,
+          totalEpisodes: resolvedTotalEpisodes,
+          currentSeason: resolvedSeason,
+          currentEpisode: resolvedEpisode,
+          tags: mergedTags.length > 0 ? mergedTags : undefined,
+        });
+        onSuccess?.(`Moved from ${statusLabel(existingMatch.status)} to ${statusLabel(status)}.`);
       } else {
         if (status === "library") {
           const r = buildRatingPayload();
@@ -3827,6 +3955,75 @@ function MediaModal({
               }}
             />
 
+            {/* Live existing-item match banner when creating a new entry */}
+            {!isEditing && existingMatch && (
+              <div className="match-banner" role="status">
+                {canMoveExistingMatch ? (
+                  <>
+                    <div className="match-banner-title">
+                      Already in your <strong>{statusLabel(existingMatch.status)}</strong> (
+                      {matchDatePhrase(existingMatch)}) — Move to{" "}
+                      <strong>{statusLabel(status)}</strong> instead of creating a duplicate
+                    </div>
+                    <label className="match-banner-toggle">
+                      <input
+                        type="checkbox"
+                        checked={shouldMoveExisting}
+                        onChange={(e) => setDeclinedMoveKey(e.target.checked ? null : matchKey)}
+                      />
+                      <span>Move existing item (keeps tags &amp; list memberships)</span>
+                    </label>
+                    {shouldMoveExisting && existingMatch.notes && !notes.trim() && (
+                      <div className="match-banner-hint">
+                        Existing notes will be kept if left blank.
+                      </div>
+                    )}
+                  </>
+                ) : existingMatch.status === "library" ? (
+                  <>
+                    <div className="match-banner-title">
+                      Already in your <strong>Library</strong> ({matchDatePhrase(existingMatch)})
+                    </div>
+                    <div className="match-banner-actions">
+                      {onLogReexperience && (
+                        <button
+                          type="button"
+                          className="btn btn-primary btn-sm"
+                          onClick={() => onLogReexperience(existingMatch)}
+                        >
+                          Log as {reexperienceVerb(existingMatch.type)}
+                        </button>
+                      )}
+                      <span className="match-banner-hint">
+                        Or save below as a separate entry.
+                      </span>
+                    </div>
+                  </>
+                ) : (
+                  <>
+                    <div className="match-banner-title">
+                      Already in your <strong>{statusLabel(existingMatch.status)}</strong> (
+                      {matchDatePhrase(existingMatch)})
+                    </div>
+                    <div className="match-banner-actions">
+                      {onEditExisting && (
+                        <button
+                          type="button"
+                          className="btn btn-ghost btn-sm"
+                          onClick={() => onEditExisting(existingMatch)}
+                        >
+                          Edit existing
+                        </button>
+                      )}
+                      <span className="match-banner-hint">
+                        You can still add below if this is a separate entry.
+                      </span>
+                    </div>
+                  </>
+                )}
+              </div>
+            )}
+
             {/* Optional Creator (Director / Author / Developer / Designer) */}
             <input
               className="input w-full"
@@ -4006,7 +4203,13 @@ function MediaModal({
                 className="btn btn-primary btn-sm"
                 disabled={loading || !title.trim()}
               >
-                {loading ? "…" : isEditing ? "Save" : "Add"}
+                {loading
+                  ? "…"
+                  : isEditing
+                    ? "Save"
+                    : shouldMoveExisting
+                      ? `Move to ${statusLabel(status)}`
+                      : "Add"}
               </button>
             </div>
           </form>
