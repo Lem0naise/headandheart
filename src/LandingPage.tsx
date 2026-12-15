@@ -121,6 +121,12 @@ export default function LandingPage({
   const [previewSystem, setPreviewSystem] = useState<RatingSystem>("head_heart");
 
   const scrollToAuth = () => {
+    try {
+      sessionStorage.setItem("headandheart_open_signup", "1");
+    } catch {
+      /* ignore */
+    }
+    window.dispatchEvent(new Event("hh-open-signup"));
     document.getElementById("auth-card")?.scrollIntoView({ behavior: "smooth", block: "center" });
   };
 

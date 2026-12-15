@@ -1552,6 +1552,16 @@ export default function App() {
       }
       const targetUrl = cleanHash ? `${targetBase}#${cleanHash}` : targetBase;
       const current = `${window.location.pathname}${window.location.search}${window.location.hash}`;
+      if (cleanHash === "auth-card") {
+        try {
+          const path = `${window.location.pathname}${window.location.search}`;
+          if (path !== "/" && !path.startsWith("/?")) {
+            sessionStorage.setItem("headandheart_return_to", path);
+          }
+        } catch {
+          /* ignore */
+        }
+      }
       if (current !== targetUrl) {
         window.history.pushState({}, "", targetUrl);
       }
@@ -1571,13 +1581,37 @@ export default function App() {
 
   useEffect(() => {
     if (!isAuthenticated || route.kind !== "home") return;
-    const destination = new URLSearchParams(window.location.search).get("returnTo");
-    if (destination && /^\/(lists|media)\/[a-zA-Z0-9_-]{1,80}(#pick-[a-zA-Z0-9_-]{1,80})?$/.test(destination)) {
+    let destination = new URLSearchParams(window.location.search).get("returnTo");
+    if (!destination) {
+      try {
+        const remembered = sessionStorage.getItem("headandheart_return_to");
+        if (remembered) {
+          sessionStorage.removeItem("headandheart_return_to");
+          destination = remembered;
+        }
+      } catch {
+        /* ignore */
+      }
+    }
+    if (!destination) return;
+    if (destination === "/import") {
+      navigate("/import");
+      return;
+    }
+    if (/^\/(?:u|compare)\/[^/?#]+$/.test(destination) || /^\/(?:lists|media)\/[a-zA-Z0-9_-]{1,80}(?:#pick-[a-zA-Z0-9_-]{1,80})?$/.test(destination)) {
       window.location.replace(destination);
     }
-  }, [isAuthenticated, route.kind]);
+  }, [isAuthenticated, route.kind, navigate]);
 
   const navigateToSignIn = useCallback(() => {
+    try {
+      const path = `${window.location.pathname}${window.location.search}`;
+      if (path !== "/" && !path.startsWith("/?")) {
+        sessionStorage.setItem("headandheart_return_to", path);
+      }
+    } catch {
+      /* ignore */
+    }
     navigate("/", "auth-card");
   }, [navigate]);
 
@@ -2014,6 +2048,7 @@ export default function App() {
                     navigate("/");
                     setShowImport(true);
                   } else {
+                    try { sessionStorage.setItem("headandheart_open_signup", "1"); } catch { /* ignore */ }
                     navigate("/", "auth-card");
                   }
                 }}
@@ -2653,7 +2688,18 @@ function Header({
 
 function SignInForm() {
   const { signIn } = useAuthActions();
-  const [flow, setFlow] = useState<"signIn" | "signUp">("signIn");
+  const [flow, setFlow] = useState<"signIn" | "signUp">(() => {
+    try {
+      return sessionStorage.getItem("headandheart_open_signup") === "1" ? "signUp" : "signIn";
+    } catch {
+      return "signIn";
+    }
+  });
+  useEffect(() => {
+    const onOpenSignup = () => setFlow("signUp");
+    window.addEventListener("hh-open-signup", onOpenSignup);
+    return () => window.removeEventListener("hh-open-signup", onOpenSignup);
+  }, []);
   const [selectedSystem, setSelectedSystem] = useState<RatingSystem>("head_heart");
   const [displayName, setDisplayName] = useState("");
   const [bio, setBio] = useState("");
@@ -2808,7 +2854,11 @@ function SignInForm() {
             type="button"
             className="underline cursor-pointer bg-transparent border-0 text-inherit"
             onClick={() => {
-              setFlow(flow === "signIn" ? "signUp" : "signIn");
+              const next = flow === "signIn" ? "signUp" : "signIn";
+              try {
+                if (next === "signIn") sessionStorage.removeItem("headandheart_open_signup");
+              } catch { /* ignore */ }
+              setFlow(next);
               setError(null);
             }}
           >
