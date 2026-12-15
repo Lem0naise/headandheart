@@ -3141,8 +3141,29 @@ dialog.modal-overlay::backdrop { background: transparent; }
   align-items: center;
   gap: 0.4rem;
   overflow-x: auto;
-  padding-bottom: 0.25rem;
+  padding-bottom: 0.45rem;
   margin-bottom: 1rem;
+  scroll-snap-type: x proximity;
+  scrollbar-width: thin;
+  scrollbar-color: var(--app-border) transparent;
+  -webkit-overflow-scrolling: touch;
+}
+
+.lb-type-bar::-webkit-scrollbar {
+  height: 4px;
+}
+
+.lb-type-bar::-webkit-scrollbar-thumb {
+  background: var(--app-border);
+  border-radius: 999px;
+}
+
+@media (max-width: 767px) {
+  .lb-type-bar {
+    padding-inline-end: 1.25rem;
+    -webkit-mask-image: linear-gradient(to right, #000 0, #000 calc(100% - 1.1rem), transparent 100%);
+    mask-image: linear-gradient(to right, #000 0, #000 calc(100% - 1.1rem), transparent 100%);
+  }
 }
 
 .lb-type-pill {
@@ -3157,12 +3178,18 @@ dialog.modal-overlay::backdrop { background: transparent; }
   font-size: 0.88rem;
   white-space: nowrap;
   cursor: pointer;
+  flex-shrink: 0;
+  scroll-snap-align: start;
   transition: background-color 0.12s ease, border-color 0.12s ease, color 0.12s ease;
 }
 
 .lb-type-pill:hover {
   color: var(--app-text);
   border-color: var(--color-primary);
+}
+
+.lb-type-pill:focus-visible {
+  outline-offset: -2px;
 }
 
 .lb-type-pill.active {

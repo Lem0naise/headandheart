@@ -27,7 +27,7 @@ Check cold and repeat switches with slow data, direct profile links, pending req
 
 - In `src/WrappedView.tsx` and `src/index.css`, size story mode to the available dynamic viewport (100dvh less persistent app chrome and safe areas). Reserve rows for compact progress, content and navigation. Keep Next or the final action at bottom right on every slide. Use one progress indicator on phones.
 - Compact all five slides, especially the records and Top Creators slide. Use short record rows and show the top three creators on small screens. Keep the full ranking in the continuous view. At enlarged text sizes allow the content region to scroll without moving navigation or clipping text.
-- In `src/Stats.tsx` remove the scatter plot from Stats. Both charts use Head/Heart pairs, but the scatter plot also distinguishes individual entries by media type. Keep the heat map and retain the shared scatter component for Profile pending separate feedback.
+- Remove the scatter plot from both Stats and Profile. Both charts use Head/Heart pairs, but the scatter plot is redundant with the heat map; keep only the heat map.
 
 Check all slides at 320×568, 390×844 and desktop with dense and sparse years. At default text size require no story scrolling and a consistent Next position. Verify continuous view still scrolls normally.
 

@@ -25,9 +25,12 @@ import {
 import {
   computeJournalStats,
   computeWrappedStats,
+  countEntriesByMediaType,
+  filterEntriesByMediaType,
   findExistingMediaMatch,
   findLegacyMediaMatch,
   getNormalizedScore,
+  isHeadHeartEntry,
   mergeTags,
   normalizeMediaTitle,
   resolveMovedNotes,
@@ -1281,4 +1284,72 @@ describe("Legacy backfill creator matching", () => {
     assert.equal(creatorsMatch("Josh Safdie, Benny Safdie", "Martin Scorsese"), false);
     assert.equal(creatorsMatch("", "Anthony Russo"), false);
   });
+});
+
+describe("Heatmap media type filtering", () => {
+  const sampleEntries: MediaEntry[] = [
+    makeEntry({ _id: "e1" as Id<"mediaEntries">, title: "Arrival", type: "movie", headRating: 5, heartRating: 5 }),
+    makeEntry({ _id: "e2" as Id<"mediaEntries">, title: "Severance", type: "tvshow", headRating: 5, heartRating: 4 }),
+    makeEntry({ _id: "e3" as Id<"mediaEntries">, title: "Hades", type: "videogame", headRating: 4, heartRating: 5 }),
+    makeEntry({ _id: "e4" as Id<"mediaEntries">, title: "Wingspan", type: "boardgame", headRating: 4, heartRating: 4 }),
+    makeEntry({ _id: "e5" as Id<"mediaEntries">, title: "Dune", type: "book", headRating: 5, heartRating: 3 }),
+    makeEntry({ _id: "e6" as Id<"mediaEntries">, title: "Unrated Film", type: "movie" }),
+  ];
+
+  it("filters Head & Heart entries by media type and preserves all entries for 'all'", () => {
+    const hhEntries = sampleEntries.filter(isHeadHeartEntry);
+    assert.equal(hhEntries.length, 5);
+    assert.equal(filterEntriesByMediaType(hhEntries, "all").length, 5);
+    assert.deepEqual(
+      filterEntriesByMediaType(hhEntries, "movie").map((e) => e.title),
+      ["Arrival"]
+    );
+    assert.deepEqual(
+      filterEntriesByMediaType(hhEntries, "tvshow").map((e) => e.title),
+      ["Severance"]
+    );
+    assert.deepEqual(
+      filterEntriesByMediaType(hhEntries, "videogame").map((e) => e.title),
+      ["Hades"]
+    );
+    assert.deepEqual(
+      filterEntriesByMediaType(hhEntries, "boardgame").map((e) => e.title),
+      ["Wingspan"]
+    );
+    assert.deepEqual(
+      filterEntriesByMediaType(hhEntries, "book").map((e) => e.title),
+      ["Dune"]
+    );
+  });
+
+  it("counts Head & Heart entries across all five media types", () => {
+    const hhEntries = sampleEntries.filter(isHeadHeartEntry);
+    const counts = countEntriesByMediaType(hhEntries);
+    assert.deepEqual(counts, {
+      all: 5,
+      movie: 1,
+      tvshow: 1,
+      book: 1,
+      videogame: 1,
+      boardgame: 1,
+    });
+  });
+
+  it("recomputes Head & Heart heatmap summary stats accurately for a filtered media type", () => {
+    const hhEntries = sampleEntries.filter(isHeadHeartEntry);
+    const gameOnly = filterEntriesByMediaType(hhEntries, "videogame");
+    const gameStats = computeJournalStats(gameOnly);
+    assert.equal(gameStats.averageHead, 4);
+    assert.equal(gameStats.averageHeart, 5);
+    assert.equal(gameStats.hotZone, "Head 4 / Heart 5");
+    assert.equal(gameStats.personality.title, "Heart-leaning");
+
+    const emptyFilter = filterEntriesByMediaType(
+      hhEntries.filter((e) => e.type !== "boardgame"),
+      "boardgame"
+    );
+    assert.equal(emptyFilter.length, 0);
+    assert.equal(computeJournalStats(emptyFilter).hotZone, "N/A");
+  });
+
 });
