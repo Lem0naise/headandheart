@@ -101,6 +101,7 @@ const WORKSPACE_CACHE_KEY = "headandheart_workspace_v4";
 const LEGACY_WORKSPACE_CACHE_KEY = "headandheart_workspace_v3";
 const PENDING_RATING_SYSTEM_KEY = "headandheart_pending_rating_system";
 const PENDING_PROFILE_KEY = "headandheart_pending_profile";
+const PENDING_SAVE_KEY = "headandheart_pending_save";
 const COLOR_THEME_STORAGE_KEY = "headandheart_color_theme";
 const LEGACY_CACHE_KEYS = [
   "headandheart_entries_cache_v2",
@@ -215,6 +216,11 @@ function clearPendingProfile() {
 function clearAllCaches() {
   clearWorkspaceCache();
   clearPendingProfile();
+  try {
+    sessionStorage.removeItem(PENDING_SAVE_KEY);
+  } catch {
+    /* ignore */
+  }
   [
     PENDING_RATING_SYSTEM_KEY,
     COLOR_THEME_STORAGE_KEY,
@@ -725,6 +731,51 @@ function WishlistAction({ item, listId, workspace, extraActions }: {
   const [message, setMessage] = useState("");
   const [possible, setPossible] = useState(false);
   const [saved, setSaved] = useState<{status: AppMode; id: string} | null>(null);
+  const autoSaveRan = useRef(false);
+
+  useEffect(() => {
+    if (!isAuthenticated || isLoading || autoSaveRan.current) return;
+    autoSaveRan.current = true;
+    let intent: {
+      listId?: string;
+      membershipId?: string;
+      catalogId?: string;
+      expectedTitle?: string;
+      type?: MediaType;
+      createdAt?: number;
+    } | null = null;
+    try {
+      intent = JSON.parse(sessionStorage.getItem(PENDING_SAVE_KEY) ?? "null");
+    } catch {
+      intent = null;
+    }
+    if (!intent || !intent.createdAt || Date.now() - intent.createdAt > 30 * 60_000) {
+      try { sessionStorage.removeItem(PENDING_SAVE_KEY); } catch { /* ignore */ }
+      return;
+    }
+    const matches = listId
+      ? intent.listId === listId && intent.membershipId === item.membershipId
+      : item.catalogId
+      ? intent.catalogId === item.catalogId
+      : intent.expectedTitle === item.title && intent.type === item.type;
+    if (!matches) return;
+    try { sessionStorage.removeItem(PENDING_SAVE_KEY); } catch { /* ignore */ }
+    void (async () => {
+      await Promise.resolve();
+      setBusy(true);
+      try {
+        const result = listId
+          ? await save({ listId, membershipId: item.membershipId, expectedTitle: item.title })
+          : await save({ catalogId: item.catalogId });
+        if (result.status === "ambiguous") setPossible(true);
+        else setSaved({ status: result.status === "added" ? "wishlist" : result.status, id: result.id });
+      } catch {
+        setMessage("Signed in — tap Wishlist again to finish saving this title.");
+      } finally {
+        setBusy(false);
+      }
+    })();
+  }, [isAuthenticated, isLoading, item.catalogId, item.membershipId, item.title, item.type, listId, save]);
   const match = findExistingMediaMatch(workspace, item.title, item.type, "wishlist", item.catalogId);
   const exact = match && item.catalogId && match.catalogId === item.catalogId ? match : null;
   const current = exact
@@ -739,10 +790,30 @@ function WishlistAction({ item, listId, workspace, extraActions }: {
     );
   }
   if (!isAuthenticated) {
-    const path = window.location.pathname + (item.membershipId ? `#pick-${item.membershipId}` : "");
+    const path = window.location.pathname + window.location.search + (item.membershipId ? `#pick-${item.membershipId}` : "");
+    const saveIntent = () => {
+      try {
+        sessionStorage.setItem(PENDING_SAVE_KEY, JSON.stringify({
+          listId,
+          membershipId: item.membershipId,
+          catalogId: item.catalogId,
+          expectedTitle: item.title,
+          type: item.type,
+          createdAt: Date.now(),
+        }));
+      } catch {
+        /* ignore */
+      }
+    };
     return (
       <div className="recommendation-actions">
-        <a className="btn btn-ghost btn-sm" href={`/?returnTo=${encodeURIComponent(path)}#auth-card`}>Sign in to save</a>
+        <a
+          className="btn btn-ghost btn-sm"
+          href={`/?returnTo=${encodeURIComponent(path)}#auth-card`}
+          onClick={saveIntent}
+        >
+          Sign in to save
+        </a>
         {extraActions}
       </div>
     );
