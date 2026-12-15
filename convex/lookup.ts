@@ -864,11 +864,20 @@ function normalizeCreatorName(raw: string): string {
   return normalizeCatalogTitle(raw);
 }
 
-function creatorsMatch(stored: string, provider: string): boolean {
-  const a = normalizeCreatorName(stored);
-  const b = normalizeCreatorName(provider);
-  if (!a || !b) return false;
-  return a === b || a.includes(b) || b.includes(a);
+export function creatorsMatch(stored: string, provider: string): boolean {
+  const splitNames = (raw: string): string[] =>
+    raw
+      .split(/\s*(?:,|;|\/|&|\band\b)\s*/i)
+      .map(normalizeCreatorName)
+      .filter(Boolean);
+  const storedNames = splitNames(stored);
+  const providerNames = splitNames(provider);
+  if (storedNames.length === 0 || providerNames.length === 0) return false;
+  return storedNames.some((a) =>
+    providerNames.some((b) =>
+      a === b || (a.length >= 3 && b.length >= 3 && (a.includes(b) || b.includes(a)))
+    )
+  );
 }
 
 function posterKey(url?: string): string | undefined {

@@ -42,6 +42,7 @@ import { parseCsvImport } from "../importers";
 import { parseCompareSlide, parseHomeState, parseRoutePath, serializeCompareUrl, serializeHomeState } from "../urlState";
 import { buildFriendComparison, scoreOnFive, type CompareEntryInput } from "../../convex/compareLogic";
 import { validateMediaFields } from "../../convex/validation";
+import { creatorsMatch } from "../../convex/lookup";
 import type { Id } from "../../convex/_generated/dataModel";
 
 function makeEntry(overrides: Partial<MediaEntry> = {}): MediaEntry {
@@ -1263,5 +1264,21 @@ describe("Title page matching for existing entries", () => {
       findLegacyMediaMatch({ ...base, wishlist: [wishlist] }, "Dune", "movie")?.status,
       "wishlist"
     );
+  });
+});
+
+
+describe("Legacy backfill creator matching", () => {
+  it("matches multi-creator strings regardless of name order or separators", () => {
+    assert.equal(creatorsMatch("Joe Russo, Anthony Russo", "Anthony Russo, Joe Russo"), true);
+    assert.equal(creatorsMatch("Josh Safdie, Benny Safdie", "Benny Safdie, Josh Safdie"), true);
+    assert.equal(creatorsMatch("Terry Pratchett & Neil Gaiman", "Terry Pratchett, Neil Gaiman"), true);
+    assert.equal(creatorsMatch("Terry Pratchett", "Terry Pratchett, Neil Gaiman"), true);
+  });
+
+  it("still rejects genuinely different creators", () => {
+    assert.equal(creatorsMatch("Joss Whedon", "Anthony Russo, Joe Russo"), false);
+    assert.equal(creatorsMatch("Josh Safdie, Benny Safdie", "Martin Scorsese"), false);
+    assert.equal(creatorsMatch("", "Anthony Russo"), false);
   });
 });
