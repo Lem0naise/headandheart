@@ -24,7 +24,6 @@ import {
 } from "./types";
 import {
   ContributionGraph,
-  MediaScatterPlot,
   MediaTypeFilterBar,
   Section,
   StatCard,
@@ -850,7 +849,7 @@ export default function ProfilePage({
                   />
                 </label>
                 <label className="profile-toggle-item">
-                  <span>Heatmap &amp; scatter graph</span>
+                  <span>Heatmap</span>
                   <input
                     type="checkbox"
                     checked={visibility.showHeatmapAndScatter}
@@ -1106,27 +1105,24 @@ export default function ProfilePage({
       )}
 
       {activeVisibility.showHeatmapAndScatter && (
-        <Section title="Heatmap &amp; Scatter">
+        <Section title="Heatmap">
           {hhEntries.length === 0 ? (
-            <p className="margin-note">Log a Head &amp; Heart rating to see your heatmap and scatter graph.</p>
+            <p className="margin-note">Log a Head &amp; Heart rating to see your heatmap.</p>
           ) : (
             <>
               <MediaTypeFilterBar
                 entries={hhEntries}
                 value={heatmapMediaFilter}
                 onChange={setHeatmapMediaFilter}
-                ariaLabel="Filter heatmap and scatter graph by media type"
+                ariaLabel="Filter heatmap by media type"
               />
               {filteredHhEntries.length === 0 ? (
                 <p className="margin-note py-4">
                   No Head &amp; Heart ratings for {friendlyType(heatmapMediaFilter)} yet.
                 </p>
               ) : (
-                <div className="grid grid-cols-1 lg:grid-cols-[auto_minmax(0,1fr)] gap-8 items-center">
-                  <div className="flex justify-center pl-4 pb-4">
-                    <TasteGalaxy entries={filteredHhEntries} />
-                  </div>
-                  <MediaScatterPlot entries={filteredHhEntries} />
+                <div className="flex justify-center pb-4">
+                  <TasteGalaxy entries={filteredHhEntries} />
                 </div>
               )}
             </>

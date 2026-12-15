@@ -459,21 +459,6 @@ export function friendlyType(type: string) {
   return type === "tvshow" ? "TV shows" : type === "videogame" ? "video games" : type === "boardgame" ? "board games" : `${type}s`;
 }
 
-export function friendlyTypeSingular(type: MediaType): string {
-  switch (type) {
-    case "movie":
-      return "Movie";
-    case "book":
-      return "Book";
-    case "tvshow":
-      return "TV Show";
-    case "videogame":
-      return "Video Game";
-    case "boardgame":
-      return "Board Game";
-  }
-}
-
 export function filterEntriesByMediaType<T extends { type: MediaType }>(
   entries: readonly T[],
   filter: MediaTypeFilter

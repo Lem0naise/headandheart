@@ -9,7 +9,6 @@ import {
     countEntriesByMediaType,
     filterEntriesByMediaType,
     friendlyType,
-    friendlyTypeSingular,
     getAvailableYears,
     getEntriesForYear,
     getNormalizedScore,
@@ -1098,53 +1097,6 @@ export function TasteGalaxy({ entries }: { entries: HeadHeartEntry[] }) {
             <div className="absolute bottom-[-1.5rem] left-1/2 -translate-x-1/2 text-sm opacity-55" style={{ fontFamily: "var(--font-hand)" }}>
                 Heart
             </div>
-        </div>
-    );
-}
-
-export function MediaScatterPlot({ entries }: { entries: HeadHeartEntry[] }) {
-    const size = 300;
-    const padding = 30;
-
-    const hashId = (id: string) => {
-        let h = 0;
-        for (let i = 0; i < id.length; i++) {
-            h = ((h << 5) - h) + id.charCodeAt(i);
-            h |= 0;
-        }
-        return h;
-    };
-
-    const points = entries.map((e) => {
-        const seed = hashId(e._id);
-        const jitterX = ((seed % 100) / 100 - 0.5) * 0.4;
-        const jitterY = (((seed * 31 + 7) % 100) / 100 - 0.5) * 0.4;
-        return { ...e, x: e.heartRating + jitterX, y: e.headRating + jitterY };
-    });
-
-    const scale = (val: number) => padding + (val / 5) * (size - 2 * padding);
-    const invertScale = (val: number) => size - (padding + (val / 5) * (size - 2 * padding));
-
-    return (
-        <div className="w-full max-w-[380px] mx-auto rounded-xl p-4 aspect-square relative" style={{ background: "var(--desk)", border: "1px solid var(--app-border)" }}>
-            <svg viewBox={`0 0 ${size} ${size}`} className="w-full h-full overflow-visible">
-                {[0, 1, 2, 3, 4, 5].map((i) => (
-                    <g key={i}>
-                        <line x1={scale(0)} y1={invertScale(i)} x2={scale(5)} y2={invertScale(i)} stroke="var(--app-rule)" strokeWidth="1" />
-                        <line x1={scale(i)} y1={invertScale(0)} x2={scale(i)} y2={invertScale(5)} stroke="var(--app-rule)" strokeWidth="1" />
-                        <text x={scale(0) - 10} y={invertScale(i)} dy="4" textAnchor="end" fontSize="10" fill="var(--app-muted)">{i}</text>
-                        <text x={scale(i)} y={invertScale(0) + 15} textAnchor="middle" fontSize="10" fill="var(--app-muted)">{i}</text>
-                    </g>
-                ))}
-                <text x={10} y={size / 2} transform={`rotate(-90 10,${size / 2})`} textAnchor="middle" fontSize="11" fill="var(--app-muted)" fontWeight="bold">HEAD</text>
-                <text x={size / 2} y={size - 5} textAnchor="middle" fontSize="11" fill="var(--app-muted)" fontWeight="bold">HEART</text>
-                <line x1={scale(0)} y1={invertScale(0)} x2={scale(5)} y2={invertScale(5)} stroke="var(--app-border)" strokeDasharray="4" strokeWidth="1.5" />
-                {points.map((p) => (
-                    <circle key={p._id} cx={scale(p.x)} cy={invertScale(p.y)} r={4} fill={mediaAccentColor(p.type)} opacity={0.85}>
-                        <title>{p.title} ({friendlyTypeSingular(p.type)}): Head {p.headRating}, Heart {p.heartRating}</title>
-                    </circle>
-                ))}
-            </svg>
         </div>
     );
 }

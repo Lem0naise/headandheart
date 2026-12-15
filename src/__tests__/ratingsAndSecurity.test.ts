@@ -29,7 +29,6 @@ import {
   filterEntriesByMediaType,
   findExistingMediaMatch,
   findLegacyMediaMatch,
-  friendlyTypeSingular,
   getNormalizedScore,
   isHeadHeartEntry,
   mergeTags,
@@ -1287,7 +1286,7 @@ describe("Legacy backfill creator matching", () => {
   });
 });
 
-describe("Heatmap & scatter media type filtering", () => {
+describe("Heatmap media type filtering", () => {
   const sampleEntries: MediaEntry[] = [
     makeEntry({ _id: "e1" as Id<"mediaEntries">, title: "Arrival", type: "movie", headRating: 5, heartRating: 5 }),
     makeEntry({ _id: "e2" as Id<"mediaEntries">, title: "Severance", type: "tvshow", headRating: 5, heartRating: 4 }),
@@ -1353,11 +1352,4 @@ describe("Heatmap & scatter media type filtering", () => {
     assert.equal(computeJournalStats(emptyFilter).hotZone, "N/A");
   });
 
-  it("formats singular media type labels cleanly for scatter plot tooltips", () => {
-    assert.equal(friendlyTypeSingular("movie"), "Movie");
-    assert.equal(friendlyTypeSingular("tvshow"), "TV Show");
-    assert.equal(friendlyTypeSingular("book"), "Book");
-    assert.equal(friendlyTypeSingular("videogame"), "Video Game");
-    assert.equal(friendlyTypeSingular("boardgame"), "Board Game");
-  });
 });

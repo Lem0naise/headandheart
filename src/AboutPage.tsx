@@ -86,8 +86,7 @@ export default function AboutPage({
         <p>
           The point of tracking isn&apos;t just to have a boring list.
           The Stats view turns your journal into a 6×6 taste heatmap, histograms, logs over time,
-          Wrapped, a comparison against wider crowd ratings (via TMDB and OpenLibrary), and a
-          scatter plot.
+          Wrapped, and a comparison against wider crowd ratings (via TMDB and OpenLibrary).
         </p>
         <p>
           And you can export to CSV at any time, or bring your history over from Letterboxd, Goodreads, The StoryGraph, IMDb, BoardGameGeek, or any CSV —{" "}
