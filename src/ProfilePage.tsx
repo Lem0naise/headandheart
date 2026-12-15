@@ -32,7 +32,6 @@ interface ProfilePageProps {
   entries: MediaEntry[];
   settings: UserSettings;
   friendCount?: number;
-  onOpenFriends?: () => void;
   onBack: () => void;
   onToast: (msg: string) => void;
   readOnly?: boolean;
@@ -244,7 +243,6 @@ export default function ProfilePage({
   entries,
   settings,
   friendCount,
-  onOpenFriends,
   onBack,
   onToast,
   readOnly = false,
@@ -639,80 +637,54 @@ export default function ProfilePage({
   return (
     <div className="flex flex-col gap-5 pb-12">
       <section className="page-sheet profile-header-card">
-        {!readOnly && onOpenFriends && (
-          <div className="profile-subnav" role="tablist" aria-label="Profile sections">
-            <button
-              type="button"
-              role="tab"
-              aria-selected="true"
-              className="status-pill active"
-            >
-              Profile
-            </button>
-            <button
-              type="button"
-              role="tab"
-              aria-selected="false"
-              className="status-pill"
-              onClick={onOpenFriends}
-            >
-              Friends{friendCount !== undefined ? ` (${friendCount})` : ""}
-            </button>
-          </div>
-        )}
         <h1 className="sr-only">{readOnly ? (settings.displayName || "Profile") : "Profile"}</h1>
-        <div className="flex flex-wrap items-center justify-end gap-2">
-          {headerAction}
-          {!isEditing && settings.username && (
-            <button
-              type="button"
-              onClick={() => void handleCopyProfileLink(settings.username!)}
-              className="btn btn-ghost btn-sm"
-            >
-              {readOnly ? "Copy link" : "Copy profile link"}
-            </button>
-          )}
-          {!readOnly && !isEditing && (
-            <button type="button" onClick={startEdit} className="btn btn-primary btn-sm">
-              Edit profile
-            </button>
-          )}
-          <button
-            type="button"
-            onClick={onBack}
-            className={`btn btn-ghost btn-sm ${readOnly ? "" : "hidden md:inline-flex"}`}
-          >
-            {backLabel}
-          </button>
-        </div>
-
         {!isEditing ? (
           <div className="profile-header-top">
-            {settings.avatarUrl ? (
-              <img src={settings.avatarUrl} alt={settings.displayName ?? "Profile"} className="profile-avatar-lg" />
-            ) : (
-              <div className="profile-avatar-placeholder" aria-hidden="true">
-                {initials}
-              </div>
-            )}
-            <div className="min-w-0 flex-1 mt-3 sm:mt-0">
-              <div className="flex flex-wrap items-baseline gap-2">
+            <div className="profile-identity">
+              {settings.avatarUrl ? (
+                <img src={settings.avatarUrl} alt="" className="profile-avatar-lg" />
+              ) : (
+                <div className="profile-avatar-placeholder" aria-hidden="true">
+                  {initials}
+                </div>
+              )}
+              <div className="min-w-0">
                 <h2 className="text-2xl">{settings.displayName || "Set up your name"}</h2>
                 {settings.username && (
-                  <span className="text-sm opacity-60">@{settings.username}</span>
+                  <p className="text-sm opacity-70">@{settings.username}</p>
                 )}
-              </div>
-              {friendCount !== undefined && !onOpenFriends && (
-                <div className="mt-1">
-                  <span className="profile-friend-count-pill is-static">
+                {readOnly && friendCount !== undefined && (
+                  <span className="profile-friend-count-pill is-static mt-1">
                     <strong>{friendCount}</strong>{" "}
                     <span>{friendCount === 1 ? "friend" : "friends"}</span>
                   </span>
-                </div>
+                )}
+              </div>
+            </div>
+            <p className="profile-bio margin-note whitespace-pre-line">
+              {settings.bio || (readOnly ? "No bio yet." : "No bio yet. Click Edit profile to add one.")}
+            </p>
+            <div className="profile-actions">
+              {headerAction}
+              {!readOnly && (
+                <button type="button" onClick={startEdit} className="btn btn-primary btn-sm">
+                  Edit profile
+                </button>
               )}
-              <p className="margin-note mt-1.5 whitespace-pre-line">
-                {settings.bio || (readOnly ? "No bio yet." : "No bio yet. Click Edit profile to add one.")}
-              </p>
+              {settings.username && (
+                <button
+                  type="button"
+                  onClick={() => void handleCopyProfileLink(settings.username!)}
+                  className="btn btn-ghost btn-sm"
+                >
+                  Copy link
+                </button>
+              )}
+              {readOnly && (
+                <button type="button" onClick={onBack} className="btn btn-ghost btn-sm">
+                  {backLabel}
+                </button>
+              )}
             </div>
           </div>
         ) : (
@@ -1019,6 +991,64 @@ export default function ProfilePage({
         </section>
       )}
 
+      {!locked && (
+        <section className="page-sheet almanac-section">
+          <div className="flex items-baseline justify-between gap-3 mb-4">
+            <h2 className="stats-section-title" style={{ marginBottom: 0 }}>
+              Recent Activity
+            </h2>
+            <button
+              type="button"
+              className="see-all-activity-btn"
+              onClick={() => {
+                setActivityTypeFilter("all");
+                setActivityOpen(true);
+                window.scrollTo({ top: 0, behavior: "smooth" });
+              }}
+            >
+              <span>See all activity</span>
+              <span aria-hidden="true">→</span>
+            </button>
+          </div>
+
+          {recentActivity.length === 0 ? (
+            <p className="margin-note">No activity logged yet.</p>
+          ) : (
+            <div className="top-movies-row">
+              {recentActivity.map((entry) => (
+                <button
+                  type="button"
+                  className="top-movie-card lb-recent-btn"
+                  key={entry._id}
+                  onClick={() => setSelectedEntry(entry)}
+                  title={entry.title}
+                >
+                  <div className="top-movie-poster-wrap">
+                    {entry.posterUrl ? (
+                      <img src={entry.posterUrl} alt={entry.title} className="top-movie-poster" />
+                    ) : (
+                      <div className="top-movie-poster-fallback" aria-hidden="true">
+                        <span>{mediaFallbackEmoji(entry.type)}</span>
+                      </div>
+                    )}
+                    <span className={`lb-type-badge type-${entry.type}`}>
+                      <span className="lb-type-dot" aria-hidden="true" />
+                      {mediaShortLabel(entry.type)}
+                    </span>
+                  </div>
+                  <div className="mt-1.5">
+                    <CompactPosterRating entry={entry} />
+                  </div>
+                  <p className="top-movie-title" title={entry.title}>
+                    {entry.title}
+                  </p>
+                </button>
+              ))}
+            </div>
+          )}
+        </section>
+      )}
+
       {activeVisibility.showJournalStats && (
         <Section title="Journal Stats">
           <div className="stats-grid">
@@ -1053,65 +1083,6 @@ export default function ProfilePage({
             </div>
           )}
         </Section>
-      )}
-
-      {/* Recent Activity at the bottom of the Profile page */}
-      {!locked && (
-      <section className="page-sheet almanac-section">
-        <div className="flex items-baseline justify-between gap-3 mb-4">
-          <h2 className="stats-section-title" style={{ marginBottom: 0 }}>
-            Recent Activity
-          </h2>
-          <button
-            type="button"
-            className="see-all-activity-btn"
-            onClick={() => {
-              setActivityTypeFilter("all");
-              setActivityOpen(true);
-              window.scrollTo({ top: 0, behavior: "smooth" });
-            }}
-          >
-            <span>See all activity</span>
-            <span aria-hidden="true">→</span>
-          </button>
-        </div>
-
-        {recentActivity.length === 0 ? (
-          <p className="margin-note">No activity logged yet.</p>
-        ) : (
-          <div className="top-movies-row">
-            {recentActivity.map((entry) => (
-              <button
-                type="button"
-                className="top-movie-card lb-recent-btn"
-                key={entry._id}
-                onClick={() => setSelectedEntry(entry)}
-                title={entry.title}
-              >
-                <div className="top-movie-poster-wrap">
-                  {entry.posterUrl ? (
-                    <img src={entry.posterUrl} alt={entry.title} className="top-movie-poster" />
-                  ) : (
-                    <div className="top-movie-poster-fallback" aria-hidden="true">
-                      <span>{mediaFallbackEmoji(entry.type)}</span>
-                    </div>
-                  )}
-                  <span className={`lb-type-badge type-${entry.type}`}>
-                    <span className="lb-type-dot" aria-hidden="true" />
-                    {mediaShortLabel(entry.type)}
-                  </span>
-                </div>
-                <div className="mt-1.5">
-                  <CompactPosterRating entry={entry} />
-                </div>
-                <p className="top-movie-title" title={entry.title}>
-                  {entry.title}
-                </p>
-              </button>
-            ))}
-          </div>
-        )}
-      </section>
       )}
 
       {footerContent}

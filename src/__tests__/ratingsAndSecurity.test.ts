@@ -1076,6 +1076,13 @@ describe("URL state syncing (src/urlState)", () => {
     assert.equal(bad.wrappedYear, undefined);
   });
 
+  it("restores Settings and preserves journal filters across navigation", () => {
+    const state = parseHomeState("?view=settings&status=wishlist&type=movie");
+    assert.equal(state.view, "settings");
+    assert.deepEqual(parseHomeState(serializeHomeState(state).slice(1)), state);
+    assert.equal(serializeHomeState({ ...state, view: "home" }), "/?status=wishlist&type=movie");
+  });
+
   it("round-trips serialized state and omits defaults", () => {
     assert.equal(serializeHomeState({ ...parseHomeState("") }), "/");
     const state = parseHomeState("?status=dnf&tag=cozy&q=test&view=lists");

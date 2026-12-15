@@ -25,11 +25,11 @@ const SHORT_MONTHS = [
 ];
 
 const SLIDE_META = [
-    { id: "cover", num: "01", label: "Cover & Pace" },
-    { id: "taste", num: "02", label: "Head vs. Heart" },
-    { id: "podium", num: "03", label: "The Podium" },
-    { id: "highlights", num: "04", label: "Plot Twists" },
-    { id: "wall", num: "05", label: "Poster Wall" },
+    { id: "cover", label: "Cover & Pace" },
+    { id: "taste", label: "Ratings" },
+    { id: "podium", label: "The Podium" },
+    { id: "highlights", label: "Plot Twists" },
+    { id: "wall", label: "Poster Wall" },
 ] as const;
 
 function mediaAccent(type: string): string {
@@ -1010,7 +1010,7 @@ export default function WrappedView({
                                         {wrapped.stats.journey.fastestFinish.title}
                                     </p>
                                     <p className="margin-note text-sm m-0 mt-0.5">
-                                        Finished in {formatDuration(wrapped.stats.journey.fastestFinish.ms)}
+                                        {wrapped.stats.journey.fastestFinish.ms < 3_600_000 ? "Finished the same day" : `Finished in ${formatDuration(wrapped.stats.journey.fastestFinish.ms)}`}
                                     </p>
                                 </div>
                             )}
@@ -1225,178 +1225,203 @@ export default function WrappedView({
         </article>
     );
 
-    const slides = [renderSlide1, renderSlide2, renderSlide3, renderSlide4, renderSlide5];
-
-    return (
-        <div className="flex flex-col gap-5 pb-12">
-            {/* Top Bar */}
-            <section className="page-sheet">
-                <div className="flex flex-wrap items-center justify-between gap-3">
-                    <div className="flex items-center gap-2 flex-wrap">
-                        <span
-                            className="text-2xl"
-                            style={{ fontFamily: "var(--font-hand)", color: "var(--color-primary)" }}
-                        >
-                            ✨ Wrapped
-                        </span>
-                        <div
-                            className="flex items-center gap-1.5 flex-wrap"
-                            role="tablist"
-                            aria-label="Choose Wrapped year"
-                        >
-                            {availableYears.map((yr) => (
-                                <button
-                                    key={yr}
-                                    type="button"
-                                    role="tab"
-                                    aria-selected={yr === activeYear}
-                                    onClick={() => handleSelectYear(yr)}
-                                    className={`lb-type-pill ${yr === activeYear ? "active" : ""}`}
-                                >
-                                    {yr}
-                                </button>
+    // The sheet contains every record. Bound the story to highlights so a large
+    // journal never pushes the navigation beyond the viewport.
+    const renderStory = () => {
+        const { stats, biggestHeadOverHeart, biggestHeartOverHead, biggestGlowUp } = wrapped;
+        const { fastestFinish, longestWishlist } = stats.journey;
+        switch (slideIndex) {
+            case 0:
+                return (
+                    <>
+                        <h1>Your {activeYear} Wrapped</h1>
+                        <div className="story-metrics">
+                            <p><strong>{wrapped.totalLogEvents}</strong>logs</p>
+                            <p><strong>{wrapped.activeDays}</strong>active days</p>
+                            <p><strong>{wrapped.uniqueCount}</strong>titles</p>
+                        </div>
+                        <div className="story-months" aria-label="Logs by month">
+                            {wrapped.monthCounts.map((count, idx) => (
+                                <div key={idx} title={`${SHORT_MONTHS[idx]}: ${count}`}>
+                                    <span>{count || ""}</span>
+                                    <i style={{ height: `${count / maxMonthCount * 60}%` }} />
+                                    {SHORT_MONTHS[idx][0]}
+                                </div>
                             ))}
                         </div>
-                    </div>
-
-                    <div className="flex items-center gap-2 flex-wrap">
-                        <div
-                            className="inline-flex rounded-full p-0.5"
-                            style={{
-                                background: "var(--desk)",
-                                border: "1px solid var(--app-border)",
-                            }}
-                            role="group"
-                            aria-label="Wrapped view mode"
-                        >
-                            <button
-                                type="button"
-                                onClick={() => setViewMode("slides")}
-                                className="px-3 py-1 rounded-full text-xs font-medium cursor-pointer border-0 transition-colors"
-                                style={{
-                                    background: viewMode === "slides" ? "var(--paper-raised)" : "transparent",
-                                    color: viewMode === "slides" ? "var(--app-text)" : "var(--app-muted)",
-                                }}
-                            >
-                                Story slides
-                            </button>
-                            <button
-                                type="button"
-                                onClick={() => setViewMode("sheet")}
-                                className="px-3 py-1 rounded-full text-xs font-medium cursor-pointer border-0 transition-colors"
-                                style={{
-                                    background: viewMode === "sheet" ? "var(--paper-raised)" : "transparent",
-                                    color: viewMode === "sheet" ? "var(--app-text)" : "var(--app-muted)",
-                                }}
-                            >
-                                Full sheet
-                            </button>
+                        <div className="story-types">
+                            {sortedTypes.map(({ type, count }) => (
+                                <div className="story-row" key={type}>
+                                    <span>{friendlyType(type)}</span>
+                                    <span className="chart-bar-track">
+                                        <span className="chart-bar-fill block" style={{ width: `${count / totalTypedCount * 100}%`, background: mediaAccent(type) }} />
+                                    </span>
+                                    <strong>{count}</strong>
+                                </div>
+                            ))}
                         </div>
-
-                        <button type="button" onClick={onBack} className="btn btn-ghost btn-sm">
-                            ← Back
-                        </button>
-                    </div>
-                </div>
-
-                {viewMode === "slides" && (
-                    <div className="mt-4">
-                        <div className="grid grid-cols-5 gap-1.5" role="tablist" aria-label="Wrapped slides">
-                            {SLIDE_META.map((slide, idx) => {
-                                const isActive = idx === slideIndex;
-                                const isVisited = idx <= slideIndex;
-                                return (
-                                    <button
-                                        key={slide.id}
-                                        type="button"
-                                        role="tab"
-                                        aria-selected={isActive}
-                                        aria-label={`Slide ${idx + 1}: ${slide.label}`}
-                                        onClick={() => setSlideIndex(idx)}
-                                        className="flex flex-col gap-1 text-left p-0 bg-transparent border-0 cursor-pointer group"
-                                    >
-                                        <span
-                                            className="block h-1.5 w-full rounded-full transition-all"
-                                            style={{
-                                                background: isActive
-                                                    ? "var(--color-primary)"
-                                                    : isVisited
-                                                    ? "color-mix(in srgb, var(--color-primary) 48%, var(--tape))"
-                                                    : "var(--tape)",
-                                            }}
-                                        />
-                                        <span
-                                            className="hidden sm:block text-[11px] truncate"
-                                            style={{
-                                                color: isActive ? "var(--app-text)" : "var(--app-muted)",
-                                            }}
-                                        >
-                                            {slide.num} {slide.label}
-                                        </span>
-                                    </button>
-                                );
-                            })}
+                    </>
+                );
+            case 1:
+                return stats.hhEntries.length ? (
+                    <>
+                        <h1>Head vs. Heart</h1>
+                        <div className="story-metrics">
+                            <p><strong>{stats.averageHead.toFixed(1)}</strong>Head / 5</p>
+                            <p><strong>{stats.averageHeart.toFixed(1)}</strong>Heart / 5</p>
                         </div>
-                    </div>
-                )}
-            </section>
+                        <div className="text-center">
+                            <h2>{stats.personality.icon} {stats.personality.title}</h2>
+                            <p>{stats.headHeartInsight}</p>
+                        </div>
+                        <p className="margin-note text-center">Most common pairing · {stats.hotZone}</p>
+                    </>
+                ) : (
+                    <>
+                        <h1>Your rating pulse</h1>
+                        <div className="story-metrics">
+                            <p><strong>{stats.ratedCount ? stats.averageRating.toFixed(1) : "—"}</strong>average / 5</p>
+                            <p><strong>{stats.ratedCount}</strong>rated titles</p>
+                        </div>
+                        <p className="text-center">
+                            {stats.ratedCount ? `You rated ${Math.round(stats.ratedCount / wrapped.uniqueCount * 100)}% of your titles.` : "No ratings this year."}
+                        </p>
+                    </>
+                );
+            case 2:
+                return (
+                    <>
+                        <h1>The {activeYear} podium</h1>
+                        {wrapped.podium.map(({ winner, type }) => (
+                            <div key={type} className="story-pick">
+                                {winner.posterUrl
+                                    ? <img src={winner.posterUrl} alt="" />
+                                    : <span aria-hidden="true">{mediaEmoji(type)}</span>}
+                                <div className="min-w-0">
+                                    <small style={{ color: mediaAccent(type) }}>{mediaSingular(type)}</small>
+                                    <p className="truncate" title={winner.title}>{winner.title}</p>
+                                </div>
+                                <strong>{formatCompactScore(winner)}</strong>
+                            </div>
+                        ))}
+                    </>
+                );
+            case 3: {
+                const records = [
+                    biggestHeadOverHeart && ["Head over heart", biggestHeadOverHeart.entry.title, `+${biggestHeadOverHeart.gap}`],
+                    biggestHeartOverHead && ["Heart over head", biggestHeartOverHead.entry.title, `+${biggestHeartOverHead.gap}`],
+                    biggestGlowUp && ["Biggest glow-up", biggestGlowUp.entry.title, `+${biggestGlowUp.delta.toFixed(1)}`],
+                    fastestFinish && ["Fastest finish", fastestFinish.title, formatDuration(fastestFinish.ms)],
+                    longestWishlist && ["Longest wait", longestWishlist.title, formatDuration(longestWishlist.ms)],
+                ];
+                return (
+                    <>
+                        <h1>Plot twists</h1>
+                        {!hasPlotTwists && <p>No standout records this year.</p>}
+                        <div>
+                            {records.map(record => record && (
+                                <div className="story-row" key={record[0]}>
+                                    <small>{record[0]}</small>
+                                    <span className="truncate" title={record[1]}>{record[1]}</span>
+                                    <strong>{record[2]}</strong>
+                                </div>
+                            ))}
+                        </div>
+                        {wrapped.topCreators.length > 0 && (
+                            <div>
+                                <h2>Top creators</h2>
+                                {wrapped.topCreators.slice(0, 3).map(({ name, count }, idx) => (
+                                    <div className="story-row" key={name}>
+                                        <small>{idx + 1}.</small>
+                                        <span className="truncate">{name}</span>
+                                        <strong>{count} {count === 1 ? "title" : "titles"}</strong>
+                                    </div>
+                                ))}
+                            </div>
+                        )}
+                        {wrapped.topTags.length > 0 && (
+                            <p className="truncate">Top tags · {wrapped.topTags.slice(0, 3).map(item => item.tag).join(" · ")}</p>
+                        )}
+                    </>
+                );
+            }
+            default:
+                return (
+                    <>
+                        <h1>Your {activeYear} poster wall</h1>
+                        <div className="story-wall">
+                            {wrapped.entries.slice(0, 12).map(entry => (
+                                <div key={entry._id} title={entry.title}>
+                                    {entry.posterUrl
+                                        ? <img src={entry.posterUrl} alt={entry.title} />
+                                        : <span>{mediaEmoji(entry.type)} {entry.title}</span>}
+                                </div>
+                            ))}
+                        </div>
+                        <p className="margin-note text-center">
+                            {wrapped.uniqueCount > 12 ? `12 of ${wrapped.uniqueCount} titles · See all on the full sheet` : `${wrapped.uniqueCount} ${wrapped.uniqueCount === 1 ? "title" : "titles"} this year`}
+                        </p>
+                    </>
+                );
+        }
+    };
 
-            {/* Content */}
+    return (
+        <div className={viewMode === "slides" ? "wrapped-story" : "flex flex-col gap-5 pb-12"}>
+            <div className="wrapped-toolbar">
+                <button type="button" onClick={onBack} className="btn btn-ghost btn-sm">← Back</button>
+                <select
+                    className="select select-compact"
+                    aria-label="Wrapped year"
+                    value={activeYear}
+                    onChange={event => handleSelectYear(Number(event.target.value))}
+                >
+                    {availableYears.map(year => <option key={year} value={year}>{year}</option>)}
+                </select>
+                <button
+                    type="button"
+                    className="btn btn-ghost btn-sm"
+                    onClick={() => setViewMode(viewMode === "slides" ? "sheet" : "slides")}
+                >
+                    {viewMode === "slides" ? "Full sheet" : "Story slides"}
+                </button>
+            </div>
             {viewMode === "slides" ? (
                 <>
-                    {slides[slideIndex]()}
-
-                    <nav
-                        className="flex items-center justify-between gap-3 px-1"
-                        aria-label="Slide navigation"
-                    >
+                    <div className="story-progress" role="group" aria-label="Wrapped slides">
+                        {SLIDE_META.map((slide, idx) => (
+                            <button
+                                key={slide.id}
+                                type="button"
+                                aria-current={idx === slideIndex ? "step" : undefined}
+                                aria-label={`Slide ${idx + 1}: ${slide.label}`}
+                                onClick={() => setSlideIndex(idx)}
+                            />
+                        ))}
+                    </div>
+                    <article key={`${activeYear}-${slideIndex}`} className="story-panel page-sheet" tabIndex={0}>
+                        <div>{renderStory()}</div>
+                    </article>
+                    <nav className="flex items-center justify-between" aria-label="Slide navigation">
                         <button
                             type="button"
-                            onClick={() => setSlideIndex((prev) => Math.max(0, prev - 1))}
+                            onClick={() => setSlideIndex(slideIndex - 1)}
                             disabled={slideIndex === 0}
                             className="btn btn-ghost btn-sm"
                         >
                             ← Prev
                         </button>
-
-                        <div className="flex items-center gap-2">
-                            {SLIDE_META.map((slide, idx) => (
-                                <button
-                                    key={slide.id}
-                                    type="button"
-                                    onClick={() => setSlideIndex(idx)}
-                                    aria-label={`Go to ${slide.label}`}
-                                    title={slide.label}
-                                    className="p-0 border-0 rounded-full cursor-pointer transition-all"
-                                    style={{
-                                        width: idx === slideIndex ? "1.35rem" : "0.5rem",
-                                        height: "0.5rem",
-                                        background:
-                                            idx === slideIndex ? "var(--color-primary)" : "var(--tape)",
-                                    }}
-                                />
-                            ))}
-                        </div>
-
-                        {slideIndex < SLIDE_META.length - 1 ? (
-                            <button
-                                type="button"
-                                onClick={() =>
-                                    setSlideIndex((prev) => Math.min(SLIDE_META.length - 1, prev + 1))
-                                }
-                                className="btn btn-primary btn-sm"
-                            >
-                                Next →
-                            </button>
-                        ) : (
-                            <button
-                                type="button"
-                                onClick={() => setSlideIndex(0)}
-                                className="btn btn-ghost btn-sm"
-                            >
-                                ↺ Replay
-                            </button>
-                        )}
+                        <span className="margin-note" aria-live="polite">
+                            {slideIndex + 1} / {SLIDE_META.length}
+                            <span className="sr-only"> · {SLIDE_META[slideIndex].label}</span>
+                        </span>
+                        <button
+                            type="button"
+                            onClick={() => setSlideIndex((slideIndex + 1) % SLIDE_META.length)}
+                            className="btn btn-primary btn-sm"
+                        >
+                            {slideIndex === SLIDE_META.length - 1 ? "↺ Replay" : "Next →"}
+                        </button>
                     </nav>
                 </>
             ) : (

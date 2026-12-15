@@ -15,6 +15,7 @@ import {
   useState,
   useMemo,
   useEffect,
+  useLayoutEffect,
   useRef,
   useCallback,
   useDeferredValue,
@@ -67,7 +68,12 @@ const StatsView = lazy(() => import("./Stats"));
 const WrappedView = lazy(() => import("./WrappedView"));
 const ListsPage = lazy(() => import("./ListsPage"));
 const ProfilePage = lazy(() => import("./ProfilePage"));
-const FriendsPage = lazy(() => import("./FriendsPage"));
+const loadFriendsPage = () => import("./FriendsPage");
+const FriendsPage = lazy(loadFriendsPage);
+function warmFriendsPage() {
+  // Let the normal error boundary handle a failed import on navigation.
+  void loadFriendsPage().catch(() => undefined);
+}
 const ExportModal = lazy(() => import("./ExportModal"));
 const AboutPage = lazy(() => import("./AboutPage"));
 const ImportGuidePage = lazy(() => import("./ImportGuidePage"));
@@ -657,20 +663,16 @@ class ViewErrorBoundary extends Component<{ children: ReactNode }, { failed: boo
 
 function UsernameProfileRoute({
   username,
-  isAuthenticated,
   backLabel,
   onBack,
-  onOpenFriends,
   onUsernameChanged,
   onOpenCompare,
   onSignIn,
   onToast,
 }: {
   username: string;
-  isAuthenticated: boolean;
   backLabel: string;
   onBack: () => void;
-  onOpenFriends: () => void;
   onUsernameChanged: (nextHandle: string | undefined) => void;
   onOpenCompare: (handle: string) => void;
   onSignIn: () => void;
@@ -783,7 +785,7 @@ function UsernameProfileRoute({
     if (relation === "accepted") {
       const handle = profile.settings.username ?? normalizedHandle;
       headerAction = (
-        <div className="flex flex-wrap items-center gap-2">
+        <>
           {profile.canViewFull && (
             <button
               type="button"
@@ -801,7 +803,7 @@ function UsernameProfileRoute({
           >
             Friends ✓ · Remove
           </button>
-        </div>
+        </>
       );
     } else if (relation === "pending_outgoing") {
       headerAction = (
@@ -816,7 +818,7 @@ function UsernameProfileRoute({
       );
     } else if (relation === "pending_incoming") {
       headerAction = (
-        <div className="flex items-center gap-2">
+        <>
           <button
             type="button"
             className="btn btn-primary btn-sm"
@@ -833,7 +835,7 @@ function UsernameProfileRoute({
           >
             Decline
           </button>
-        </div>
+        </>
       );
     } else {
       headerAction = (
@@ -898,7 +900,6 @@ function UsernameProfileRoute({
             entries={profile.library}
             settings={profile.settings}
             friendCount={profile.friendCount}
-            onOpenFriends={profile.isSelf && isAuthenticated ? onOpenFriends : undefined}
             readOnly={!profile.isSelf}
             locked={!profile.canViewFull}
             lockedMessage={lockedMessage}
@@ -994,7 +995,7 @@ export default function App() {
       }
       routeRef.current = nextRoute;
       setRoute(nextRoute);
-      if (nextRoute.kind !== "profile") {
+      if (nextRoute.kind !== "profile" && nextRoute.kind !== "compare") {
         setProfileBackView(null);
       }
       if (cleanHash) {
@@ -1044,6 +1045,7 @@ export default function App() {
   useEffect(() => {
     let title = "Head & Heart — Pocket Media Journal for Movies, Books, TV & Games";
     let canonicalPath = "/";
+    if (route.kind === "home" && view === "settings") title = "Settings — Head & Heart";
     if (route.kind === "about") {
       title = "About Head & Heart — 2D Rating System & Cross-Media Journal";
       canonicalPath = "/about";
@@ -1104,7 +1106,6 @@ export default function App() {
 
   // Global modals lifted to App so they work from any view (Journal or Stats)
   const [showAddModal, setShowAddModal] = useState(false);
-  const [showSettings, setShowSettings] = useState(false);
   const [showImport, setShowImport] = useState(false);
   const [showExport, setShowExport] = useState(false);
 
@@ -1126,13 +1127,6 @@ export default function App() {
     api.users.getCurrentUserId,
     isAuthenticated ? {} : "skip"
   ) as string | null | undefined;
-
-  // Only subscribe to the (cheap) friend count while the Profile view is open.
-  const liveFriendCount = useQuery(
-    api.users.getMyFriendCount,
-    isAuthenticated && view === "profile" ? {} : "skip"
-  );
-  const myFriendCount = liveFriendCount ?? 0;
 
   const [colorTheme, setColorTheme, resetColorTheme] = useColorTheme(
     liveWorkspace?.settings.colorTheme
@@ -1257,6 +1251,15 @@ export default function App() {
     Boolean(myUsername) &&
     route.username.trim().toLowerCase() === myUsername!.trim().toLowerCase();
 
+  const showingFriends = route.kind === "home" && view === "friends";
+  const showProfileNav = hasWorkspaceShell && (
+    isViewingOwnUsernameRoute || (route.kind === "home" && view === "profile") || showingFriends
+  );
+  const myFriendCount = useQuery(
+    api.users.getMyFriendCount,
+    isAuthenticated && showProfileNav ? {} : "skip"
+  );
+
   const replaceWithProfileUrl = useCallback(
     (nextHandle: string | undefined) => {
       setProfileBackView(null);
@@ -1295,11 +1298,9 @@ export default function App() {
         const nextRoute: AppRoute = { kind: "home" };
         routeRef.current = nextRoute;
         setRoute(nextRoute);
-        writeHomeUrl(next, "push");
-        window.scrollTo({ top: 0, behavior: "instant" });
-      } else {
-        writeHomeUrl(next, "push");
       }
+      writeHomeUrl(next, "push");
+      window.scrollTo({ top: 0, behavior: "instant" });
     },
     [myUsername, navigate, writeHomeUrl]
   );
@@ -1356,7 +1357,6 @@ export default function App() {
         isEffectivelyAuthenticated={hasWorkspaceShell}
         readOnly={isReadOnly}
         onAddClick={handleOpenAdd}
-        onOpenSettings={() => setShowSettings(true)}
         onOpenImport={() => setShowImport(true)}
         onOpenExport={() => setShowExport(true)}
         onSignOut={() => {
@@ -1367,6 +1367,28 @@ export default function App() {
       />
 
       <main className="app-main">
+        {showProfileNav && (
+          <nav className="collection-content profile-subnav" aria-label="Profile sections">
+            <button
+              type="button"
+              className={`status-pill${showingFriends ? "" : " active"}`}
+              aria-current={!showingFriends ? "page" : undefined}
+              onClick={() => openHomeView("profile")}
+            >
+              Profile
+            </button>
+            <button
+              type="button"
+              className={`status-pill${showingFriends ? " active" : ""}`}
+              aria-current={showingFriends ? "page" : undefined}
+              onFocus={warmFriendsPage}
+              onPointerEnter={warmFriendsPage}
+              onClick={() => openHomeView("friends")}
+            >
+              Friends{myFriendCount !== undefined ? ` (${myFriendCount})` : ""}
+            </button>
+          </nav>
+        )}
         {route.kind === "about" ? (
           <ViewErrorBoundary>
             <Suspense fallback={<div className="collection-content"><LoadingSkeleton /></div>}>
@@ -1411,7 +1433,6 @@ export default function App() {
         ) : route.kind === "profile" ? (
           <UsernameProfileRoute
             username={route.username}
-            isAuthenticated={isAuthenticated}
             backLabel={
               profileBackView === "friends" && hasWorkspaceShell
                 ? "← Back to Friends"
@@ -1427,10 +1448,6 @@ export default function App() {
               } else {
                 navigate("/");
               }
-            }}
-            onOpenFriends={() => {
-              setProfileBackView(null);
-              openHomeView("friends");
             }}
             onUsernameChanged={replaceWithProfileUrl}
             onOpenCompare={(handle) => navigate(`/compare/${encodeURIComponent(handle)}`)}
@@ -1465,6 +1482,21 @@ export default function App() {
                   onInspectKeyChange={handleInspectKeyChange}
                   onToast={setToast}
                 />
+              ) : view === "settings" ? (
+                isReadOnly || !workspace ? (
+                  <p role="status">Loading settings…</p>
+                ) : (
+                  <SettingsPage
+                    ratingSystem={ratingSystem}
+                    theme={theme}
+                    onThemeToggle={toggleTheme}
+                    colorTheme={colorTheme}
+                    onColorThemeChange={setColorTheme}
+                    onOpenImport={() => setShowImport(true)}
+                    onOpenExport={() => setShowExport(true)}
+                    onToast={setToast}
+                  />
+                )
               ) : view === "stats" ? (
                 <div className="collection-content">
                   <ViewErrorBoundary>
@@ -1533,8 +1565,6 @@ export default function App() {
                         <ProfilePage
                           entries={workspace.library}
                           settings={workspace.settings}
-                          friendCount={myFriendCount}
-                          onOpenFriends={() => openHomeView("friends")}
                           onBack={() => openHomeView("home")}
                           onToast={(msg) => setToast(msg)}
                           onUsernameChanged={replaceWithProfileUrl}
@@ -1548,9 +1578,8 @@ export default function App() {
               ) : (
                 <div className="collection-content">
                   <ViewErrorBoundary>
-                    <Suspense fallback={<StatsLoadingSkeleton />}>
+                    <Suspense fallback={<p className="page-sheet margin-note" role="status">Loading friends…</p>}>
                       <FriendsPage
-                        onOpenProfile={() => openHomeView("profile")}
                         onToast={(msg) => setToast(msg)}
                         onOpenUsernameProfile={(handle) => {
                           setProfileBackView("friends");
@@ -1610,27 +1639,15 @@ export default function App() {
             <span>Profile</span>
           </button>
           <button
-            onClick={() => setShowSettings(true)}
+            className={route.kind === "home" && view === "settings" ? "active" : ""}
+            aria-current={route.kind === "home" && view === "settings" ? "page" : undefined}
+            onClick={() => openHomeView("settings")}
             disabled={isReadOnly}
           >
             {Icons.settings}
             <span>Settings</span>
           </button>
         </nav>
-      )}
-
-      {!isReadOnly && showSettings && (
-        <SettingsModal
-          ratingSystem={ratingSystem}
-          theme={theme}
-          onThemeToggle={toggleTheme}
-          colorTheme={colorTheme}
-          onColorThemeChange={setColorTheme}
-          onOpenImport={() => { setShowSettings(false); setShowImport(true); }}
-          onOpenExport={() => { setShowSettings(false); setShowExport(true); }}
-          onClose={() => setShowSettings(false)}
-          onToast={setToast}
-        />
       )}
 
       {!isReadOnly && showImport && (
@@ -1673,7 +1690,6 @@ function Header({
   isEffectivelyAuthenticated,
   readOnly,
   onAddClick,
-  onOpenSettings,
   onOpenImport,
   onOpenExport,
   onSignOut,
@@ -1690,7 +1706,6 @@ function Header({
   isEffectivelyAuthenticated: boolean;
   readOnly: boolean;
   onAddClick: () => void;
-  onOpenSettings: () => void;
   onOpenImport: () => void;
   onOpenExport: () => void;
   onSignOut: () => void;
@@ -1875,7 +1890,7 @@ function Header({
                     <button
                       type="button"
                       className="dropdown-item dropdown-item-desktop-only"
-                      onClick={() => { onOpenSettings(); setMenuOpen(false); }}
+                      onClick={() => { onViewChange("settings"); setMenuOpen(false); }}
                     >
                       {Icons.settings}
                       <span>Settings</span>
@@ -2415,20 +2430,31 @@ function Content({
     return () => window.removeEventListener("keydown", handleKeyDown);
   }, [readOnly, onOpenAddModal, onFocusSearch]);
 
+  const filtersRef = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    // Restore horizontal position without scrolling the journal itself.
+    filtersRef.current?.querySelectorAll<HTMLElement>(".status-pill.active").forEach((pill) => {
+      const row = pill.parentElement!;
+      const bounds = row.getBoundingClientRect();
+      const selected = pill.getBoundingClientRect();
+      if (selected.left < bounds.left) row.scrollLeft += selected.left - bounds.left;
+      if (selected.right > bounds.right) row.scrollLeft += selected.right - bounds.right;
+    });
+  }, [statusFilter, typeFilter]);
+
   const defaultAddStatus: AppMode = statusFilter === "all" ? "library" : statusFilter;
   const existingTags = useMemo(() => availableTags.map((t) => t.tag), [availableTags]);
 
   return (
     <div className="collection-content flex flex-col gap-3">
       {/* Status filter pills + controls */}
-      <div className="journal-controls">
-        <div className="status-pills" role="tablist" aria-label="Filter by status">
+      <div className="journal-controls" ref={filtersRef}>
+        <div className="status-pills" role="group" aria-label="Filter by status">
           {(["all", "library", "currently", "wishlist", "dnf"] as StatusFilter[]).map((s) => (
             <button
               key={s}
               type="button"
-              role="tab"
-              aria-selected={statusFilter === s}
+              aria-pressed={statusFilter === s}
               className={`status-pill status-pill-${s} ${statusFilter === s ? "active" : ""}`}
               onClick={() => onStatusFilterChange(s)}
             >
@@ -2438,19 +2464,21 @@ function Content({
           ))}
         </div>
 
-        <div className="control-selects">
-          <select
-            className="select select-compact"
-            aria-label="Filter by media type"
-            value={typeFilter}
-            onChange={(e) => onTypeFilterChange(e.target.value as MediaType | "all")}
-          >
-            <option value="all">All media</option>
-            {MEDIA_TYPES.map((t) => (
-              <option key={t.value} value={t.value}>{t.label}</option>
-            ))}
-          </select>
+        <div className="status-pills media-pills" role="group" aria-label="Filter by media type">
+          {[{ value: "all" as const, label: "All media" }, ...MEDIA_TYPES].map(({ value, label }) => (
+            <button
+              key={value}
+              type="button"
+              aria-pressed={typeFilter === value}
+              className={`status-pill type-${value} ${typeFilter === value ? "active" : ""}`}
+              onClick={() => onTypeFilterChange(value)}
+            >
+              {label}
+            </button>
+          ))}
+        </div>
 
+        <div className="control-selects">
           {availableTags.length > 0 && (
             <select
               className="select select-compact"
@@ -2546,6 +2574,7 @@ function Content({
 
       {inspectingItem && (
         <MediaDetailModal
+          key={inspectingItem._id}
           item={inspectingItem}
           readOnly={readOnly}
           onClose={() => onInspectKeyChange(null)}
@@ -2822,6 +2851,8 @@ const MediaCard = memo(function MediaCard({
   onToast?: (message: string) => void;
   readOnly?: boolean;
 }) {
+  const [failedPoster, setFailedPoster] = useState<string>();
+  const titleRef = useRef<HTMLButtonElement>(null);
   const [busy, setBusy] = useState(false);
 
   const entry = item.status === "library" ? item : null;
@@ -2872,26 +2903,38 @@ const MediaCard = memo(function MediaCard({
   return (
     <article
       className={`journal-entry type-${item.type} ${dnf ? "is-dnf" : ""}`}
-      onClick={() => onInspect(item._id, item.status)}
+      onClick={() => {
+        titleRef.current?.focus({ preventScroll: true });
+        onInspect(item._id, item.status);
+      }}
     >
       <div className="entry-layout">
-        {item.posterUrl && (
-          <img
-            src={item.posterUrl}
-            alt=""
-            className="entry-poster"
-            loading="lazy"
-            decoding="async"
-            width={44}
-            height={62}
-            referrerPolicy="no-referrer"
-          />
-        )}
+        <div className="entry-cover">
+          {item.posterUrl && failedPoster !== item.posterUrl && (
+            <img
+              src={item.posterUrl}
+              alt=""
+              className="entry-poster"
+              loading="lazy"
+              decoding="async"
+              width={44}
+              height={62}
+              referrerPolicy="no-referrer"
+              onError={() => setFailedPoster(item.posterUrl)}
+            />
+          )}
+          <span className="meta-type">
+            {typeInfo?.icon}
+            <span>{typeInfo?.label}</span>
+          </span>
+        </div>
 
-        <div className="entry-body">
+        <div className="entry-summary">
           {/* Row 1: Big Title (+ rating badge & relog badge if applicable) */}
           <div className="entry-title-row">
-            <h3 className="entry-title">{item.title}</h3>
+            <h3 className="entry-title">
+              <button type="button" ref={titleRef} aria-haspopup="dialog">{item.title}</button>
+            </h3>
             {entry && <RatingBadge entry={entry} headWeight={headWeight} />}
             {entry && relogCount > 0 && (
               <span
@@ -2903,66 +2946,7 @@ const MediaCard = memo(function MediaCard({
             )}
           </div>
 
-          {/* Status tag & 1-click transition: top-right on desktop, below card content on mobile */}
-          {(showStatusBadge || hasQuickTransition) && (
-            <div className="entry-controls" onClick={(e) => e.stopPropagation()}>
-              {showStatusBadge && (
-                <span className={`status-tag status-tag-${item.status}`}>
-                  {statusLabel(item.status)}
-                </span>
-              )}
-              {hasQuickTransition && (
-                <div className="entry-actions-bar">
-                  {wishlist && (
-                    <button
-                      type="button"
-                      className="action-btn action-btn-accent"
-                      onClick={() => void handleStart()}
-                      disabled={busy}
-                    >
-                      {Icons.play}
-                      <span>Start</span>
-                    </button>
-                  )}
-                  {currently && onComplete && (
-                    <button
-                      type="button"
-                      className="action-btn action-btn-accent"
-                      onClick={() => onComplete(currently)}
-                    >
-                      {Icons.check}
-                      <span>Finish</span>
-                    </button>
-                  )}
-                  {dnf && (
-                    <button
-                      type="button"
-                      className="action-btn"
-                      onClick={() => void handleResumeDnf()}
-                      disabled={busy}
-                    >
-                      {Icons.play}
-                      <span>Resume</span>
-                    </button>
-                  )}
-                </div>
-              )}
-            </div>
-          )}
-
-          {/* Row 2: Media Type · Creator (if set) · Date (+ Head/Heart breakdown if applicable) */}
           <div className="entry-meta">
-            <span className="meta-type">
-              {typeInfo?.icon}
-              <span>{typeInfo?.label}</span>
-            </span>
-            {item.creator && (
-              <>
-                <span className="meta-dot" aria-hidden="true">·</span>
-                <span className="meta-creator">{item.creator}</span>
-              </>
-            )}
-            <span className="meta-dot" aria-hidden="true">·</span>
             <span className="meta-date" title={formatRelativeDate(item.activityDate)}>
               {dnf ? `Dropped ${formatShortDate(item.activityDate)}` : formatShortDate(item.activityDate)}
             </span>
@@ -2995,28 +2979,75 @@ const MediaCard = memo(function MediaCard({
           {dnf?.reason && (
             <p className="dnf-reason-line">Reason: {dnf.reason}</p>
           )}
-
-          {/* Review / Note */}
-          {item.notes && (
-            <p className="entry-note">{item.notes}</p>
-          )}
-
-          {/* Clickable #tags */}
-          {item.tags && item.tags.length > 0 && (
-            <div className="entry-tags" onClick={(e) => e.stopPropagation()}>
-              {item.tags.slice(0, 5).map((tag) => (
-                <button
-                  key={tag}
-                  type="button"
-                  className="tag-chip"
-                  onClick={() => onTagClick?.(tag)}
-                >
-                  #{tag}
-                </button>
-              ))}
-            </div>
-          )}
         </div>
+
+        {/* Review / Note */}
+        {item.notes && (
+          <p className="entry-note">{item.notes}</p>
+        )}
+
+        {/* Clickable #tags */}
+        {item.tags && item.tags.length > 0 && (
+          <div className="entry-tags" onClick={(e) => e.stopPropagation()}>
+            {item.tags.slice(0, 5).map((tag) => (
+              <button
+                key={tag}
+                type="button"
+                className="tag-chip"
+                onClick={() => onTagClick?.(tag)}
+              >
+                #{tag}
+              </button>
+            ))}
+          </div>
+        )}
+
+        {/* Status tag & 1-click transition: top-right on desktop, below card content on mobile */}
+        {(showStatusBadge || hasQuickTransition) && (
+          <div className="entry-controls" onClick={(e) => e.stopPropagation()}>
+            {showStatusBadge && (
+              <span className={`status-tag status-tag-${item.status}`}>
+                {statusLabel(item.status)}
+              </span>
+            )}
+            {hasQuickTransition && (
+              <div className="entry-actions-bar">
+                {wishlist && (
+                  <button
+                    type="button"
+                    className="action-btn action-btn-accent"
+                    onClick={() => void handleStart()}
+                    disabled={busy}
+                  >
+                    {Icons.play}
+                    <span>Start</span>
+                  </button>
+                )}
+                {currently && onComplete && (
+                  <button
+                    type="button"
+                    className="action-btn action-btn-accent"
+                    onClick={() => onComplete(currently)}
+                  >
+                    {Icons.check}
+                    <span>Finish</span>
+                  </button>
+                )}
+                {dnf && (
+                  <button
+                    type="button"
+                    className="action-btn"
+                    onClick={() => void handleResumeDnf()}
+                    disabled={busy}
+                  >
+                    {Icons.play}
+                    <span>Resume</span>
+                  </button>
+                )}
+              </div>
+            )}
+          </div>
+        )}
       </div>
     </article>
   );
@@ -3104,21 +3135,24 @@ function MediaDetailModal({
     currently ?? dnf
   );
 
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") requestClose();
-    };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [requestClose]);
+  const dialogRef = useRef<HTMLDialogElement>(null);
+  useLayoutEffect(() => {
+    const dialog = dialogRef.current!;
+    dialog.showModal();
+    return () => dialog.close();
+  }, []);
 
+  const lookupTitle = entry?.title;
+  const lookupType = entry?.type;
+  const canCompare = normalizedScore !== null;
   useEffect(() => {
-    if (!entry || normalizedScore === null || !["movie", "tvshow", "book"].includes(entry.type)) {
+    if (!lookupTitle || !lookupType || !canCompare || !["movie", "tvshow", "book"].includes(lookupType)) {
       return;
     }
     let cancelled = false;
+    setGlobalRating(null);
     setLoadingGlobal(true);
-    getGlobalRating({ title: entry.title, type: entry.type })
+    getGlobalRating({ title: lookupTitle, type: lookupType })
       .then((r) => {
         if (!cancelled) {
           setGlobalRating({ rating: r.globalRating, votes: r.globalVotes, source: r.source });
@@ -3133,7 +3167,7 @@ function MediaDetailModal({
     return () => {
       cancelled = true;
     };
-  }, [entry, normalizedScore, getGlobalRating]);
+  }, [lookupTitle, lookupType, canCompare, getGlobalRating]);
 
   const handleStart = async () => {
     if (!wishlist || busy) return;
@@ -3226,13 +3260,24 @@ function MediaDetailModal({
   const relogCount = entry?.relogs?.length ?? 0;
 
   return (
-    <div className={`modal-overlay ${closing ? "is-closing" : ""}`} onClick={requestClose}>
+    <dialog
+      ref={dialogRef}
+      aria-labelledby="media-detail-title"
+      className={`modal-overlay ${closing ? "is-closing" : ""}`}
+      onClick={requestClose}
+      onCancel={(event) => {
+        event.preventDefault();
+        requestClose();
+      }}
+    >
       <div className="modal-content detail-modal-content" onClick={(e) => e.stopPropagation()}>
         <div className="modal-header">
           <div className="flex items-center gap-2 min-w-0 flex-wrap">
-            <span className={`status-tag status-tag-${item.status}`}>
-              {statusLabel(item.status)}
-            </span>
+            {!entry && (
+              <span className={`status-tag status-tag-${item.status}`}>
+                {statusLabel(item.status)}
+              </span>
+            )}
             {entry && <RatingBadge entry={entry} />}
             {entry && relogCount > 0 && (
               <span className="relog-pill">↻ {1 + relogCount}×</span>
@@ -3278,7 +3323,7 @@ function MediaDetailModal({
               />
             )}
             <div className="min-w-0 flex-1">
-              <h2 className="detail-title">{item.title}</h2>
+              <h2 id="media-detail-title" className="detail-title">{item.title}</h2>
               <div className={`entry-meta type-${item.type}`}>
                 <span className="meta-type">
                   {typeInfo?.icon}
@@ -3412,12 +3457,36 @@ function MediaDetailModal({
             </div>
           )}
 
-          {/* Custom Lists membership drawer */}
+          {normalizedScore !== null && (loadingGlobal || globalRating?.rating != null) && (
+            <div className="entry-expanded-meta">
+              {globalRating?.rating != null ? (
+                <div className="world-compare">
+                  <span className="opacity-65">{globalRating.source}:</span>
+                  <strong>{globalRating.rating}/5</strong>
+                  {globalRating.votes != null && (
+                    <span className="opacity-45 text-xs">
+                      ({globalRating.votes.toLocaleString()})
+                    </span>
+                  )}
+                  <span className="ml-auto opacity-75">
+                    {normalizedScore - globalRating.rating > 0 ? "+" : ""}
+                    {(normalizedScore - globalRating.rating).toFixed(1)} vs world
+                  </span>
+                </div>
+              ) : loadingGlobal ? (
+                <div className="text-xs opacity-50">Checking global rating…</div>
+              ) : null}
+            </div>
+          )}
+        </div>
+
+        <div className="detail-footer">
           {!readOnly && (
-            <div className="mt-4">
+            <div className="flex items-center justify-between gap-2 flex-wrap">
               <button
                 type="button"
                 className="btn btn-ghost btn-sm"
+                aria-expanded={listsExpanded}
                 onClick={() => setListsExpanded((o) => !o)}
               >
                 {Icons.list}
@@ -3425,9 +3494,38 @@ function MediaDetailModal({
                   {memberSet.size > 0 ? `In ${memberSet.size} list${memberSet.size === 1 ? "" : "s"}` : "Add to list"}
                 </span>
               </button>
-
+              {confirmDelete ? (
+                <div className="flex items-center gap-2 flex-wrap">
+                  <span className="text-sm opacity-75">Delete?</span>
+                  <button
+                    type="button"
+                    className="btn btn-danger btn-sm"
+                    onClick={() => void handleDelete()}
+                    disabled={busy}
+                  >
+                    {busy ? "…" : "Confirm"}
+                  </button>
+                  <button
+                    type="button"
+                    className="btn btn-ghost btn-sm"
+                    onClick={() => setConfirmDelete(false)}
+                  >
+                    Cancel
+                  </button>
+                </div>
+              ) : (
+                <button
+                  type="button"
+                  className="btn btn-ghost btn-sm detail-delete"
+                  onClick={() => setConfirmDelete(true)}
+                  aria-label={`Delete ${item.title}`}
+                >
+                  {Icons.trash}
+                  <span>Delete</span>
+                </button>
+              )}
               {listsExpanded && (
-                <div className="list-picker-box mt-2">
+                <div className="list-picker-box w-full">
                   {listMembership && listMembership.lists.length > 0 ? (
                     <div className="flex flex-col gap-1.5 mb-2">
                       {listMembership.lists.map((l) => {
@@ -3454,7 +3552,7 @@ function MediaDetailModal({
                   <form onSubmit={(e) => void handleQuickCreateList(e)} className="flex gap-1.5">
                     <input
                       type="text"
-                      className="input text-xs flex-1 !py-1.5"
+                      className="input text-xs min-w-0 flex-1 !py-1.5"
                       placeholder="New list name…"
                       value={quickListName}
                       onChange={(e) => setQuickListName(e.target.value)}
@@ -3472,66 +3570,7 @@ function MediaDetailModal({
             </div>
           )}
 
-          {entry && normalizedScore !== null && ["movie", "tvshow", "book"].includes(entry.type) && (
-            <div className="entry-expanded-meta">
-              {globalRating?.rating != null ? (
-                <div className="world-compare">
-                  <span className="opacity-65">{globalRating.source}:</span>
-                  <strong>{globalRating.rating}/5</strong>
-                  {globalRating.votes != null && (
-                    <span className="opacity-45 text-xs">
-                      ({globalRating.votes.toLocaleString()})
-                    </span>
-                  )}
-                  <span className="ml-auto opacity-75">
-                    {normalizedScore - globalRating.rating > 0 ? "+" : ""}
-                    {(normalizedScore - globalRating.rating).toFixed(1)} vs world
-                  </span>
-                </div>
-              ) : loadingGlobal ? (
-                <div className="text-xs opacity-50">Checking global rating…</div>
-              ) : null}
-            </div>
-          )}
-        </div>
-
-        <div className="flex items-center justify-between gap-2 mt-4 pt-3 border-t flex-wrap" style={{ borderColor: "var(--app-rule)" }}>
-          {!readOnly ? (
-            confirmDelete ? (
-              <div className="flex items-center gap-2">
-                <span className="text-sm opacity-75">Delete?</span>
-                <button
-                  type="button"
-                  className="btn btn-danger btn-sm"
-                  onClick={() => void handleDelete()}
-                  disabled={busy}
-                >
-                  {busy ? "…" : "Confirm"}
-                </button>
-                <button
-                  type="button"
-                  className="btn btn-ghost btn-sm"
-                  onClick={() => setConfirmDelete(false)}
-                >
-                  Cancel
-                </button>
-              </div>
-            ) : (
-              <button
-                type="button"
-                className="btn btn-ghost btn-sm"
-                onClick={() => setConfirmDelete(true)}
-                aria-label={`Delete ${item.title}`}
-              >
-                {Icons.trash}
-                <span>Delete</span>
-              </button>
-            )
-          ) : (
-            <span />
-          )}
-
-          <div className="flex items-center gap-2 flex-wrap">
+          <div className="flex items-center justify-end gap-2 flex-wrap">
             {!readOnly && wishlist && (
               <button
                 type="button"
@@ -3593,7 +3632,7 @@ function MediaDetailModal({
           </div>
         </div>
       </div>
-    </div>
+    </dialog>
   );
 }
 
@@ -5318,7 +5357,7 @@ function CompleteModal({
   );
 }
 
-function SettingsModal({
+function SettingsPage({
   ratingSystem,
   theme,
   onThemeToggle,
@@ -5326,7 +5365,6 @@ function SettingsModal({
   onColorThemeChange,
   onOpenImport,
   onOpenExport,
-  onClose,
   onToast,
 }: {
   ratingSystem: RatingSystem;
@@ -5336,20 +5374,11 @@ function SettingsModal({
   onColorThemeChange: (next: ColorThemeId | null) => void;
   onOpenImport: () => void;
   onOpenExport: () => void;
-  onClose: () => void;
   onToast: (msg: string) => void;
 }) {
   const updateUserSettings = useMutation(api.users.updateUserSettings);
   const [saving, setSaving] = useState(false);
   const [savingTheme, setSavingTheme] = useState(false);
-
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") onClose();
-    };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [onClose]);
 
   const handlePickSystem = async (next: RatingSystem) => {
     if (next === ratingSystem || saving) return;
@@ -5359,6 +5388,7 @@ function SettingsModal({
       onToast("Rating system updated.");
     } catch (error) {
       console.error("Failed to update settings:", error);
+      onToast("Failed to update rating system.");
     } finally {
       setSaving(false);
     }
@@ -5381,88 +5411,79 @@ function SettingsModal({
   };
 
   return (
-    <div className="modal-overlay" onClick={onClose}>
-      <div className="modal-content" onClick={(e) => e.stopPropagation()}>
-        <div className="modal-header">
-          <h2>Settings</h2>
-          <button type="button" className="icon-close-btn" onClick={onClose} aria-label="Close">
-            {Icons.close}
+    <section className="collection-content" aria-labelledby="settings-title">
+      <h1 id="settings-title" className="text-3xl mb-4">Settings</h1>
+      <div className="page-sheet flex flex-col gap-5">
+        <div>
+          <h2 className="text-xl mb-1">Rating system</h2>
+          <p className="text-sm opacity-75 mb-3">
+            Choose how you rate finished items. Existing entries keep their original ratings, and rating is always optional.
+          </p>
+          <div className="rating-system-grid">
+            {RATING_SYSTEM_OPTIONS.map((opt) => (
+              <button
+                key={opt.value}
+                type="button"
+                aria-pressed={ratingSystem === opt.value}
+                disabled={saving}
+                className={`rating-system-option ${ratingSystem === opt.value ? "selected" : ""}`}
+                onClick={() => void handlePickSystem(opt.value)}
+              >
+                <span className="rso-preview">{opt.preview}</span>
+                <span className="rso-text">
+                  <strong>{opt.label}</strong>
+                  <small>{opt.description}</small>
+                </span>
+              </button>
+            ))}
+          </div>
+        </div>
+        <div className="settings-row">
+          <div>
+            <h2 className="text-xl">Appearance</h2>
+            <div className="text-sm opacity-75">Switch between dark and light paper</div>
+          </div>
+          <button type="button" className="btn btn-ghost btn-sm" onClick={onThemeToggle}>
+            {theme === "light" ? "☾ Dark" : "☀ Light"}
           </button>
         </div>
-
-        <div className="flex flex-col gap-5">
-          <div>
-            <h3 className="text-sm font-semibold opacity-80 mb-1">Rating system</h3>
-            <p className="text-xs opacity-60 mb-3">
-              Choose how you rate finished items. Existing entries keep their original ratings, and rating is always optional.
-            </p>
-            <div className="rating-system-grid">
-              {RATING_SYSTEM_OPTIONS.map((opt) => (
-                <button
-                  key={opt.value}
-                  type="button"
-                  disabled={saving}
-                  className={`rating-system-option ${ratingSystem === opt.value ? "selected" : ""}`}
-                  onClick={() => void handlePickSystem(opt.value)}
-                >
-                  <span className="rso-preview">{opt.preview}</span>
-                  <span className="rso-text">
-                    <strong>{opt.label}</strong>
-                    <small>{opt.description}</small>
-                  </span>
-                </button>
-              ))}
-            </div>
+        <div>
+          <h2 className="text-xl mb-1">Colour theme</h2>
+          <p className="text-sm opacity-75 mb-3">
+            Pick an accent palette for your journal and contribution graph.
+          </p>
+          <div className="color-theme-grid">
+            {COLOR_THEMES.map((opt) => (
+              <button
+                key={opt.id}
+                type="button"
+                aria-pressed={colorTheme === opt.id}
+                disabled={savingTheme}
+                className={`color-theme-chip ${colorTheme === opt.id ? "selected" : ""}`}
+                onClick={() => void handlePickColorTheme(opt.id)}
+              >
+                <span className="color-theme-dot" style={{ backgroundColor: opt.swatch }} />
+                <span>{opt.label}</span>
+              </button>
+            ))}
           </div>
-
-          <div className="settings-row">
-            <div>
-              <div className="text-sm font-semibold">Appearance</div>
-              <div className="text-xs opacity-60">Switch between dark and light paper</div>
-            </div>
-            <button type="button" className="btn btn-ghost btn-sm" onClick={onThemeToggle}>
-              {theme === "light" ? "☾ Dark" : "☀ Light"}
+        </div>
+        <div className="settings-row">
+          <div>
+            <h2 className="text-xl">Import &amp; backup</h2>
+            <div className="text-sm opacity-75">Letterboxd, Goodreads, StoryGraph, IMDb, BGG, or CSV</div>
+          </div>
+          <div className="flex gap-2">
+            <button type="button" className="btn btn-ghost btn-sm" onClick={onOpenImport}>
+              Import
             </button>
-          </div>
-
-          <div>
-            <h3 className="text-sm font-semibold opacity-80 mb-1">Colour theme</h3>
-            <p className="text-xs opacity-60 mb-3">
-              Pick an accent palette for your journal and contribution graph.
-            </p>
-            <div className="color-theme-grid">
-              {COLOR_THEMES.map((opt) => (
-                <button
-                  key={opt.id}
-                  type="button"
-                  disabled={savingTheme}
-                  className={`color-theme-chip ${colorTheme === opt.id ? "selected" : ""}`}
-                  onClick={() => void handlePickColorTheme(opt.id)}
-                >
-                  <span className="color-theme-dot" style={{ backgroundColor: opt.swatch }} />
-                  <span>{opt.label}</span>
-                </button>
-              ))}
-            </div>
-          </div>
-
-          <div className="settings-row">
-            <div>
-              <div className="text-sm font-semibold">Import &amp; backup</div>
-              <div className="text-xs opacity-60">Letterboxd, Goodreads, StoryGraph, IMDb, BGG, or CSV</div>
-            </div>
-            <div className="flex gap-2">
-              <button type="button" className="btn btn-ghost btn-sm" onClick={onOpenImport}>
-                Import
-              </button>
-              <button type="button" className="btn btn-ghost btn-sm" onClick={onOpenExport}>
-                Export
-              </button>
-            </div>
+            <button type="button" className="btn btn-ghost btn-sm" onClick={onOpenExport}>
+              Export
+            </button>
           </div>
         </div>
       </div>
-    </div>
+    </section>
   );
 }
 
