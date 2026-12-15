@@ -1,9 +1,9 @@
 import { useState, type ReactNode } from "react";
-import type { RatingSystem } from "./types";
+import type { RatingSystem, RoutePath } from "./types";
 
 interface LandingPageProps {
   authCard: ReactNode;
-  onNavigate: (path: "/" | "/about") => void;
+  onNavigate: (path: RoutePath, hash?: string) => void;
   theme: "light" | "dark";
   onThemeToggle: () => void;
 }
@@ -130,10 +130,10 @@ export default function LandingPage({
       <section className="landing-hero">
         <p className="landing-kicker">Movies · Books · TV · Video Games · Board Games</p>
         <h1 className="landing-title">
-          One pocket journal for everything you watch, read, and play.
+          Head &amp; Heart — One pocket media journal &amp; tracker for movies, books, TV, and games.
         </h1>
         <p className="landing-lead">
-          I love tracking books and movies - but hate spreading everything across Goodreads, Storygraph, and Letterboxd. Keep it simple and put everything into HeadandHeart!
+          I love tracking books and movies — but hate spreading everything across Goodreads, The StoryGraph, and Letterboxd. Keep it simple and put everything into Head &amp; Heart!
         </p>
         <div className="landing-ctas">
           <button type="button" className="btn btn-primary" onClick={scrollToAuth}>
@@ -219,15 +219,25 @@ export default function LandingPage({
         </div>
       </section>
 
-
       {/* Head & Heart 2D Explainer */}
       <section className="landing-section">
         <div className="page-sheet">
-          <h2 className="text-2xl mb-1">What's &ldquo;Head &amp; Heart&rdquo;?</h2>
+          <h2 className="text-2xl mb-1">What&apos;s &ldquo;Head &amp; Heart&rdquo;?</h2>
           <p className="opacity-75 mb-4">
-            You can use any rating system you want in HeadandHeart. However, we recommend using the Head vs Heart system! A single star rating can often hide nuance: when you want to be clearer,
-            you can rate rate intellectual craft (<strong>Head</strong>) separately from emotional resonance (
-            <strong>Heart</strong>). <a href='https://indigo.spot/headandheart' className="underline">Read more about the rating method here!</a>
+            You can use any rating system you want in Head &amp; Heart. However, we recommend using the Head vs Heart system! A single star rating can often hide nuance: when you want to be clearer,
+            you can rate intellectual craft (<strong>Head</strong>) separately from emotional resonance (
+            <strong>Heart</strong>).{" "}
+            <a
+              href="/about#method"
+              className="underline"
+              onClick={(e) => {
+                e.preventDefault();
+                onNavigate("/about", "method");
+              }}
+            >
+              Read more about the rating method
+            </a>
+            .
           </p>
           <div className="quadrant-grid">
             <div className="quadrant-item">
@@ -238,7 +248,7 @@ export default function LandingPage({
             <div className="quadrant-item">
               <span className="quadrant-score">Head 2 · Heart 5</span>
               <strong>Guilty pleasure</strong>
-              <p>Terrible plot, horrific acting - but you still love it.</p>
+              <p>Terrible plot, horrific acting — but you still love it.</p>
             </div>
             <div className="quadrant-item">
               <span className="quadrant-score">Head 5 · Heart 5</span>
@@ -251,6 +261,28 @@ export default function LandingPage({
               <p>Sometimes you just want to write your thoughts!</p>
             </div>
           </div>
+        </div>
+      </section>
+
+      {/* Import Callout */}
+      <section className="landing-section">
+        <div className="page-sheet landing-import-callout">
+          <div>
+            <h2 className="text-2xl mb-1">Coming from Letterboxd, Goodreads, or StoryGraph?</h2>
+            <p className="opacity-75 m-0">
+              Bring your existing movies, books, TV shows, and board games in with one upload — including ratings, reviews, watchlists, and automatic cover art backfill.
+            </p>
+          </div>
+          <a
+            href="/import"
+            className="btn btn-secondary btn-sm shrink-0"
+            onClick={(e) => {
+              e.preventDefault();
+              onNavigate("/import");
+            }}
+          >
+            See the 60-second import guide →
+          </a>
         </div>
       </section>
 
@@ -273,6 +305,16 @@ export default function LandingPage({
             }}
           >
             About
+          </a>
+          <span aria-hidden="true">·</span>
+          <a
+            href="/import"
+            onClick={(e) => {
+              e.preventDefault();
+              onNavigate("/import");
+            }}
+          >
+            Import Guide
           </a>
           <span aria-hidden="true">·</span>
           <a href="https://indigo.spot" target="_blank" rel="noopener noreferrer">

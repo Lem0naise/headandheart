@@ -2,6 +2,8 @@ import type { Id } from "../convex/_generated/dataModel";
 
 export type MediaType = "movie" | "book" | "tvshow" | "videogame" | "boardgame";
 
+export type RoutePath = "/" | "/about" | "/import";
+
 export type RatingSystem = "head_heart" | "stars_5" | "thumbs" | "none";
 
 export type ColorThemeId =

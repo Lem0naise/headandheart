@@ -16,6 +16,7 @@ export default defineConfig({
       input: {
         main: path.resolve(__dirname, "index.html"),
         about: path.resolve(__dirname, "about/index.html"),
+        import: path.resolve(__dirname, "import/index.html"),
       },
     },
   },
