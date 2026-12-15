@@ -12,7 +12,8 @@ export type AppRoute =
   | { kind: "home" }
   | { kind: "about" }
   | { kind: "import" }
-  | { kind: "profile"; username: string };
+  | { kind: "profile"; username: string }
+  | { kind: "compare"; username: string };
 
 export interface InspectingKey {
   id: string;
@@ -63,7 +64,7 @@ export function parseRoutePath(pathname: string): AppRoute {
   const trimmed = pathname.replace(/\/+$/, "") || "/";
   if (trimmed === "/about") return { kind: "about" };
   if (trimmed === "/import") return { kind: "import" };
-  const profileMatch = /^\/u\/([^/]+)$/.exec(trimmed);
+  const profileMatch = /^\/u\/([^/]+)$/.exec(trimmed) ?? /^\/compare\/([^/]+)$/.exec(trimmed);
   if (profileMatch) {
     let decoded = profileMatch[1];
     try {
@@ -73,7 +74,9 @@ export function parseRoutePath(pathname: string): AppRoute {
     }
     const handle = decoded.trim().replace(/^@+/, "");
     if (handle) {
-      return { kind: "profile", username: handle };
+      return trimmed.startsWith("/compare/")
+        ? { kind: "compare", username: handle }
+        : { kind: "profile", username: handle };
     }
   }
   return { kind: "home" };
@@ -195,5 +198,22 @@ export function routeToPath(route: AppRoute): RoutePath {
   if (route.kind === "about") return "/about";
   if (route.kind === "import") return "/import";
   if (route.kind === "profile") return `/u/${encodeURIComponent(route.username)}`;
+  if (route.kind === "compare") return `/compare/${encodeURIComponent(route.username)}`;
   return "/";
+}
+
+export function parseCompareSlide(search: string): number {
+  try {
+    const raw = new URLSearchParams(search).get("slide");
+    if (!raw) return 0;
+    const parsed = Number.parseInt(raw, 10);
+    return Number.isInteger(parsed) && parsed >= 0 && parsed <= 4 ? parsed : 0;
+  } catch {
+    return 0;
+  }
+}
+
+export function serializeCompareUrl(username: string, slide = 0): string {
+  const base = `/compare/${encodeURIComponent(username)}`;
+  return slide > 0 ? `${base}?slide=${slide}` : base;
 }

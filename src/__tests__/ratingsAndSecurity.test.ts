@@ -35,7 +35,8 @@ import {
   type WorkspaceData,
 } from "../types";
 import { parseCsvImport } from "../importers";
-import { parseHomeState, parseRoutePath, serializeHomeState } from "../urlState";
+import { parseCompareSlide, parseHomeState, parseRoutePath, serializeCompareUrl, serializeHomeState } from "../urlState";
+import { buildFriendComparison, scoreOnFive, type CompareEntryInput } from "../../convex/compareLogic";
 import { validateMediaFields } from "../../convex/validation";
 import type { Id } from "../../convex/_generated/dataModel";
 
@@ -1093,6 +1094,14 @@ describe("URL state syncing (src/urlState)", () => {
     assert.deepEqual(parseRoutePath("/import/"), { kind: "import" });
     assert.deepEqual(parseRoutePath("/u/@Some_Handle"), { kind: "profile", username: "Some_Handle" });
     assert.deepEqual(parseRoutePath("/u/%E0%A4%A"), { kind: "profile", username: "%E0%A4%A" });
+    assert.deepEqual(parseRoutePath("/compare/@Friend_Name"), {
+      kind: "compare",
+      username: "Friend_Name",
+    });
+    assert.equal(parseCompareSlide("?slide=3"), 3);
+    assert.equal(parseCompareSlide("?slide=99"), 0);
+    assert.equal(serializeCompareUrl("friend", 0), "/compare/friend");
+    assert.equal(serializeCompareUrl("friend", 2), "/compare/friend?slide=2");
     assert.deepEqual(parseRoutePath("/unknown"), { kind: "home" });
   });
 });
@@ -1113,5 +1122,77 @@ describe("Server-side media input bounds (convex/validation)", () => {
     assert.throws(() => validateMediaFields({ posterUrl: "javascript:alert(1)" }), /poster|Poster|http/i);
     assert.throws(() => validateMediaFields({ posterUrl: "not a url" }), /Poster URL/);
     assert.throws(() => validateMediaFields({ tags: Array(21).fill("tag") }), /tags/);
+  });
+});
+
+
+describe("Friend taste comparison logic (convex/compareLogic)", () => {
+  const entry = (overrides: Partial<CompareEntryInput>): CompareEntryInput => ({
+    title: "Shared Title",
+    type: "movie",
+    dateWatched: Date.UTC(2026, 0, 1),
+    ...overrides,
+  });
+
+  it("normalizes all rating systems to a 0-5 scale", () => {
+    assert.equal(scoreOnFive(entry({ ratingSystem: "head_heart", headRating: 5, heartRating: 4 })), 4.5);
+    assert.equal(scoreOnFive(entry({ ratingSystem: "stars_5", rating: 3.5 })), 3.5);
+    assert.equal(scoreOnFive(entry({ ratingSystem: "score_10", rating: 7 })), 3.5);
+    assert.equal(scoreOnFive(entry({ ratingSystem: "thumbs", rating: 1 })), 5);
+    assert.equal(scoreOnFive(entry({ ratingSystem: "thumbs", rating: 0 })), 1);
+    assert.equal(scoreOnFive(entry({ ratingSystem: "none" })), null);
+  });
+
+  it("matches by type + normalized title, picks latest duplicates, and ignores type collisions", () => {
+    const viewer = [
+      entry({ title: "  Dune  ", type: "movie", dateWatched: 1, ratingSystem: "stars_5", rating: 3 }),
+      entry({ title: "dune", type: "movie", dateWatched: 5, ratingSystem: "stars_5", rating: 5 }),
+      entry({ title: "Dune", type: "book", ratingSystem: "stars_5", rating: 4 }),
+    ];
+    const friend = [entry({ title: "DUNE", type: "movie", ratingSystem: "stars_5", rating: 4 })];
+    const result = buildFriendComparison(viewer, friend);
+    assert.equal(result.sharedCount, 1);
+    assert.equal(result.onlyViewerCount, 1);
+    assert.equal(result.onlyFriendCount, 0);
+    assert.equal(result.disagreements[0].viewerScore, 5);
+    assert.equal(result.disagreements[0].friendScore, 4);
+    assert.equal(result.disagreements[0].delta, 1);
+  });
+
+  it("computes taste match percentage, disagreements, agreements, and recommendations", () => {
+    const viewer = [
+      entry({ title: "Loved", ratingSystem: "stars_5", rating: 5, dateWatched: 10 }),
+      entry({ title: "Split", ratingSystem: "stars_5", rating: 1, dateWatched: 9 }),
+      entry({ title: "Unrated", ratingSystem: "none" }),
+      entry({ title: "Only Viewer", ratingSystem: "stars_5", rating: 4 }),
+    ];
+    const friend = [
+      entry({ title: "Loved", ratingSystem: "stars_5", rating: 5, dateWatched: 8 }),
+      entry({ title: "Split", ratingSystem: "stars_5", rating: 5, dateWatched: 7 }),
+      entry({ title: "Unrated", ratingSystem: "none" }),
+      entry({ title: "Friend Pick", ratingSystem: "stars_5", rating: 4.5 }),
+      entry({ title: "Friend Unrated", ratingSystem: "none" }),
+    ];
+    const result = buildFriendComparison(viewer, friend);
+    assert.equal(result.sharedCount, 3);
+    assert.equal(result.sharedRatedCount, 2);
+    assert.equal(result.averageAbsDelta, 2);
+    assert.equal(result.tasteMatchPercent, 60);
+    assert.equal(result.disagreements.length, 1);
+    assert.equal(result.disagreements[0].title, "Split");
+    assert.equal(result.agreements[0].title, "Loved");
+    assert.equal(result.recommendations.length, 1);
+    assert.equal(result.recommendations[0].title, "Friend Pick");
+    assert.equal(result.overlapPercent, 50);
+  });
+
+  it("returns a null taste match when there are no shared rated titles", () => {
+    const result = buildFriendComparison(
+      [entry({ title: "A", ratingSystem: "stars_5", rating: 4 })],
+      [entry({ title: "B", ratingSystem: "stars_5", rating: 5 })]
+    );
+    assert.equal(result.sharedCount, 0);
+    assert.equal(result.tasteMatchPercent, null);
+    assert.equal(result.disagreements.length, 0);
   });
 });

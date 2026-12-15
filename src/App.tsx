@@ -71,6 +71,7 @@ const FriendsPage = lazy(() => import("./FriendsPage"));
 const ExportModal = lazy(() => import("./ExportModal"));
 const AboutPage = lazy(() => import("./AboutPage"));
 const ImportGuidePage = lazy(() => import("./ImportGuidePage"));
+const CompareView = lazy(() => import("./CompareView"));
 
 function scrollToElementById(id: string, attempts = 8) {
   const el = document.getElementById(id);
@@ -661,6 +662,7 @@ function UsernameProfileRoute({
   onBack,
   onOpenFriends,
   onUsernameChanged,
+  onOpenCompare,
   onSignIn,
   onToast,
 }: {
@@ -670,6 +672,7 @@ function UsernameProfileRoute({
   onBack: () => void;
   onOpenFriends: () => void;
   onUsernameChanged: (nextHandle: string | undefined) => void;
+  onOpenCompare: (handle: string) => void;
   onSignIn: () => void;
   onToast: (msg: string) => void;
 }) {
@@ -778,15 +781,27 @@ function UsernameProfileRoute({
   let headerAction: ReactNode = undefined;
   if (!profile.isSelf && profile.isAuthenticatedViewer && targetUserId) {
     if (relation === "accepted") {
+      const handle = profile.settings.username ?? normalizedHandle;
       headerAction = (
-        <button
-          type="button"
-          className="btn btn-ghost btn-sm"
-          disabled={busy}
-          onClick={() => void handleRemove()}
-        >
-          Friends ✓ · Remove
-        </button>
+        <div className="flex flex-wrap items-center gap-2">
+          {profile.canViewFull && (
+            <button
+              type="button"
+              className="btn btn-primary btn-sm"
+              onClick={() => onOpenCompare(handle)}
+            >
+              Compare tastes
+            </button>
+          )}
+          <button
+            type="button"
+            className="btn btn-ghost btn-sm"
+            disabled={busy}
+            onClick={() => void handleRemove()}
+          >
+            Friends ✓ · Remove
+          </button>
+        </div>
       );
     } else if (relation === "pending_outgoing") {
       headerAction = (
@@ -1039,6 +1054,10 @@ export default function App() {
       const handle = route.username.toLowerCase();
       title = `@${handle} — Head & Heart`;
       canonicalPath = `/u/${encodeURIComponent(handle)}`;
+    } else if (route.kind === "compare") {
+      const handle = route.username.toLowerCase();
+      title = `Taste match with @${handle} — Head & Heart`;
+      canonicalPath = `/compare/${encodeURIComponent(handle)}`;
     }
     document.title = title;
 
@@ -1052,7 +1071,8 @@ export default function App() {
 
     let robots = document.querySelector<HTMLMetaElement>('meta[name="robots"]');
     const hasFilterState =
-      route.kind === "home" &&
+      route.kind === "compare" ||
+      (route.kind === "home" &&
       Boolean(
         statusFilter !== "all" ||
           typeFilter !== "all" ||
@@ -1063,7 +1083,7 @@ export default function App() {
           inspectingKey ||
           view !== "home" ||
           wrappedYear !== undefined
-      );
+      ));
     if (hasFilterState) {
       if (!robots) {
         robots = document.createElement("meta");
@@ -1377,6 +1397,17 @@ export default function App() {
               />
             </Suspense>
           </ViewErrorBoundary>
+        ) : route.kind === "compare" ? (
+          <ViewErrorBoundary>
+            <Suspense fallback={<div className="collection-content"><StatsLoadingSkeleton /></div>}>
+              <CompareView
+                username={route.username}
+                isAuthenticated={isAuthenticated}
+                onBack={() => navigate(`/u/${encodeURIComponent(route.username)}`)}
+                onSignIn={navigateToSignIn}
+              />
+            </Suspense>
+          </ViewErrorBoundary>
         ) : route.kind === "profile" ? (
           <UsernameProfileRoute
             username={route.username}
@@ -1402,6 +1433,7 @@ export default function App() {
               openHomeView("friends");
             }}
             onUsernameChanged={replaceWithProfileUrl}
+            onOpenCompare={(handle) => navigate(`/compare/${encodeURIComponent(handle)}`)}
             onSignIn={navigateToSignIn}
             onToast={(msg) => setToast(msg)}
           />
@@ -1518,7 +1550,6 @@ export default function App() {
                   <ViewErrorBoundary>
                     <Suspense fallback={<StatsLoadingSkeleton />}>
                       <FriendsPage
-                        onBack={() => openHomeView("home")}
                         onOpenProfile={() => openHomeView("profile")}
                         onToast={(msg) => setToast(msg)}
                         onOpenUsernameProfile={(handle) => {
@@ -1549,7 +1580,7 @@ export default function App() {
       </main>
 
       {/* Mobile bottom bar sits outside sticky <header> to prevent fixed-positioning glitches */}
-      {hasWorkspaceShell && (route.kind === "home" || route.kind === "profile") && (
+      {hasWorkspaceShell && (route.kind === "home" || route.kind === "profile" || route.kind === "compare") && (
         <nav className="mobile-bottom-nav md:hidden" aria-label="Primary navigation">
           <button
             className={route.kind === "home" && view === "home" ? "active" : ""}
@@ -1568,6 +1599,7 @@ export default function App() {
           <button
             className={
               (route.kind === "home" && (view === "profile" || view === "friends")) ||
+              route.kind === "compare" ||
               isViewingOwnUsernameRoute
                 ? "active"
                 : ""

@@ -9,6 +9,8 @@
  */
 
 import type * as auth from "../auth.js";
+import type * as compare from "../compare.js";
+import type * as compareLogic from "../compareLogic.js";
 import type * as currently from "../currently.js";
 import type * as dnf from "../dnf.js";
 import type * as http from "../http.js";
@@ -19,6 +21,7 @@ import type * as mediaEntries from "../mediaEntries.js";
 import type * as mediaImport from "../mediaImport.js";
 import type * as ratingHelpers from "../ratingHelpers.js";
 import type * as users from "../users.js";
+import type * as validation from "../validation.js";
 import type * as wishlist from "../wishlist.js";
 
 import type {
@@ -29,6 +32,8 @@ import type {
 
 declare const fullApi: ApiFromModules<{
   auth: typeof auth;
+  compare: typeof compare;
+  compareLogic: typeof compareLogic;
   currently: typeof currently;
   dnf: typeof dnf;
   http: typeof http;
@@ -39,6 +44,7 @@ declare const fullApi: ApiFromModules<{
   mediaImport: typeof mediaImport;
   ratingHelpers: typeof ratingHelpers;
   users: typeof users;
+  validation: typeof validation;
   wishlist: typeof wishlist;
 }>;
 
