@@ -2,6 +2,7 @@ import { ConvexError, v } from "convex/values";
 import { query, mutation, type QueryCtx } from "./_generated/server";
 import type { Doc, Id } from "./_generated/dataModel";
 import { getAuthUserId } from "@convex-dev/auth/server";
+import { scoreOnFive } from "./compareLogic";
 import {
   activeRatingSystemValidator,
   normalizeMediaEntryRating,
@@ -548,6 +549,71 @@ export const getFriendsData = query({
     }
 
     return { friends, incomingRequests, outgoingRequests };
+  },
+});
+
+/**
+ * Recent finished-title activity from the signed-in user's accepted friends.
+ * Respects each friend's profile privacy (private profiles are skipped) and
+ * exposes only the card metadata needed for the desktop sidebar — never notes,
+ * tags, relogs, or internal user IDs.
+ */
+export const getFriendActivity = query({
+  args: {},
+  handler: async (ctx) => {
+    const userId = await getAuthUserId(ctx);
+    if (!userId) return [];
+
+    const [asRequester, asAddressee] = await getFriendshipRows(ctx, userId);
+    const friendIds: Id<"users">[] = [];
+    const seen = new Set<string>();
+    for (const f of asRequester) {
+      if (f.status === "accepted" && !seen.has(f.addresseeId)) {
+        seen.add(f.addresseeId);
+        friendIds.push(f.addresseeId);
+      }
+    }
+    for (const f of asAddressee) {
+      if (f.status === "accepted" && !seen.has(f.requesterId)) {
+        seen.add(f.requesterId);
+        friendIds.push(f.requesterId);
+      }
+    }
+
+    const groups = await Promise.all(
+      friendIds.map(async (friendId) => {
+        const settings = await ctx.db
+          .query("userSettings")
+          .withIndex("by_user", (q) => q.eq("userId", friendId))
+          .first();
+        if ((settings?.profilePrivacy ?? "friends") === "private") return [];
+
+        const summary = await buildUserSummary(ctx, friendId, settings);
+        const entries = await ctx.db
+          .query("mediaEntries")
+          .withIndex("by_user_and_date", (q) => q.eq("userId", friendId))
+          .order("desc")
+          .take(2);
+
+        return entries.map((entry) => ({
+          friend: {
+            displayName: summary.displayName,
+            username: summary.username,
+            avatarUrl: summary.avatarUrl,
+          },
+          title: entry.title,
+          type: entry.type,
+          posterUrl: entry.posterUrl,
+          date: entry.dateWatched,
+          score: scoreOnFive(normalizeMediaEntryRating(entry)),
+        }));
+      })
+    );
+
+    return groups
+      .flat()
+      .sort((a, b) => b.date - a.date)
+      .slice(0, 8);
   },
 });
 

@@ -20,6 +20,7 @@ import {
   useRef,
   useCallback,
   useDeferredValue,
+  useSyncExternalStore,
   lazy,
   memo,
   Suspense,
@@ -890,6 +891,180 @@ function MediaPage({ id, workspace, onToast }: {
   );
 }
 
+function useMediaQuery(query: string): boolean {
+  return useSyncExternalStore(
+    (onChange) => {
+      const media = window.matchMedia(query);
+      media.addEventListener("change", onChange);
+      return () => media.removeEventListener("change", onChange);
+    },
+    () => window.matchMedia(query).matches,
+    () => false
+  );
+}
+
+function SidebarAvatar({ name, avatarUrl }: { name: string; avatarUrl?: string }) {
+  const initials = (name || "?")
+    .split(/\s+/)
+    .map((part) => part[0])
+    .join("")
+    .slice(0, 2)
+    .toUpperCase();
+  if (avatarUrl) {
+    return <img src={avatarUrl} alt="" className="friend-avatar home-sidebar-avatar" referrerPolicy="no-referrer" />;
+  }
+  return (
+    <div className="friend-avatar-placeholder home-sidebar-avatar" aria-hidden="true">
+      {initials}
+    </div>
+  );
+}
+
+function HomeSidebar({
+  workspace,
+  active,
+  onOpenProfile,
+  onOpenFriends,
+  onOpenUsernameProfile,
+}: {
+  workspace: WorkspaceData | null;
+  active: boolean;
+  onOpenProfile: () => void;
+  onOpenFriends: () => void;
+  onOpenUsernameProfile: (username: string) => void;
+}) {
+  const friendsData = useQuery(api.users.getFriendsData, active ? {} : "skip");
+  const activity = useQuery(api.users.getFriendActivity, active ? {} : "skip");
+  const settings = workspace?.settings;
+  const displayName = settings?.displayName?.trim() || "Journaler";
+  const username = settings?.username;
+  const profileReady = Boolean(workspace);
+  const friends = friendsData?.friends ?? [];
+  const requestCount = friendsData?.incomingRequests.length ?? 0;
+  const finishedCount = workspace?.library.length ?? 0;
+  const openFriend = (friend: { username?: string }) => {
+    if (friend.username) onOpenUsernameProfile(friend.username);
+    else onOpenFriends();
+  };
+
+  return (
+    <aside className="home-sidebar" aria-label="Profile and friends">
+      <section className="page-sheet home-sidebar-profile">
+        {profileReady ? (
+          <>
+            <div className="home-sidebar-profile-head">
+              <SidebarAvatar name={displayName} avatarUrl={settings?.avatarUrl} />
+              <div className="min-w-0">
+                <h2 className="home-sidebar-name truncate">{displayName}</h2>
+                {username && <p className="home-sidebar-handle truncate">@{username}</p>}
+              </div>
+            </div>
+            {settings?.bio && <p className="home-sidebar-bio">{settings.bio}</p>}
+            <div className="home-sidebar-stats">
+              <span>
+                <strong>{finishedCount}</strong> finished
+              </span>
+              <span>
+                <strong>{friendsData === undefined ? "…" : friends.length}</strong>{" "}
+                {friends.length === 1 ? "friend" : "friends"}
+              </span>
+            </div>
+            <button type="button" className="btn btn-ghost btn-sm home-sidebar-profile-btn" onClick={onOpenProfile}>
+              View profile →
+            </button>
+          </>
+        ) : (
+          <p className="home-sidebar-empty" role="status">Loading profile…</p>
+        )}
+      </section>
+
+      <section className="page-sheet home-sidebar-section">
+        <div className="home-sidebar-heading">
+          <h2>Friends</h2>
+          <button type="button" className="home-sidebar-link" onClick={onOpenFriends}>
+            {requestCount > 0 ? `${requestCount} request${requestCount === 1 ? "" : "s"} · ` : ""}See all
+          </button>
+        </div>
+        {friendsData === undefined ? (
+          <p className="home-sidebar-empty" role="status">Loading friends…</p>
+        ) : friends.length === 0 ? (
+          <p className="home-sidebar-empty">
+            No friends yet.{" "}
+            <button type="button" className="home-sidebar-link" onClick={onOpenFriends}>
+              Find friends
+            </button>
+          </p>
+        ) : (
+          <div className="home-sidebar-friends">
+            {friends.slice(0, 5).map((friend) => (
+              <button
+                key={friend.userId}
+                type="button"
+                className="home-sidebar-friend"
+                onClick={() => openFriend(friend)}
+              >
+                <SidebarAvatar name={friend.displayName} avatarUrl={friend.avatarUrl} />
+                <span className="min-w-0 flex-1 text-left">
+                  <strong className="home-sidebar-friend-name">{friend.displayName}</strong>
+                  {friend.username && <span className="home-sidebar-handle">@{friend.username}</span>}
+                </span>
+              </button>
+            ))}
+            {friends.length > 5 && (
+              <button type="button" className="home-sidebar-link home-sidebar-more" onClick={onOpenFriends}>
+                +{friends.length - 5} more friend{friends.length - 5 === 1 ? "" : "s"}
+              </button>
+            )}
+          </div>
+        )}
+      </section>
+
+      <section className="page-sheet home-sidebar-section">
+        <div className="home-sidebar-heading">
+          <h2>Friend activity</h2>
+        </div>
+        {activity === undefined ? (
+          <p className="home-sidebar-empty" role="status">Loading activity…</p>
+        ) : activity.length === 0 ? (
+          <p className="home-sidebar-empty">When friends finish something, it’ll show up here.</p>
+        ) : (
+          <div className="home-sidebar-activity">
+            {activity.slice(0, 6).map((event, index) => {
+              const media = MEDIA_TYPE_MAP.get(event.type);
+              return (
+                <button
+                  key={`${event.friend.username ?? event.friend.displayName}-${event.title}-${event.date}-${index}`}
+                  type="button"
+                  className="home-sidebar-activity-item"
+                  onClick={() => openFriend(event.friend)}
+                >
+                  {event.posterUrl ? (
+                    <img src={event.posterUrl} alt="" className="home-sidebar-activity-poster" loading="lazy" referrerPolicy="no-referrer" />
+                  ) : (
+                    <span className="home-sidebar-activity-placeholder" aria-hidden="true">
+                      {media?.icon}
+                    </span>
+                  )}
+                  <span className="min-w-0 flex-1 text-left">
+                    <span className="home-sidebar-activity-text">
+                      <strong>{event.friend.displayName}</strong> finished{" "}
+                      <span>{event.title}</span>
+                    </span>
+                    <span className="home-sidebar-activity-meta">
+                      {media?.label} · {formatRelativeDate(event.date)}
+                      {event.score != null ? ` · ${event.score.toFixed(1)}/5` : ""}
+                    </span>
+                  </span>
+                </button>
+              );
+            })}
+          </div>
+        )}
+      </section>
+    </aside>
+  );
+}
+
 function SharedListPage({ listId, workspace }: { listId: string; workspace?: WorkspaceData | null }) {
   const [preview, setPreview] = useState<string | null>(null);
   const list = useQuery(api.lists.getSharedList, { listId });
@@ -1570,6 +1745,7 @@ export default function App() {
     Boolean(myUsername) &&
     route.username.trim().toLowerCase() === myUsername!.trim().toLowerCase();
 
+  const isDesktopSidebar = useMediaQuery("(min-width: 1024px)");
   const showingFriends = route.kind === "home" && view === "friends";
   const showProfileNav = hasWorkspaceShell && (
     isViewingOwnUsernameRoute || (route.kind === "home" && view === "profile") || showingFriends
@@ -1785,30 +1961,44 @@ export default function App() {
           <>
             {hasWorkspaceShell && (
               view === "home" ? (
-                <Content
-                  workspace={workspace}
-                  statusFilter={statusFilter}
-                  onStatusFilterChange={handleStatusFilterChange}
-                  typeFilter={typeFilter}
-                  onTypeFilterChange={handleTypeFilterChange}
-                  tagFilter={tagFilter}
-                  onTagFilterChange={handleTagFilterChange}
-                  sortOption={sortOption}
-                  onSortOptionChange={handleSortOptionChange}
-                  headWeight={headWeight}
-                  onHeadWeightChange={handleHeadWeightChange}
-                  searchQuery={deferredSearchQuery}
-                  onSearchChange={handleSearchChange}
-                  onFocusSearch={() => searchFocusRef.current?.()}
-                  ratingSystem={ratingSystem}
-                  readOnly={isReadOnly}
-                  showAddModal={showAddModal}
-                  onOpenAddModal={() => setShowAddModal(true)}
-                  onCloseAddModal={() => setShowAddModal(false)}
-                  inspectingKey={inspectingKey}
-                  onInspectKeyChange={handleInspectKeyChange}
-                  onToast={setToast}
-                />
+                <div className="home-layout">
+                  <div className="home-main">
+                    <Content
+                      workspace={workspace}
+                      statusFilter={statusFilter}
+                      onStatusFilterChange={handleStatusFilterChange}
+                      typeFilter={typeFilter}
+                      onTypeFilterChange={handleTypeFilterChange}
+                      tagFilter={tagFilter}
+                      onTagFilterChange={handleTagFilterChange}
+                      sortOption={sortOption}
+                      onSortOptionChange={handleSortOptionChange}
+                      headWeight={headWeight}
+                      onHeadWeightChange={handleHeadWeightChange}
+                      searchQuery={deferredSearchQuery}
+                      onSearchChange={handleSearchChange}
+                      onFocusSearch={() => searchFocusRef.current?.()}
+                      ratingSystem={ratingSystem}
+                      readOnly={isReadOnly}
+                      showAddModal={showAddModal}
+                      onOpenAddModal={() => setShowAddModal(true)}
+                      onCloseAddModal={() => setShowAddModal(false)}
+                      inspectingKey={inspectingKey}
+                      onInspectKeyChange={handleInspectKeyChange}
+                      onToast={setToast}
+                    />
+                  </div>
+                  <HomeSidebar
+                    workspace={workspace}
+                    active={isDesktopSidebar}
+                    onOpenProfile={() => openHomeView("profile")}
+                    onOpenFriends={() => openHomeView("friends")}
+                    onOpenUsernameProfile={(handle) => {
+                      setProfileBackView("home");
+                      navigate(`/u/${encodeURIComponent(handle)}`);
+                    }}
+                  />
+                </div>
               ) : view === "settings" ? (
                 isReadOnly || !workspace ? (
                   <p role="status">Loading settings…</p>
