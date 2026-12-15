@@ -2,14 +2,13 @@ import { ConvexError, v } from "convex/values";
 import { query, mutation, type QueryCtx } from "./_generated/server";
 import type { Doc, Id } from "./_generated/dataModel";
 import { getAuthUserId } from "@convex-dev/auth/server";
+import {
+  activeRatingSystemValidator,
+  normalizeMediaEntryRating,
+  normalizeSettingsRatingSystem,
+} from "./ratingHelpers";
 
-export const ratingSystemValidator = v.union(
-  v.literal("head_heart"),
-  v.literal("stars_5"),
-  v.literal("score_10"),
-  v.literal("thumbs"),
-  v.literal("none")
-);
+export const ratingSystemValidator = activeRatingSystemValidator;
 
 export const colorThemeValidator = v.union(
   v.literal("rose"),
@@ -94,7 +93,7 @@ export const getUserSettings = query({
       ? (await ctx.storage.getUrl(existing.avatarStorageId)) ?? undefined
       : undefined;
     return {
-      ratingSystem: existing?.ratingSystem ?? ("head_heart" as const),
+      ratingSystem: normalizeSettingsRatingSystem(existing?.ratingSystem),
       colorTheme: existing?.colorTheme ?? "rose",
       displayName: existing?.displayName,
       username: existing?.username,
@@ -663,25 +662,28 @@ export const getPublicProfile = query({
             .query("mediaEntries")
             .withIndex("by_user", (q) => q.eq("userId", args.targetUserId))
             .collect()
-        ).map((e) => ({
-          _id: e._id,
-          title: e.title,
-          type: e.type,
-          headRating: e.headRating,
-          heartRating: e.heartRating,
-          rating: e.rating,
-          ratingSystem: e.ratingSystem,
-          dateWatched: e.dateWatched,
-          creator: e.creator,
-          posterUrl: e.posterUrl,
-          notes: shareNotes ? e.notes : undefined,
-          isFavorite: visibility.showTopMovies ? e.isFavorite : undefined,
-          tags: e.tags,
-          relogs: e.relogs?.map((r) => ({
-            ...r,
-            notes: shareNotes ? r.notes : undefined,
-          })),
-        }))
+        ).map((e) => {
+          const normalized = normalizeMediaEntryRating(e);
+          return {
+            _id: e._id,
+            title: e.title,
+            type: e.type,
+            headRating: e.headRating,
+            heartRating: e.heartRating,
+            rating: normalized.rating,
+            ratingSystem: normalized.ratingSystem,
+            dateWatched: e.dateWatched,
+            creator: e.creator,
+            posterUrl: e.posterUrl,
+            notes: shareNotes ? e.notes : undefined,
+            isFavorite: visibility.showTopMovies ? e.isFavorite : undefined,
+            tags: e.tags,
+            relogs: normalized.relogs?.map((r) => ({
+              ...r,
+              notes: shareNotes ? r.notes : undefined,
+            })),
+          };
+        })
       : [];
 
     return {
@@ -689,7 +691,7 @@ export const getPublicProfile = query({
       canViewFull,
       privacy,
       settings: {
-        ratingSystem: settings.ratingSystem,
+        ratingSystem: normalizeSettingsRatingSystem(settings.ratingSystem),
         displayName: settings.displayName ?? "Journaler",
         username: settings.username,
         bio: settings.bio,

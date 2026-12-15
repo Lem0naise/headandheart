@@ -2,6 +2,7 @@ import { v } from "convex/values";
 import { mutation } from "./_generated/server";
 import { getAuthUserId } from "@convex-dev/auth/server";
 import { ratingSystemValidator } from "./users";
+import { validateRatings } from "./ratingHelpers";
 import { mediaTypeValidator, normalizeTags, relogValidator } from "./listHelpers";
 
 const commonFields = {
@@ -53,7 +54,6 @@ const importedRowValidator = v.union(
 );
 
 type MediaType = "movie" | "book" | "tvshow" | "videogame" | "boardgame";
-type RatingSystem = "head_heart" | "stars_5" | "score_10" | "thumbs" | "none";
 
 function normalizeTitleKey(title: string): string {
   return title.trim().toLocaleLowerCase().replace(/\s+/g, " ");
@@ -61,40 +61,6 @@ function normalizeTitleKey(title: string): string {
 
 function canLookupCreator(type: MediaType): boolean {
   return type === "movie" || type === "tvshow" || type === "book";
-}
-
-function validateImportedRatings(args: {
-  headRating?: number;
-  heartRating?: number;
-  rating?: number;
-  ratingSystem?: RatingSystem;
-}) {
-  if (
-    args.headRating !== undefined &&
-    (!Number.isInteger(args.headRating) || args.headRating < 0 || args.headRating > 5)
-  ) {
-    throw new Error("Head rating must be an integer between 0 and 5");
-  }
-  if (
-    args.heartRating !== undefined &&
-    (!Number.isInteger(args.heartRating) || args.heartRating < 0 || args.heartRating > 5)
-  ) {
-    throw new Error("Heart rating must be an integer between 0 and 5");
-  }
-  if (args.rating !== undefined) {
-    if (args.ratingSystem === "stars_5" && (!Number.isFinite(args.rating) || args.rating < 0 || args.rating > 5)) {
-      throw new Error("Star rating must be between 0 and 5");
-    }
-    if (
-      args.ratingSystem === "score_10" &&
-      (!Number.isInteger(args.rating) || args.rating < 1 || args.rating > 10)
-    ) {
-      throw new Error("Score must be an integer between 1 and 10");
-    }
-    if (args.ratingSystem === "thumbs" && args.rating !== 0 && args.rating !== 1) {
-      throw new Error("Thumbs rating must be 0 or 1");
-    }
-  }
 }
 
 export const importMediaRows = mutation({
@@ -182,9 +148,9 @@ export const importMediaRows = mutation({
       const cleanTags = normalizeTags(row.tags);
 
       if (row.status === "library") {
-        validateImportedRatings(row);
+        validateRatings(row);
         if (row.relogs) {
-          for (const r of row.relogs) validateImportedRatings(r);
+          for (const r of row.relogs) validateRatings(r);
         }
         const match = libraryByKey.get(key);
 

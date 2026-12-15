@@ -113,12 +113,6 @@ function formatListItemRating(
       title: item.rating === 1 ? "Liked" : "Disliked",
     };
   }
-  if (sys === "score_10" && item.rating != null) {
-    return {
-      label: `${item.rating}/10`,
-      title: `${item.rating}/10`,
-    };
-  }
   if (sys === "head_heart" && item.headRating != null && item.heartRating != null) {
     return {
       label: `★ ${score.toFixed(1)}`,

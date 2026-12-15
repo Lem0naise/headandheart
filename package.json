@@ -10,6 +10,7 @@
     "predev": "convex dev --until-success && convex dev --once --run-sh \"node setup.mjs --once\" && convex dashboard",
     "build": "tsc -b && vite build",
     "lint": "tsc && eslint .  --ext ts,tsx --report-unused-disable-directives --max-warnings 0",
+    "test": "esbuild src/__tests__/ratingsAndSecurity.test.ts --bundle --platform=node --format=esm --packages=external --outfile=node_modules/.tmp/headandheart-test.mjs && node node_modules/.tmp/headandheart-test.mjs",
     "preview": "vite preview"
   },
   "dependencies": {

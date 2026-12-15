@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useAction, useMutation } from "convex/react";
 import { ConvexError } from "convex/values";
 import { api } from "../convex/_generated/api";
@@ -159,24 +159,19 @@ export default function StatsView({
             label: `${((idx + 1) * 0.5).toFixed(idx % 2 === 0 ? 1 : 0)}★`,
             count: 0,
         }));
-        const score10Buckets = Array.from({ length: 10 }, (_, idx) => ({
-            label: `${idx + 1}/10`,
-            count: 0,
-        }));
         let starTotal = 0;
-        let score10Total = 0;
         for (const e of filteredEntries) {
             if (e.ratingSystem === "stars_5" && e.rating != null && e.rating > 0) {
                 const slot = Math.min(9, Math.max(0, Math.round(e.rating * 2) - 1));
                 starBuckets[slot].count++;
                 starTotal++;
-            } else if (e.ratingSystem === "score_10" && e.rating != null && e.rating >= 1) {
+            } else if ((e.ratingSystem as string) === "score_10" && e.rating != null && e.rating >= 1) {
                 const slot = Math.min(9, Math.max(0, Math.round(e.rating) - 1));
-                score10Buckets[slot].count++;
-                score10Total++;
+                starBuckets[slot].count++;
+                starTotal++;
             }
         }
-        return { starBuckets, starTotal, score10Buckets, score10Total };
+        return { starBuckets, starTotal };
     }, [filteredEntries]);
 
     const showGoalsSection = !readOnly || activeYearGoals.length > 0;
@@ -454,23 +449,14 @@ export default function StatsView({
                         </>
                     )}
 
-                    {(scaleDistributions.starTotal > 0 || scaleDistributions.score10Total > 0) && (
+                    {scaleDistributions.starTotal > 0 && (
                         <Section title="Rating Distribution">
-                            <div className="grid grid-cols-1 lg:grid-cols-2 gap-8">
-                                {scaleDistributions.starTotal > 0 && (
-                                    <BucketDistribution
-                                        title={`5-Star Ratings (${scaleDistributions.starTotal})`}
-                                        buckets={scaleDistributions.starBuckets}
-                                        color="var(--color-primary)"
-                                    />
-                                )}
-                                {scaleDistributions.score10Total > 0 && (
-                                    <BucketDistribution
-                                        title={`Out of 10 (${scaleDistributions.score10Total})`}
-                                        buckets={scaleDistributions.score10Buckets}
-                                        color="var(--color-secondary)"
-                                    />
-                                )}
+                            <div className="grid grid-cols-1 gap-8">
+                                <BucketDistribution
+                                    title={`5-Star Ratings (${scaleDistributions.starTotal})`}
+                                    buckets={scaleDistributions.starBuckets}
+                                    color="var(--color-primary)"
+                                />
                             </div>
                         </Section>
                     )}
@@ -579,7 +565,7 @@ export default function StatsView({
                         </Section>
                     )}
 
-                    <Section title={activeYear !== null ? `Activity in ${activeYear}` : "Activity"}>
+                    <Section title={activeYear !== null ? `Logs over time (${activeYear})` : "Logs over time"}>
                         <ContributionGraph entries={entries} year={activeYear ?? undefined} />
                     </Section>
 
@@ -737,6 +723,74 @@ export function ContributionGraph({ entries, year }: { entries: MediaEntry[]; ye
         return 4;
     };
 
+    const graphRef = useRef<HTMLDivElement | null>(null);
+    const cellRefs = useRef<Map<string, HTMLSpanElement>>(new Map());
+    const [activeCellKey, setActiveCellKey] = useState<string | null>(null);
+    const [hoveredCell, setHoveredCell] = useState<{
+        dateLabel: string;
+        count: number;
+        left: number;
+        top: number;
+    } | null>(null);
+
+    // Pick a single default focusable cell (latest non-future day) so the grid is 1 Tab stop
+    const defaultCellKey = useMemo(() => {
+        for (let w = weeks.length - 1; w >= 0; w--) {
+            for (let d = weeks[w].length - 1; d >= 0; d--) {
+                if (!weeks[w][d].isFuture) return weeks[w][d].key;
+            }
+        }
+        return null;
+    }, [weeks]);
+
+    const rovingCellKey =
+        activeCellKey && weeks.some((col) => col.some((c) => !c.isFuture && c.key === activeCellKey))
+            ? activeCellKey
+            : defaultCellKey;
+
+    const showTooltip = (
+        el: HTMLSpanElement,
+        dateLabel: string,
+        count: number
+    ) => {
+        const graphEl = graphRef.current;
+        if (!graphEl) return;
+        const graphRect = graphEl.getBoundingClientRect();
+        const cellRect = el.getBoundingClientRect();
+        const rawLeft = cellRect.left - graphRect.left + cellRect.width / 2;
+        const clampedLeft = Math.max(72, Math.min(graphRect.width - 72, rawLeft));
+        const top = cellRect.top - graphRect.top - 8;
+        setHoveredCell({ dateLabel, count, left: clampedLeft, top });
+    };
+
+    const handleCellKeyDown = (e: React.KeyboardEvent<HTMLSpanElement>, wIdx: number, dIdx: number) => {
+        let nextW = wIdx;
+        let nextD = dIdx;
+        if (e.key === "ArrowLeft") nextW = wIdx - 1;
+        else if (e.key === "ArrowRight") nextW = wIdx + 1;
+        else if (e.key === "ArrowUp") nextD = dIdx - 1;
+        else if (e.key === "ArrowDown") nextD = dIdx + 1;
+        else if (e.key === "Escape") {
+            setHoveredCell(null);
+            e.currentTarget.blur();
+            return;
+        } else {
+            return;
+        }
+        e.preventDefault();
+        if (nextD < 0) {
+            nextW -= 1;
+            nextD = 6;
+        } else if (nextD > 6) {
+            nextW += 1;
+            nextD = 0;
+        }
+        const target = weeks[nextW]?.[nextD];
+        if (!target || target.isFuture) return;
+        setActiveCellKey(target.key);
+        cellRefs.current.get(target.key)?.focus();
+    };
+
     const summaryText =
         year !== undefined
             ? `${totalInYear} logged in ${year}`
@@ -756,10 +810,26 @@ export function ContributionGraph({ entries, year }: { entries: MediaEntry[]; ye
             </div>
 
             <div className="contrib-scroll">
-                <div className="contrib-graph">
+                <div
+                    className="contrib-graph"
+                    ref={graphRef}
+                    onMouseLeave={() => setHoveredCell(null)}
+                >
+                    {hoveredCell && (
+                        <div
+                            className="contrib-tooltip"
+                            role="tooltip"
+                            style={{ left: `${hoveredCell.left}px`, top: `${hoveredCell.top}px` }}
+                        >
+                            <strong>
+                                {hoveredCell.count} {hoveredCell.count === 1 ? "item" : "items"} logged
+                            </strong>
+                            <span className="contrib-tooltip-date">{hoveredCell.dateLabel}</span>
+                        </div>
+                    )}
+
                     <div className="contrib-months" aria-hidden="true">
-                        <span className="contrib-day-spacer" />
-                        <div className="contrib-months-track" style={{ gridTemplateColumns: `repeat(${weeks.length}, minmax(10px, 1fr))` }}>
+                        <div className="contrib-months-track" style={{ gridTemplateColumns: `repeat(${weeks.length}, minmax(0, 1fr))` }}>
                             {weeks.map((_, colIdx) => {
                                 const m = monthLabels.find((item) => item.colIndex === colIdx);
                                 return (
@@ -772,34 +842,58 @@ export function ContributionGraph({ entries, year }: { entries: MediaEntry[]; ye
                     </div>
 
                     <div className="contrib-body">
-                        <div className="contrib-days" aria-hidden="true">
-                            <span></span>
-                            <span>Mon</span>
-                            <span></span>
-                            <span>Wed</span>
-                            <span></span>
-                            <span>Fri</span>
-                            <span></span>
-                        </div>
-                        <div className="contrib-grid" style={{ gridTemplateColumns: `repeat(${weeks.length}, minmax(10px, 1fr))` }}>
+                        <div className="contrib-grid" style={{ gridTemplateColumns: `repeat(${weeks.length}, minmax(0, 1fr))` }}>
                             {weeks.map((col, wIdx) => (
                                 <div className="contrib-col" key={wIdx}>
-                                    {col.map((cell) => {
+                                    {col.map((cell, dIdx) => {
                                         const level = cell.isFuture ? -1 : getLevel(cell.count);
                                         const dateLabel = cell.date.toLocaleDateString(undefined, {
                                             month: "short",
                                             day: "numeric",
                                             year: "numeric",
                                         });
-                                        const title = cell.isFuture
-                                            ? ""
-                                            : `${cell.count === 0 ? "No entries" : `${cell.count} ${cell.count === 1 ? "entry" : "entries"}`} on ${dateLabel}`;
+                                        const ariaLabel = cell.isFuture
+                                            ? undefined
+                                            : `${cell.count} ${cell.count === 1 ? "item" : "items"} logged on ${dateLabel}`;
                                         return (
                                             <span
                                                 key={cell.key}
+                                                ref={
+                                                    cell.isFuture
+                                                        ? undefined
+                                                        : (el) => {
+                                                              if (el) cellRefs.current.set(cell.key, el);
+                                                              else cellRefs.current.delete(cell.key);
+                                                          }
+                                                }
                                                 className={`contrib-cell ${level === -1 ? "contrib-future" : `contrib-level-${level}`}`}
-                                                title={title}
-                                                aria-label={title}
+                                                aria-label={ariaLabel}
+                                                tabIndex={
+                                                    cell.isFuture
+                                                        ? undefined
+                                                        : cell.key === rovingCellKey
+                                                          ? 0
+                                                          : -1
+                                                }
+                                                onKeyDown={
+                                                    cell.isFuture
+                                                        ? undefined
+                                                        : (e) => handleCellKeyDown(e, wIdx, dIdx)
+                                                }
+                                                onMouseEnter={
+                                                    cell.isFuture
+                                                        ? undefined
+                                                        : (e) => showTooltip(e.currentTarget, dateLabel, cell.count)
+                                                }
+                                                onFocus={
+                                                    cell.isFuture
+                                                        ? undefined
+                                                        : (e) => {
+                                                              setActiveCellKey(cell.key);
+                                                              showTooltip(e.currentTarget, dateLabel, cell.count);
+                                                          }
+                                                }
+                                                onBlur={cell.isFuture ? undefined : () => setHoveredCell(null)}
                                             />
                                         );
                                     })}

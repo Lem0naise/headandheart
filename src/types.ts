@@ -2,7 +2,7 @@ import type { Id } from "../convex/_generated/dataModel";
 
 export type MediaType = "movie" | "book" | "tvshow" | "videogame" | "boardgame";
 
-export type RatingSystem = "head_heart" | "stars_5" | "score_10" | "thumbs" | "none";
+export type RatingSystem = "head_heart" | "stars_5" | "thumbs" | "none";
 
 export type ColorThemeId =
   | "rose"
@@ -277,7 +277,7 @@ export function getNormalizedScore(entry: MediaEntry, headWeight = 50): number |
   if (sys === "stars_5" && entry.rating != null) {
     return entry.rating;
   }
-  if (sys === "score_10" && entry.rating != null) {
+  if ((sys as string) === "score_10" && entry.rating != null) {
     return entry.rating / 2;
   }
   if (sys === "thumbs" && entry.rating != null) {

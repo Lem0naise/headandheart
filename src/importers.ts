@@ -112,7 +112,6 @@ const VALID_MEDIA_TYPES: readonly MediaType[] = [
 const VALID_RATING_SYSTEMS: readonly RatingSystem[] = [
   "head_heart",
   "stars_5",
-  "score_10",
   "thumbs",
   "none",
 ];
@@ -272,8 +271,8 @@ function roundHalfStar(value: number): number {
   return Math.max(0.5, Math.min(5, rounded));
 }
 
-function clampScore10(value: number): number {
-  return Math.max(1, Math.min(10, Math.round(value)));
+function score10ToHalfStars(value: number): number {
+  return roundHalfStar(value / 2);
 }
 
 function parsePositiveInt(raw: string): number | undefined {
@@ -345,10 +344,12 @@ function parseCanonicalRelogs(raw: string): RelogEntry[] | undefined {
       const date = typeof obj.date === "number" && Number.isFinite(obj.date) ? obj.date : undefined;
       if (date === undefined) continue;
 
-      const ratingSystem =
-        typeof obj.ratingSystem === "string" &&
-        VALID_RATING_SYSTEMS.includes(obj.ratingSystem as RatingSystem)
-          ? (obj.ratingSystem as RatingSystem)
+      const rawRatingSystem = typeof obj.ratingSystem === "string" ? obj.ratingSystem : undefined;
+      const isLegacyScore10 = rawRatingSystem === "score_10";
+      const ratingSystem: RatingSystem | undefined = isLegacyScore10
+        ? "stars_5"
+        : rawRatingSystem && VALID_RATING_SYSTEMS.includes(rawRatingSystem as RatingSystem)
+          ? (rawRatingSystem as RatingSystem)
           : undefined;
 
       const headRating =
@@ -368,10 +369,10 @@ function parseCanonicalRelogs(raw: string): RelogEntry[] | undefined {
 
       let rating: number | undefined;
       if (typeof obj.rating === "number" && Number.isFinite(obj.rating)) {
-        if (ratingSystem === "score_10") {
-          rating = clampScore10(obj.rating);
+        if (isLegacyScore10) {
+          rating = score10ToHalfStars(obj.rating);
         } else if (ratingSystem === "stars_5") {
-          rating = Math.max(0, Math.min(5, obj.rating));
+          rating = obj.rating > 0 ? roundHalfStar(obj.rating) : undefined;
         } else if (ratingSystem === "thumbs") {
           rating = obj.rating ? 1 : 0;
         }
@@ -432,7 +433,8 @@ function parseCanonicalTable(table: CsvTable): ParseResult {
       const hrRaw = table.col(row, "headRating");
       const htrRaw = table.col(row, "heartRating");
       const rRaw = table.col(row, "rating");
-      const rsRaw = table.col(row, "ratingSystem") as RatingSystem | "";
+      const rsRaw = table.col(row, "ratingSystem");
+      const isLegacyScore10 = rsRaw === "score_10";
 
       const headNum = hrRaw ? Number(hrRaw) : undefined;
       const heartNum = htrRaw ? Number(htrRaw) : undefined;
@@ -445,16 +447,21 @@ function parseCanonicalTable(table: CsvTable): ParseResult {
           ? heartNum
           : undefined;
 
-      const ratingSystem =
-        rsRaw && VALID_RATING_SYSTEMS.includes(rsRaw) ? rsRaw : undefined;
+      const ratingSystem: RatingSystem | undefined = isLegacyScore10
+        ? "stars_5"
+        : rsRaw && VALID_RATING_SYSTEMS.includes(rsRaw as RatingSystem)
+          ? (rsRaw as RatingSystem)
+          : undefined;
       const rNum = rRaw ? Number(rRaw) : undefined;
       let rating = rNum !== undefined && Number.isFinite(rNum) ? rNum : undefined;
-      if (rating !== undefined && ratingSystem === "score_10") {
-        rating = clampScore10(rating);
+      if (rating !== undefined && isLegacyScore10) {
+        rating = score10ToHalfStars(rating);
       } else if (rating !== undefined && ratingSystem === "stars_5") {
-        rating = Math.max(0, Math.min(5, rating));
+        rating = rating > 0 ? roundHalfStar(rating) : undefined;
       } else if (rating !== undefined && ratingSystem === "thumbs") {
         rating = rating ? 1 : 0;
+      } else {
+        rating = undefined;
       }
 
       const favRaw = table.col(row, "isFavorite").toLowerCase();
@@ -788,8 +795,8 @@ function parseImdbTable(table: CsvTable, fileName?: string): ParseResult {
         date: dateRated ?? created ?? Date.now(),
         creator: directors,
         notes: description,
-        rating: hasRating ? clampScore10(ratingNum) : undefined,
-        ratingSystem: hasRating ? "score_10" : undefined,
+        rating: hasRating ? score10ToHalfStars(ratingNum) : undefined,
+        ratingSystem: hasRating ? "stars_5" : undefined,
       });
     } else {
       rows.push({
@@ -825,10 +832,10 @@ function parseBggTable(table: CsvTable): ParseResult {
     const ratingRaw = table.col(row, "rating");
     const ratingNum = ratingRaw && ratingRaw.toUpperCase() !== "N/A" ? Number(ratingRaw) : NaN;
     const hasRating = Number.isFinite(ratingNum) && ratingNum >= 1 && ratingNum <= 10;
-    let score10: number | undefined;
+    let starRating: number | undefined;
     if (hasRating) {
-      score10 = clampScore10(ratingNum);
-      if (Math.abs(score10 - ratingNum) > 0.01) roundedRatings++;
+      starRating = score10ToHalfStars(ratingNum);
+      if (Math.abs(starRating * 2 - ratingNum) > 0.01) roundedRatings++;
     }
 
     const numPlays = parsePositiveInt(table.col(row, "numplays")) ?? 0;
@@ -847,8 +854,8 @@ function parseBggTable(table: CsvTable): ParseResult {
         type: "boardgame",
         date: lastModified,
         notes: comment,
-        rating: score10,
-        ratingSystem: score10 !== undefined ? "score_10" : undefined,
+        rating: starRating,
+        ratingSystem: starRating !== undefined ? "stars_5" : undefined,
       });
     } else if (wantToPlay || wishlistFlag || table.col(row, "own") === "1") {
       rows.push({
@@ -863,7 +870,7 @@ function parseBggTable(table: CsvTable): ParseResult {
 
   if (roundedRatings > 0) {
     warnings.push(
-      `Rounded ${roundedRatings} decimal BGG rating${roundedRatings === 1 ? "" : "s"} to whole numbers (1–10).`
+      `Converted BGG 1–10 ratings to 5-star scale (rounded ${roundedRatings} decimal rating${roundedRatings === 1 ? "" : "s"} to the nearest half-star).`
     );
   }
 
@@ -1250,8 +1257,8 @@ function parseGenericTable(table: CsvTable, options: GenericImportOptions): Pars
     let ratingSystem: RatingSystem | undefined;
     if (Number.isFinite(ratingNum) && ratingNum > 0 && ratingNum <= 10) {
       if (usesTenPointScale) {
-        rating = clampScore10(ratingNum);
-        ratingSystem = "score_10";
+        rating = score10ToHalfStars(ratingNum);
+        ratingSystem = "stars_5";
       } else if (ratingNum <= 5) {
         rating = roundHalfStar(ratingNum);
         ratingSystem = "stars_5";
