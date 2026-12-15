@@ -1966,6 +1966,86 @@ textarea:focus-visible {
   padding-top: 0.5rem;
 }
 
+.landing-import-callout {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
+  flex-wrap: wrap;
+}
+
+/* Import Guide Page */
+.import-guide-jump-head,
+.import-guide-card-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 0.75rem;
+  flex-wrap: wrap;
+  margin-bottom: 0.65rem;
+}
+
+.import-guide-card-head h2,
+.import-guide-jump-head h2 {
+  margin: 0;
+}
+
+.import-guide-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.35rem;
+  margin-top: 0.3rem;
+}
+
+.import-guide-pills {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.45rem;
+}
+
+.import-guide-pill {
+  font-size: 0.92rem;
+  padding: 0.25rem 0.65rem;
+  border-radius: 999px;
+  border: 1px solid var(--app-border);
+  background: var(--paper-raised);
+  color: var(--app-text);
+  text-decoration: none;
+  transition: border-color 0.15s ease, color 0.15s ease;
+}
+
+.import-guide-pill:hover {
+  border-color: var(--color-primary);
+  color: var(--color-primary);
+}
+
+.import-guide-steps {
+  margin: 0 0 0.75rem;
+  padding-left: 1.3rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.4rem;
+  font-size: 1.04rem;
+  line-height: 1.48;
+  color: var(--app-muted);
+}
+
+.import-guide-imports {
+  font-size: 0.98rem !important;
+  padding-top: 0.6rem;
+  border-top: 1px solid var(--app-rule);
+}
+
+.import-guide-imports strong {
+  color: var(--app-text);
+  font-weight: 400;
+}
+
+#method,
+.about-section[id] {
+  scroll-margin-top: 5rem;
+}
+
 /* About Page */
 .about-wrap {
   width: 100%;
@@ -3021,6 +3101,42 @@ textarea:focus-visible {
 }
 
 /* Universal Import Modal */
+.import-quick-links {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.25rem 0.45rem;
+  font-size: 0.85rem;
+  color: var(--app-muted);
+  padding: 0.5rem 0.75rem;
+  border-radius: 0.6rem;
+  border: 1px solid var(--app-border);
+  background: color-mix(in srgb, var(--paper-raised) 55%, transparent);
+}
+
+.import-quick-links-label {
+  color: var(--app-text);
+  margin-right: 0.1rem;
+}
+
+.import-quick-links a {
+  color: var(--color-primary);
+  text-decoration: none;
+}
+
+.import-quick-links a:hover {
+  text-decoration: underline;
+}
+
+.import-quick-links-guide {
+  margin-left: auto;
+  color: var(--app-muted) !important;
+}
+
+.import-quick-links-guide:hover {
+  color: var(--app-text) !important;
+}
+
 .import-dropzone {
   border: 1.5px dashed var(--app-border);
   border-radius: 0.75rem;

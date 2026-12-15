@@ -31,6 +31,7 @@ import {
   type ColorThemeId,
   type MediaEntry,
   type MediaType,
+  type RoutePath,
   type CurrentlyItem,
   type SortOption,
   type AppMode,
@@ -49,19 +50,33 @@ import {
   type ParseResult,
 } from "./importers";
 
+import LandingPage from "./LandingPage";
+
 const StatsView = lazy(() => import("./Stats"));
 const WrappedView = lazy(() => import("./WrappedView"));
 const ListsPage = lazy(() => import("./ListsPage"));
 const ProfilePage = lazy(() => import("./ProfilePage"));
 const FriendsPage = lazy(() => import("./FriendsPage"));
 const ExportModal = lazy(() => import("./ExportModal"));
-const LandingPage = lazy(() => import("./LandingPage"));
 const AboutPage = lazy(() => import("./AboutPage"));
-
-type RoutePath = "/" | "/about";
+const ImportGuidePage = lazy(() => import("./ImportGuidePage"));
 
 function readRoutePath(): RoutePath {
-  return window.location.pathname.replace(/\/+$/, "") === "/about" ? "/about" : "/";
+  const pathname = window.location.pathname.replace(/\/+$/, "");
+  if (pathname === "/about") return "/about";
+  if (pathname === "/import") return "/import";
+  return "/";
+}
+
+function scrollToElementById(id: string, attempts = 8) {
+  const el = document.getElementById(id);
+  if (el) {
+    el.scrollIntoView({ behavior: "smooth", block: id === "auth-card" ? "center" : "start" });
+    return;
+  }
+  if (attempts > 0) {
+    window.setTimeout(() => scrollToElementById(id, attempts - 1), 60);
+  }
 }
 
 const WORKSPACE_CACHE_KEY = "headandheart_workspace_v3";
@@ -553,13 +568,21 @@ export default function App() {
   const [theme, toggleTheme] = useTheme();
   const deferredSearchQuery = useDeferredValue(searchQuery);
 
-  const navigate = useCallback((path: RoutePath) => {
-    if (window.location.pathname.replace(/\/+$/, "") !== (path === "/" ? "" : path)) {
-      window.history.pushState({}, "", path);
+  const navigate = useCallback((path: RoutePath, hash?: string) => {
+    const cleanHash = hash ? hash.replace(/^#/, "") : "";
+    const targetUrl = cleanHash ? `${path}#${cleanHash}` : path;
+    const currentPath = window.location.pathname.replace(/\/+$/, "") || "/";
+    const currentHash = window.location.hash.replace(/^#/, "");
+    if (currentPath !== path || currentHash !== cleanHash) {
+      window.history.pushState({}, "", targetUrl);
     }
     setRoute(path);
     if (path === "/") setView("home");
-    window.scrollTo({ top: 0, behavior: "instant" });
+    if (cleanHash) {
+      window.requestAnimationFrame(() => scrollToElementById(cleanHash));
+    } else {
+      window.scrollTo({ top: 0, behavior: "instant" });
+    }
   }, []);
 
   useEffect(() => {
@@ -569,9 +592,18 @@ export default function App() {
   }, []);
 
   useEffect(() => {
+    const initialHash = window.location.hash.replace(/^#/, "");
+    if (initialHash) {
+      scrollToElementById(initialHash);
+    }
+  }, [route]);
+
+  useEffect(() => {
     document.title =
       route === "/about"
-        ? "About Head & Heart — A Quiet Pocket Media Journal"
+        ? "About Head & Heart — 2D Rating System & Cross-Media Journal"
+        : route === "/import"
+        ? "Import from Letterboxd, Goodreads, StoryGraph, IMDb & BGG — Head & Heart"
         : "Head & Heart — Pocket Media Journal for Movies, Books, TV & Games";
   }, [route]);
 
@@ -727,9 +759,9 @@ export default function App() {
   const ratingSystem: RatingSystem = workspace?.settings.ratingSystem ?? "head_heart";
 
   // Show the persistent authenticated shell if signed in, or while auth resolves with a cached snapshot.
+  // First-time logged-out visitors see LandingPage immediately while auth resolves in the background.
   const hasWorkspaceShell = isAuthenticated || (authLoading && cachedWorkspace !== null);
-  const showFirstTimeLoading = authLoading && cachedWorkspace === null;
-  const showWelcome = !authLoading && !isAuthenticated;
+  const showWelcome = !hasWorkspaceShell;
   const isReadOnly = !isAuthenticated;
 
   const handleOpenAdd = useCallback(() => {
@@ -778,14 +810,28 @@ export default function App() {
               />
             </Suspense>
           </ViewErrorBoundary>
+        ) : route === "/import" ? (
+          <ViewErrorBoundary>
+            <Suspense fallback={<div className="collection-content"><LoadingSkeleton /></div>}>
+              <ImportGuidePage
+                isAuthenticated={hasWorkspaceShell}
+                onNavigate={navigate}
+                onStartImport={() => {
+                  if (hasWorkspaceShell) {
+                    navigate("/");
+                    setView("home");
+                    setShowImport(true);
+                  } else {
+                    navigate("/", "auth-card");
+                  }
+                }}
+                theme={theme}
+                onThemeToggle={toggleTheme}
+              />
+            </Suspense>
+          </ViewErrorBoundary>
         ) : (
           <>
-            {showFirstTimeLoading && (
-              <div className="collection-content">
-                <LoadingSkeleton />
-              </div>
-            )}
-
             {hasWorkspaceShell && (
               view === "home" ? (
                 <Content
@@ -894,14 +940,12 @@ export default function App() {
 
             {showWelcome && (
               <ViewErrorBoundary>
-                <Suspense fallback={<div className="collection-content"><LoadingSkeleton /></div>}>
-                  <LandingPage
-                    authCard={<SignInForm />}
-                    onNavigate={navigate}
-                    theme={theme}
-                    onThemeToggle={toggleTheme}
-                  />
-                </Suspense>
+                <LandingPage
+                  authCard={<SignInForm />}
+                  onNavigate={navigate}
+                  theme={theme}
+                  onThemeToggle={toggleTheme}
+                />
               </ViewErrorBoundary>
             )}
           </>
@@ -960,6 +1004,10 @@ export default function App() {
         <ImportModal
           workspace={workspace}
           onClose={() => setShowImport(false)}
+          onOpenImportGuide={() => {
+            setShowImport(false);
+            navigate("/import");
+          }}
           onToast={setToast}
         />
       )}
@@ -997,7 +1045,7 @@ function Header({
   onSignOut,
 }: {
   route: RoutePath;
-  onNavigate: (path: RoutePath) => void;
+  onNavigate: (path: RoutePath, hash?: string) => void;
   currentView: View;
   onViewChange: (v: View) => void;
   searchQuery: string;
@@ -1044,7 +1092,7 @@ function Header({
           onClick={() => onViewChange("home")}
         >
           <span className="logo-icon">{Icons.heart}</span>
-          <span>HeadandHeart</span>
+          <span>Head &amp; Heart</span>
         </button>
 
         {isEffectivelyAuthenticated && route === "/" && currentView === "home" && (
@@ -1073,6 +1121,16 @@ function Header({
         {!isEffectivelyAuthenticated && (
           <nav className="header-actions" aria-label="Public navigation">
             <a
+              href="/import"
+              className={`header-nav-link ${route === "/import" ? "active" : ""}`}
+              onClick={(e) => {
+                e.preventDefault();
+                onNavigate("/import");
+              }}
+            >
+              Import
+            </a>
+            <a
               href="/about"
               className={`header-nav-link ${route === "/about" ? "active" : ""}`}
               onClick={(e) => {
@@ -1095,10 +1153,7 @@ function Header({
               className="btn btn-primary btn-sm"
               onClick={() => {
                 if (route !== "/") {
-                  onNavigate("/");
-                  setTimeout(() => {
-                    document.getElementById("auth-card")?.scrollIntoView({ behavior: "smooth", block: "center" });
-                  }, 120);
+                  onNavigate("/", "auth-card");
                 } else {
                   document.getElementById("auth-card")?.scrollIntoView({ behavior: "smooth", block: "center" });
                 }
@@ -1201,6 +1256,14 @@ function Header({
                   >
                     <span className="dropdown-glyph" aria-hidden="true">?</span>
                     <span>About</span>
+                  </button>
+                  <button
+                    type="button"
+                    className="dropdown-item"
+                    onClick={() => { onNavigate("/import"); setMenuOpen(false); }}
+                  >
+                    {Icons.upload}
+                    <span>Import guide</span>
                   </button>
                   <a
                     href="https://github.com/Lem0naise/headandheart"
@@ -4591,13 +4654,23 @@ const SUPPORTED_IMPORT_SOURCES = [
   "Any CSV",
 ];
 
+const IMPORT_EXPORT_QUICK_LINKS: { label: string; href: string }[] = [
+  { label: "Letterboxd", href: "https://letterboxd.com/settings/data/" },
+  { label: "Goodreads", href: "https://www.goodreads.com/review/import" },
+  { label: "StoryGraph", href: "https://app.thestorygraph.com/user-export" },
+  { label: "IMDb", href: "https://www.imdb.com/exports/" },
+  { label: "BGG", href: "https://boardgamegeek.com/" },
+];
+
 function ImportModal({
   workspace,
   onClose,
+  onOpenImportGuide,
   onToast,
 }: {
   workspace: WorkspaceData | null;
   onClose: () => void;
+  onOpenImportGuide: () => void;
   onToast: (msg: string) => void;
 }) {
   const importRows = useMutation(api.mediaImport.importMediaRows);
@@ -5154,6 +5227,28 @@ function ImportModal({
             </>
           ) : (
             <>
+              <div className="import-quick-links" aria-label="Direct export links">
+                <span className="import-quick-links-label">Get your export file:</span>
+                {IMPORT_EXPORT_QUICK_LINKS.map((item, idx) => (
+                  <span key={item.label} className="inline-flex items-center gap-1">
+                    {idx > 0 && <span aria-hidden="true">·</span>}
+                    <a href={item.href} target="_blank" rel="noopener noreferrer">
+                      {item.label}
+                    </a>
+                  </span>
+                ))}
+                <a
+                  href="/import"
+                  className="import-quick-links-guide"
+                  onClick={(e) => {
+                    e.preventDefault();
+                    onOpenImportGuide();
+                  }}
+                >
+                  Full guide →
+                </a>
+              </div>
+
               <div
                 className={`import-dropzone ${dragging ? "is-dragging" : ""} ${isBusy ? "opacity-50 pointer-events-none" : ""}`}
                 onDragOver={(e) => {

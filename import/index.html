@@ -1,0 +1,146 @@
+<!doctype html>
+<html lang="en">
+
+<head>
+  <meta charset="UTF-8" />
+  <link rel="icon" href="/favicon.ico" sizes="any" />
+  <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
+  <link rel="icon" href="/favicon-48x48.png" type="image/png" sizes="48x48" />
+  <link rel="apple-touch-icon" href="/apple-touch-icon.png" sizes="180x180" />
+  <link rel="manifest" href="/site.webmanifest" />
+  <meta name="theme-color" content="#221927" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Import from Letterboxd, Goodreads, StoryGraph, IMDb &amp; BGG — Head &amp; Heart</title>
+  <meta name="description"
+    content="Move your movies, books, TV shows, and board games into Head &amp; Heart in 60 seconds. Step-by-step export guides for Letterboxd, Goodreads, The StoryGraph, IMDb, BoardGameGeek, and CSV." />
+  <link rel="canonical" href="https://headandheart.app/import" />
+
+  <!-- Open Graph -->
+  <meta property="og:type" content="website" />
+  <meta property="og:site_name" content="Head &amp; Heart" />
+  <meta property="og:url" content="https://headandheart.app/import" />
+  <meta property="og:title" content="Import from Letterboxd, Goodreads, StoryGraph, IMDb &amp; BGG — Head &amp; Heart" />
+  <meta property="og:description"
+    content="Step-by-step 60-second import guide for bringing your Letterboxd, Goodreads, The StoryGraph, IMDb, BoardGameGeek, or CSV library into Head &amp; Heart." />
+  <meta property="og:image" content="https://headandheart.app/og-image.jpg" />
+
+  <!-- Twitter Card -->
+  <meta name="twitter:card" content="summary_large_image" />
+  <meta name="twitter:title" content="Import Your Library into Head &amp; Heart" />
+  <meta name="twitter:description"
+    content="Bring your Letterboxd, Goodreads, StoryGraph, IMDb, BoardGameGeek, or CSV history into one quiet pocket media journal." />
+  <meta name="twitter:image" content="https://headandheart.app/og-image.jpg" />
+
+  <!-- Fonts -->
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link
+    href="https://fonts.googleapis.com/css2?family=Patrick+Hand&display=swap"
+    rel="stylesheet" />
+
+  <!-- Structured Data (HowTo + FAQPage) -->
+  <script type="application/ld+json">
+    {
+      "@context": "https://schema.org",
+      "@graph": [
+        {
+          "@type": "HowTo",
+          "name": "How to import your media history into Head & Heart",
+          "description": "Export your watched movies, read books, TV shows, or board games from Letterboxd, Goodreads, The StoryGraph, IMDb, BoardGameGeek, or a CSV spreadsheet and import them into Head & Heart.",
+          "totalTime": "PT2M",
+          "step": [
+            {
+              "@type": "HowToStep",
+              "position": 1,
+              "name": "Export your library file",
+              "text": "Download your export archive or CSV from Letterboxd (.zip or .csv), Goodreads (.csv), The StoryGraph (.csv), IMDb (.csv), BoardGameGeek (.csv), or any spreadsheet."
+            },
+            {
+              "@type": "HowToStep",
+              "position": 2,
+              "name": "Drop the file into Import Journal",
+              "text": "Open the menu in Head & Heart, choose Import journal, and drop your .zip or .csv file into the upload box. Source format and columns are detected automatically."
+            },
+            {
+              "@type": "HowToStep",
+              "position": 3,
+              "name": "Choose duplicate handling and fetch covers",
+              "text": "Preview your counts, pick whether to skip or update duplicates, finish the import, and optionally fetch missing cover art and creators automatically."
+            }
+          ]
+        },
+        {
+          "@type": "FAQPage",
+          "mainEntity": [
+            {
+              "@type": "Question",
+              "name": "Do I need to unzip my Letterboxd export first?",
+              "acceptedAnswer": {
+                "@type": "Answer",
+                "text": "No. Drop the entire Letterboxd .zip archive straight into Head & Heart — it merges watched.csv, diary.csv, ratings.csv, reviews.csv, and watchlist.csv automatically, including rewatches."
+              }
+            },
+            {
+              "@type": "Question",
+              "name": "What happens if I import the same file twice?",
+              "acceptedAnswer": {
+                "@type": "Answer",
+                "text": "By default, Head & Heart skips duplicates matching the same status, media type, and title. You can also choose to update existing entries or replace your journal."
+              }
+            },
+            {
+              "@type": "Question",
+              "name": "How are 1–10 ratings from IMDb or BoardGameGeek converted?",
+              "acceptedAnswer": {
+                "@type": "Answer",
+                "text": "IMDb and BoardGameGeek 1–10 scores are automatically converted to the 5-star scale with half-stars (0.5 to 5.0), and you can re-rate any entry in 2D Head & Heart whenever you like."
+              }
+            },
+            {
+              "@type": "Question",
+              "name": "Will my imported movies and books have cover art?",
+              "acceptedAnswer": {
+                "@type": "Answer",
+                "text": "Yes. Right after importing, Head & Heart offers a one-click cover and creator backfill powered by TMDB, OpenLibrary, and Wikipedia."
+              }
+            }
+          ]
+        }
+      ]
+    }
+  </script>
+
+  <!-- Pre-paint theme initialization -->
+  <script>
+    (function () {
+      try {
+        var saved = localStorage.getItem("headandheart_theme");
+        var theme = saved === "light" || saved === "dark"
+          ? saved
+          : (window.matchMedia("(prefers-color-scheme: light)").matches ? "light" : "dark");
+        document.documentElement.dataset.theme = theme;
+        var accent = localStorage.getItem("headandheart_color_theme");
+        if (
+          accent &&
+          ["ocean", "forest", "lavender", "amber", "coral", "teal", "crimson", "indigo", "mono"].indexOf(accent) !== -1
+        ) {
+          document.documentElement.dataset.accent = accent;
+        }
+      } catch (e) {}
+    })();
+  </script>
+</head>
+
+<body>
+  <div id="root"></div>
+  <noscript>
+    <main style="max-width:42rem;margin:2rem auto;padding:1rem;font-family:sans-serif;line-height:1.6;">
+      <h1>Import your library into Head &amp; Heart</h1>
+      <p>Move your movies, books, TV shows, and board games from Letterboxd, Goodreads, The StoryGraph, IMDb, BoardGameGeek, or any CSV spreadsheet in 60 seconds.</p>
+      <p><a href="/">Open Head &amp; Heart</a> · <a href="/about">About Head &amp; Heart</a></p>
+    </main>
+  </noscript>
+  <script type="module" src="/src/main.tsx"></script>
+</body>
+
+</html>

@@ -1,26 +1,32 @@
+import type { RoutePath } from "./types";
+
 interface AboutPageProps {
   isAuthenticated: boolean;
-  onNavigate: (path: "/" | "/about") => void;
+  onNavigate: (path: RoutePath, hash?: string) => void;
   theme: "light" | "dark";
   onThemeToggle: () => void;
 }
 
 const FAQS = [
   {
+    q: "Is Head & Heart free?",
+    a: "Yes. Head & Heart is free to use with no ads, no paywalled stats, and no social noise.",
+  },
+  {
     q: "What media types can I track?",
-    a: "Movies, books, TV shows, video games, and board games.",
+    a: "You can track movies, books, TV shows, video games, and board games in a single timeline across Done, In Progress, Wishlist, and Did Not Finish.",
   },
   {
     q: "Do I have to use the 2D Head & Heart rating grid?",
-    a: "Not at all. Pick Head & Heart (6×6), 5 Stars (with half-stars), Thumbs up/down, or Notes only in Settings — and you can switch per entry anytime.",
+    a: "Not at all. Pick Head & Heart (2D), 5 Stars (with half-stars), Thumbs up/down, or Notes only in Settings or during sign-up — and rating is always optional on every entry.",
   },
   {
     q: "Can I export my data?",
-    a: "Yes. You can export your entire journal (or any status or media type) to a CSV, modify it, and re-import it whenever you want.",
+    a: "Yes. You can export your entire journal (or any status or media type) to a standard CSV file at any time, and import from Letterboxd, Goodreads, The StoryGraph, IMDb, BoardGameGeek, or CSV.",
   },
   {
     q: "Is my journal public or private?",
-    a: "Completely private to you.",
+    a: "Private by default. Your entries, notes, and ratings are only visible to you — with optional Friends sharing if you ever want to compare journals with people you know.",
   },
 ];
 
@@ -47,14 +53,12 @@ export default function AboutPage({
 
       <header className="about-hero">
         <h1>About Head &amp; Heart</h1>
-       
       </header>
 
-      <section className="page-sheet about-section">
+      <section id="method" className="page-sheet about-section">
         <h2>What if we could rate media in 2D?</h2>
         <p>
-          Standard 5-star or out-of-ten scales tend to flatten two very different reactions into a single rating.{" "}
-         
+          Standard 5-star or out-of-ten scales tend to flatten two very different reactions into a single rating.
         </p>
         <ul className="about-list">
           <li>
@@ -63,11 +67,11 @@ export default function AboutPage({
           </li>
           <li>
             <strong>Heart:</strong> how much you personally enjoyed it, regardless of other people&apos;s
-            view on its 'quality'.
+            view on its &lsquo;quality&rsquo;.
           </li>
         </ul>
         <p className="mt-3">
-          Splitting the two freed me from the normal pressure of &ldquo;objective&rdquo; reviews. It let me finally say that I respect something intellectually, but I just couldn't get behind it myself. It also allows me to rate guilty pleasures that I know are terrible but I can't help but love!
+          Splitting the two freed me from the normal pressure of &ldquo;objective&rdquo; reviews. It let me finally say that I respect something intellectually, but I just couldn&apos;t get behind it myself. It also allows me to rate guilty pleasures that I know are terrible but I can&apos;t help but love!
         </p>
         <p className="mt-3">
           However, Head &amp; Heart has grown into a personal pocket journal for{" "}
@@ -77,23 +81,34 @@ export default function AboutPage({
         </p>
       </section>
 
-
       <section className="page-sheet about-section">
         <h2>Owning your data</h2>
         <p>
           The point of tracking isn&apos;t just to have a boring list.
-          The Stats view turns your journal into a 6×6 taste heatmap, histograms, monthly
-          activity, a comparison against wider crowd ratings (via TMDB and OpenLibrary), and a
-          scatter plot.</p>
+          The Stats view turns your journal into a 6×6 taste heatmap, histograms, logs over time,
+          Wrapped, a comparison against wider crowd ratings (via TMDB and OpenLibrary), and a
+          scatter plot.
+        </p>
         <p>
-          And you can import and export to CSV at any time you like!
+          And you can export to CSV at any time, or bring your history over from Letterboxd, Goodreads, The StoryGraph, IMDb, BoardGameGeek, or any CSV —{" "}
+          <a
+            href="/import"
+            className="underline"
+            onClick={(e) => {
+              e.preventDefault();
+              onNavigate("/import");
+            }}
+          >
+            see the 60-second import guide
+          </a>
+          .
         </p>
       </section>
 
       <section className="page-sheet about-section maker-card">
         <h2>Made by Indigo Nolan</h2>
         <p>
-          Head &amp; Heart is an project by <strong>Indigo Nolan</strong>.
+          Head &amp; Heart is a project by <strong>Indigo Nolan</strong>.
         </p>
         <div className="flex flex-wrap gap-2 mt-3">
           <a
@@ -150,6 +165,16 @@ export default function AboutPage({
             }}
           >
             Home
+          </a>
+          <span aria-hidden="true">·</span>
+          <a
+            href="/import"
+            onClick={(e) => {
+              e.preventDefault();
+              onNavigate("/import");
+            }}
+          >
+            Import Guide
           </a>
           <span aria-hidden="true">·</span>
           <a href="https://indigo.spot/headandheart" target="_blank" rel="noopener noreferrer">

@@ -3,28 +3,32 @@
 
 <head>
   <meta charset="UTF-8" />
-  <link rel="icon"
-    href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>💖</text></svg>" />
+  <link rel="icon" href="/favicon.ico" sizes="any" />
+  <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
+  <link rel="icon" href="/favicon-48x48.png" type="image/png" sizes="48x48" />
+  <link rel="apple-touch-icon" href="/apple-touch-icon.png" sizes="180x180" />
+  <link rel="manifest" href="/site.webmanifest" />
+  <meta name="theme-color" content="#221927" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>About Head &amp; Heart — A Quiet Pocket Media Journal</title>
+  <title>About Head &amp; Heart — 2D Rating System &amp; Cross-Media Journal</title>
   <meta name="description"
-    content="Why Head &amp; Heart exists: a private, minimalist pocket media journal built by Indigo for tracking movies, books, TV shows, and games in one place." />
+    content="How the Head &amp; Heart 2D rating system separates craft (Head) from enjoyment (Heart) inside a private cross-media journal for movies, books, TV shows, and games." />
   <link rel="canonical" href="https://headandheart.app/about" />
 
   <!-- Open Graph -->
   <meta property="og:type" content="website" />
   <meta property="og:site_name" content="Head &amp; Heart" />
   <meta property="og:url" content="https://headandheart.app/about" />
-  <meta property="og:title" content="About Head &amp; Heart — A Quiet Pocket Media Journal" />
+  <meta property="og:title" content="About Head &amp; Heart — 2D Rating System &amp; Cross-Media Journal" />
   <meta property="og:description"
-    content="The philosophy behind Head &amp; Heart, how flexible ratings and CSV data ownership work, and a note from its maker, Indigo." />
+    content="The philosophy behind the Head &amp; Heart 2D rating system, cross-media tracking for movies, books, TV, and games, and CSV data ownership." />
   <meta property="og:image" content="https://headandheart.app/og-image.jpg" />
 
   <!-- Twitter Card -->
   <meta name="twitter:card" content="summary_large_image" />
-  <meta name="twitter:title" content="About Head &amp; Heart" />
+  <meta name="twitter:title" content="About Head &amp; Heart — 2D Rating System &amp; Cross-Media Journal" />
   <meta name="twitter:description"
-    content="A quiet pocket journal for movies, books, TV shows, video games, and board games. Built by Indigo." />
+    content="A quiet cross-media pocket journal with optional 2D Head &amp; Heart ratings for movies, books, TV shows, video games, and board games." />
   <meta name="twitter:image" content="https://headandheart.app/og-image.jpg" />
 
   <!-- Fonts -->
@@ -43,7 +47,7 @@
           "@type": "AboutPage",
           "name": "About Head & Heart",
           "url": "https://headandheart.app/about",
-          "description": "The story and philosophy behind Head & Heart, a minimalist cross-media pocket journal built by Indigo."
+          "description": "How the Head & Heart 2D rating system separates craft from enjoyment inside a minimalist cross-media pocket journal built by Indigo Nolan."
         },
         {
           "@type": "FAQPage",
@@ -61,7 +65,7 @@
               "name": "What media types can I track?",
               "acceptedAnswer": {
                 "@type": "Answer",
-                "text": "You can track movies, books, TV shows, video games, and board games in a single timeline across Done, In Progress, and Wishlist."
+                "text": "You can track movies, books, TV shows, video games, and board games in a single timeline across Done, In Progress, Wishlist, and Did Not Finish."
               }
             },
             {
@@ -69,7 +73,7 @@
               "name": "Do I have to use the 2D Head & Heart rating grid?",
               "acceptedAnswer": {
                 "@type": "Answer",
-                "text": "No. You can choose Head & Heart (2D), 5 Stars (with half-stars), Thumbs up/down, or Notes only in Settings or during sign-up, and rating is always optional on every entry."
+                "text": "Not at all. Pick Head & Heart (2D), 5 Stars (with half-stars), Thumbs up/down, or Notes only in Settings or during sign-up — and rating is always optional on every entry."
               }
             },
             {
@@ -77,7 +81,7 @@
               "name": "Can I export my data?",
               "acceptedAnswer": {
                 "@type": "Answer",
-                "text": "Yes. You can export your entire journal (or any status or media type) to a standard CSV file at any time, and re-import it later."
+                "text": "Yes. You can export your entire journal (or any status or media type) to a standard CSV file at any time, and import from Letterboxd, Goodreads, The StoryGraph, IMDb, BoardGameGeek, or CSV."
               }
             },
             {
@@ -85,7 +89,7 @@
               "name": "Is my journal public or private?",
               "acceptedAnswer": {
                 "@type": "Answer",
-                "text": "Completely private. Your entries, notes, and ratings are only visible to you — there are no public feeds or follower counts."
+                "text": "Private by default. Your entries, notes, and ratings are only visible to you — with optional Friends sharing if you ever want to compare journals with people you know."
               }
             }
           ]
@@ -103,6 +107,13 @@
           ? saved
           : (window.matchMedia("(prefers-color-scheme: light)").matches ? "light" : "dark");
         document.documentElement.dataset.theme = theme;
+        var accent = localStorage.getItem("headandheart_color_theme");
+        if (
+          accent &&
+          ["ocean", "forest", "lavender", "amber", "coral", "teal", "crimson", "indigo", "mono"].indexOf(accent) !== -1
+        ) {
+          document.documentElement.dataset.accent = accent;
+        }
       } catch (e) {}
     })();
   </script>
@@ -113,8 +124,8 @@
   <noscript>
     <main style="max-width:42rem;margin:2rem auto;padding:1rem;font-family:sans-serif;line-height:1.6;">
       <h1>About Head &amp; Heart</h1>
-      <p>Head &amp; Heart is a quiet pocket media journal built by Indigo for tracking movies, books, TV shows, video games, and board games in one place.</p>
-      <p><a href="/">Back to Head &amp; Heart</a> · <a href="https://indigo.spot">Indigo's Site</a></p>
+      <p>Head &amp; Heart is a quiet cross-media pocket journal built by Indigo Nolan for tracking movies, books, TV shows, video games, and board games in one place, with optional 2D Head &amp; Heart ratings.</p>
+      <p><a href="/">Back to Head &amp; Heart</a> · <a href="/import">Import Guide</a> · <a href="https://indigo.spot">Indigo's Site</a></p>
     </main>
   </noscript>
   <script type="module" src="/src/main.tsx"></script>
