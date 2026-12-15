@@ -7,7 +7,6 @@ import type { FriendRelation, FriendSummary, PublicProfileData } from "./types";
 import ProfilePage from "./ProfilePage";
 
 interface FriendsPageProps {
-  onBack: () => void;
   onOpenProfile?: () => void;
   onToast: (msg: string) => void;
   onOpenUsernameProfile?: (username: string) => void;
@@ -50,7 +49,6 @@ function errorMessage(err: unknown, fallback: string): string {
 }
 
 export default function FriendsPage({
-  onBack,
   onOpenProfile,
   onToast,
   onOpenUsernameProfile,
@@ -92,16 +90,6 @@ export default function FriendsPage({
     }
     setViewedUserId(user.userId);
     window.scrollTo({ top: 0, behavior: "smooth" });
-  };
-
-  const handleCopyProfileLink = async (handle: string) => {
-    const url = `${window.location.origin}/u/${handle}`;
-    try {
-      await navigator.clipboard.writeText(url);
-      onToast("Profile link copied.");
-    } catch {
-      onToast(`Profile link: ${url}`);
-    }
   };
 
   const handleSendRequest = async (targetUserId: string) => {
@@ -293,28 +281,16 @@ export default function FriendsPage({
             </button>
           </div>
         )}
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <h1 className="text-4xl">Friends</h1>
-          <button type="button" onClick={onBack} className="btn btn-ghost btn-sm">
-            ← Back
-          </button>
-        </div>
-
         {/* Search for people */}
         <div className="mt-4">
           <input
             type="text"
             className="input w-full"
             placeholder="Find people by name or @username…"
-            aria-describedby="friend-search-hint"
             value={searchText}
             onChange={(e) => setSearchText(e.target.value)}
           />
         </div>
-
-        <p id="friend-search-hint" className="text-xs opacity-60 mt-1.5">
-          Only people who chose to be discoverable show up by name. Anyone can be found by their exact @username.
-        </p>
 
         {searchTyped.length > 0 && searchTyped.length < SEARCH_MIN_CHARS && (
           <p className="margin-note mt-3">Type at least {SEARCH_MIN_CHARS} characters to search.</p>
@@ -528,16 +504,6 @@ export default function FriendsPage({
                   >
                     View Profile
                   </button>
-                  {friend.username && (
-                    <button
-                      type="button"
-                      className="btn btn-ghost btn-sm"
-                      onClick={() => void handleCopyProfileLink(friend.username!)}
-                      title={`Copy link to @${friend.username}`}
-                    >
-                      Copy link
-                    </button>
-                  )}
                   <button
                     type="button"
                     className="btn btn-ghost btn-sm"

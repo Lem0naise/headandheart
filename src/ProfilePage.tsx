@@ -660,28 +660,30 @@ export default function ProfilePage({
             </button>
           </div>
         )}
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <h1 className="text-4xl">{readOnly ? (settings.displayName || "Profile") : "Profile"}</h1>
-          <div className="flex flex-wrap items-center gap-2">
-            {headerAction}
-            {!isEditing && settings.username && (
-              <button
-                type="button"
-                onClick={() => void handleCopyProfileLink(settings.username!)}
-                className="btn btn-ghost btn-sm"
-              >
-                {readOnly ? "Copy link" : "Copy profile link"}
-              </button>
-            )}
-            {!readOnly && !isEditing && (
-              <button type="button" onClick={startEdit} className="btn btn-primary btn-sm">
-                Edit profile
-              </button>
-            )}
-            <button type="button" onClick={onBack} className="btn btn-ghost btn-sm">
-              {backLabel}
+        <h1 className="sr-only">{readOnly ? (settings.displayName || "Profile") : "Profile"}</h1>
+        <div className="flex flex-wrap items-center justify-end gap-2">
+          {headerAction}
+          {!isEditing && settings.username && (
+            <button
+              type="button"
+              onClick={() => void handleCopyProfileLink(settings.username!)}
+              className="btn btn-ghost btn-sm"
+            >
+              {readOnly ? "Copy link" : "Copy profile link"}
             </button>
-          </div>
+          )}
+          {!readOnly && !isEditing && (
+            <button type="button" onClick={startEdit} className="btn btn-primary btn-sm">
+              Edit profile
+            </button>
+          )}
+          <button
+            type="button"
+            onClick={onBack}
+            className={`btn btn-ghost btn-sm ${readOnly ? "" : "hidden md:inline-flex"}`}
+          >
+            {backLabel}
+          </button>
         </div>
 
         {!isEditing ? (
@@ -700,23 +702,12 @@ export default function ProfilePage({
                   <span className="text-sm opacity-60">@{settings.username}</span>
                 )}
               </div>
-              {friendCount !== undefined && (
+              {friendCount !== undefined && !onOpenFriends && (
                 <div className="mt-1">
-                  {onOpenFriends ? (
-                    <button
-                      type="button"
-                      className="profile-friend-count-pill"
-                      onClick={onOpenFriends}
-                    >
-                      <strong>{friendCount}</strong>{" "}
-                      <span>{friendCount === 1 ? "friend" : "friends"}</span>
-                    </button>
-                  ) : (
-                    <span className="profile-friend-count-pill is-static">
-                      <strong>{friendCount}</strong>{" "}
-                      <span>{friendCount === 1 ? "friend" : "friends"}</span>
-                    </span>
-                  )}
+                  <span className="profile-friend-count-pill is-static">
+                    <strong>{friendCount}</strong>{" "}
+                    <span>{friendCount === 1 ? "friend" : "friends"}</span>
+                  </span>
                 </div>
               )}
               <p className="margin-note mt-1.5 whitespace-pre-line">
