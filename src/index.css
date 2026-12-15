@@ -5021,3 +5021,17 @@ div.home-sidebar-avatar {
   border: 1px solid var(--app-border);
   font-size: 0.82rem;
 }
+
+.wrapped-jump-nav {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.35rem;
+  position: sticky;
+  top: 3.5rem;
+  z-index: 5;
+  padding: 0.45rem;
+  background: color-mix(in srgb, var(--paper-surface) 94%, transparent);
+  backdrop-filter: blur(8px);
+  border: 1px solid var(--app-border);
+  border-radius: 0.75rem;
+}

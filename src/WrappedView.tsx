@@ -13,7 +13,9 @@ import { StatCard, TasteGalaxy } from "./Stats";
 export interface WrappedViewProps {
     entries: MediaEntry[];
     initialYear?: number;
+    initialSlide?: number;
     displayName?: string;
+    onSlideChange?: (slide: number) => void;
     onBack: () => void;
 }
 
@@ -162,7 +164,9 @@ function formatDuration(ms: number): string {
 export default function WrappedView({
     entries,
     initialYear,
+    initialSlide = 0,
     displayName,
+    onSlideChange,
     onBack,
 }: WrappedViewProps) {
     const availableYears = useMemo(() => getAvailableYears(entries), [entries]);
@@ -177,7 +181,12 @@ export default function WrappedView({
         : (availableYears[0] ?? new Date().getFullYear());
 
     const [viewMode, setViewMode] = useState<ViewMode>("slides");
-    const [slideIndex, setSlideIndex] = useState(0);
+    const [slideIndex, setSlideIndex] = useState(() =>
+        Math.max(0, Math.min(SLIDE_META.length - 1, initialSlide))
+    );
+    useEffect(() => {
+        onSlideChange?.(slideIndex);
+    }, [slideIndex, onSlideChange]);
 
     const wrapped = useMemo(
         () => computeWrappedStats(entries, activeYear),
@@ -1425,13 +1434,33 @@ export default function WrappedView({
                     </nav>
                 </>
             ) : (
-                <div className="flex flex-col gap-5">
-                    {renderSlide1()}
-                    {renderSlide2()}
-                    {renderSlide3()}
-                    {renderSlide4()}
-                    {renderSlide5()}
-                </div>
+                <>
+                    <nav className="wrapped-jump-nav" aria-label="Wrapped full sheet sections">
+                        {[
+                          ["wrapped-cover", "Cover & Pace"],
+                          ["wrapped-ratings", "Ratings"],
+                          ["wrapped-podium", "The Podium"],
+                          ["wrapped-plot", "Plot Twists"],
+                          ["wrapped-wall", "Poster Wall"],
+                        ].map(([id, label]) => (
+                            <button
+                                key={id}
+                                type="button"
+                                className="btn btn-ghost btn-sm"
+                                onClick={() => document.getElementById(id)?.scrollIntoView({ behavior: "smooth", block: "start" })}
+                            >
+                                {label}
+                            </button>
+                        ))}
+                    </nav>
+                    <div className="flex flex-col gap-5">
+                        <div id="wrapped-cover">{renderSlide1()}</div>
+                        <div id="wrapped-ratings">{renderSlide2()}</div>
+                        <div id="wrapped-podium">{renderSlide3()}</div>
+                        <div id="wrapped-plot">{renderSlide4()}</div>
+                        <div id="wrapped-wall">{renderSlide5()}</div>
+                    </div>
+                </>
             )}
         </div>
     );

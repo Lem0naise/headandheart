@@ -1546,6 +1546,7 @@ export default function App() {
     headWeight,
     inspectingKey,
     wrappedYear,
+    wrappedSlide,
   } = home;
   const deferredSearchQuery = useDeferredValue(searchQuery);
 
@@ -1740,7 +1741,8 @@ export default function App() {
           headWeight !== 50 ||
           inspectingKey ||
           view !== "home" ||
-          wrappedYear !== undefined
+          wrappedYear !== undefined ||
+          wrappedSlide !== undefined
       ));
     if (hasFilterState) {
       if (!robots) {
@@ -1752,7 +1754,7 @@ export default function App() {
     } else if (robots) {
       robots.remove();
     }
-  }, [route, statusFilter, typeFilter, tagFilter, searchQuery, sortOption, headWeight, inspectingKey, view, wrappedYear]);
+  }, [route, statusFilter, typeFilter, tagFilter, searchQuery, sortOption, headWeight, inspectingKey, view, wrappedYear, wrappedSlide]);
 
   const [cachedWorkspace, setCachedWorkspaceState] = useState<WorkspaceData | null>(() =>
     getCachedWorkspace()
@@ -2218,7 +2220,7 @@ export default function App() {
                           readOnly={isReadOnly}
                           onBack={() => openHomeView("home")}
                           onOpenWrapped={(yr) => {
-                            updateHome({ view: "wrapped", wrappedYear: yr }, "push");
+                            updateHome({ view: "wrapped", wrappedYear: yr, wrappedSlide: 0 }, "push");
                           }}
                           onToast={(msg) => setToast(msg)}
                         />
@@ -2236,7 +2238,9 @@ export default function App() {
                         <WrappedView
                           entries={workspace.library}
                           initialYear={wrappedYear}
+                          initialSlide={wrappedSlide ?? 0}
                           displayName={workspace.settings.displayName}
+                          onSlideChange={(slide) => updateHome({ wrappedSlide: slide }, "replace")}
                           onBack={() => updateHome({ view: "stats" }, "push")}
                         />
                       ) : (
