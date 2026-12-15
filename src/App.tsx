@@ -29,6 +29,7 @@ import {
 import {
   COLOR_THEMES,
   findExistingMediaMatch,
+  findLegacyMediaMatch,
   getNormalizedScore,
   mergeTags,
   normalizeTag,
@@ -793,7 +794,13 @@ function MediaPage({ id, workspace, onToast }: {
   onToast: (message: string) => void;
 }) {
   const page = useCatalogPage(id);
+  const updateEntry = useMutation(api.mediaEntries.updateMediaEntry);
+  const updateCurrently = useMutation(api.currently.updateCurrentlyItem);
+  const updateWishlist = useMutation(api.wishlist.updateWishlistItem);
+  const updateDnf = useMutation(api.dnf.updateDnfItem);
   const [logging, setLogging] = useState(false);
+  const [linking, setLinking] = useState(false);
+  const [linkError, setLinkError] = useState("");
   useEffect(() => {
     if (page) document.title = `${page.title} — Head & Heart`;
   }, [page]);
@@ -802,7 +809,25 @@ function MediaPage({ id, workspace, onToast }: {
   const item = { ...page, catalogId: page._id };
   const candidate = findExistingMediaMatch(workspace, page.title, page.type, "library", page._id);
   const own = candidate?.catalogId === page._id ? candidate : null;
-  const score = own?.status === "library" ? getNormalizedScore(own) : null;
+  const legacy = own ? null : findLegacyMediaMatch(workspace, page.title, page.type, page._id);
+  const journalEntry = own ?? legacy;
+  const score = journalEntry?.status === "library" ? getNormalizedScore(journalEntry) : null;
+  const linkLegacy = async (entry: UnifiedMedia) => {
+    if (linking) return;
+    setLinking(true);
+    setLinkError("");
+    try {
+      if (entry.status === "library") await updateEntry({ id: entry._id, catalogId: page._id });
+      else if (entry.status === "currently") await updateCurrently({ id: entry._id, catalogId: page._id });
+      else if (entry.status === "wishlist") await updateWishlist({ id: entry._id, catalogId: page._id });
+      else await updateDnf({ id: entry._id, catalogId: page._id });
+      onToast("Linked existing entry to this title page.");
+    } catch {
+      setLinkError("Couldn’t link that entry. Try again or edit it from your journal.");
+    } finally {
+      setLinking(false);
+    }
+  };
   const source = providerName(page.type);
   const sourceUrl = page.type === "book" ? `https://openlibrary.org/works/${page.providerId}`
     : page.type === "movie" || page.type === "tvshow"
@@ -821,7 +846,7 @@ function MediaPage({ id, workspace, onToast }: {
           {page.genres?.length ? <p className="margin-note">{page.genres.join(" · ")}</p> : null}
         </div>
       </div>
-      {!own && <div className="flex flex-wrap items-center gap-3">
+      {!journalEntry && <div className="flex flex-wrap items-center gap-3">
         <WishlistAction item={item} workspace={workspace} />
         {workspace && <button className="btn btn-ghost btn-sm" onClick={() => setLogging(true)}>Log this title</button>}
       </div>}
@@ -836,13 +861,26 @@ function MediaPage({ id, workspace, onToast }: {
       <a href={sourceUrl} target="_blank" rel="noopener noreferrer" className="underline text-sm">
         {source === "Wikipedia" ? "Wikipedia contributors · source and licence" : `View on ${source}`} ↗
       </a>
-      {own && (
+      {journalEntry && (
         <section className="catalog-journal">
           <h2 className="text-2xl">Your journal</h2>
-          <p>{statusLabel(own.status)} · {new Date(own.activityDate).toLocaleDateString()}{score !== null && ` · ${score}/5`}</p>
-          {own.notes && <p className="whitespace-pre-wrap mt-2">{own.notes}</p>}
-          {own.status === "library" && !!own.relogs?.length && <p>{own.relogs.length} earlier logs</p>}
-          <a className="underline" href={journalUrl(own.status, own._id)}>Open entry →</a>
+          <p>{statusLabel(journalEntry.status)} · {new Date(journalEntry.activityDate).toLocaleDateString()}{score !== null && ` · ${score}/5`}</p>
+          {journalEntry.status === "library" && journalEntry.headRating != null && journalEntry.heartRating != null && (
+            <p className="margin-note">Head {journalEntry.headRating}/5 · Heart {journalEntry.heartRating}/5</p>
+          )}
+          {journalEntry.notes && <p className="whitespace-pre-wrap mt-2">{journalEntry.notes}</p>}
+          {journalEntry.status === "library" && !!journalEntry.relogs?.length && <p>{journalEntry.relogs.length} earlier logs</p>}
+          {legacy && (
+            <div className="flex flex-wrap items-center gap-2 mt-3">
+              <button type="button" className="btn btn-secondary btn-sm" disabled={linking}
+                onClick={() => void linkLegacy(legacy)}>
+                {linking ? "Linking…" : "Link this existing entry"}
+              </button>
+              <span className="margin-note">Found an older journal entry with the same title that isn’t linked yet.</span>
+            </div>
+          )}
+          {linkError && <p role="alert" className="text-sm mt-2">{linkError}</p>}
+          <a className="underline block mt-2" href={journalUrl(journalEntry.status, journalEntry._id)}>Open entry →</a>
         </section>
       )}
       {logging && workspace && <MediaModal initialPick={item} workspace={workspace}
@@ -4458,12 +4496,33 @@ function MediaModal({
   const [bulkMode, setBulkMode] = useState(false);
   const [bulkText, setBulkText] = useState("");
   const [loading, setLoading] = useState(false);
+  const [linkingExisting, setLinkingExisting] = useState(false);
   const [moveChoice, setMoveChoice] = useState<{ key: string; move: boolean } | null>(null);
 
   const existingMatch = useMemo(
     () => (isEditing ? null : findExistingMediaMatch(workspace, title, type, status, catalogId)),
     [isEditing, workspace, title, type, status, catalogId]
   );
+
+  const canLinkExistingMatch = Boolean(
+    existingMatch && catalogId && existingMatch.catalogId !== catalogId
+  );
+  const linkExistingMatch = async () => {
+    if (!existingMatch || !catalogId || linkingExisting) return;
+    setLinkingExisting(true);
+    try {
+      if (existingMatch.status === "library") await updateEntry({ id: existingMatch._id, catalogId });
+      else if (existingMatch.status === "currently") await updateCurrently({ id: existingMatch._id, catalogId });
+      else if (existingMatch.status === "wishlist") await updateWishlist({ id: existingMatch._id, catalogId });
+      else await updateDnf({ id: existingMatch._id, catalogId });
+      onSuccess?.("Linked existing entry to this title page.");
+      onClose();
+    } catch (error) {
+      console.error("Failed to link existing entry:", error);
+    } finally {
+      setLinkingExisting(false);
+    }
+  };
 
   const canMoveExistingMatch = Boolean(
     existingMatch && existingMatch.status !== "library" && existingMatch.status !== status
@@ -4995,6 +5054,21 @@ function MediaModal({
                         Existing notes will be kept if left blank.
                       </div>
                     )}
+                    {canLinkExistingMatch && (
+                      <div className="match-banner-actions">
+                        <button
+                          type="button"
+                          className="btn btn-primary btn-sm"
+                          disabled={linkingExisting}
+                          onClick={() => void linkExistingMatch()}
+                        >
+                          {linkingExisting ? "Linking…" : "Link existing entry"}
+                        </button>
+                        <span className="match-banner-hint">
+                          Attach your existing {statusLabel(existingMatch.status).toLowerCase()} entry to this title page.
+                        </span>
+                      </div>
+                    )}
                   </>
                 ) : existingMatch.status === "library" ? (
                   <>
@@ -5002,6 +5076,16 @@ function MediaModal({
                       Already in your <strong>Library</strong> ({matchDatePhrase(existingMatch)})
                     </div>
                     <div className="match-banner-actions">
+                      {canLinkExistingMatch && (
+                        <button
+                          type="button"
+                          className="btn btn-primary btn-sm"
+                          disabled={linkingExisting}
+                          onClick={() => void linkExistingMatch()}
+                        >
+                          {linkingExisting ? "Linking…" : "Link existing entry"}
+                        </button>
+                      )}
                       {onLogReexperience && (
                         <button
                           type="button"
@@ -5012,7 +5096,7 @@ function MediaModal({
                         </button>
                       )}
                       <span className="match-banner-hint">
-                        Or save below as a separate entry.
+                        {" "}Or save below as a separate entry.
                       </span>
                     </div>
                   </>
@@ -5023,6 +5107,16 @@ function MediaModal({
                       {matchDatePhrase(existingMatch)})
                     </div>
                     <div className="match-banner-actions">
+                      {canLinkExistingMatch && (
+                        <button
+                          type="button"
+                          className="btn btn-primary btn-sm"
+                          disabled={linkingExisting}
+                          onClick={() => void linkExistingMatch()}
+                        >
+                          {linkingExisting ? "Linking…" : "Link existing entry"}
+                        </button>
+                      )}
                       {onEditExisting && (
                         <button
                           type="button"

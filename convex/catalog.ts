@@ -78,3 +78,91 @@ export const ratings = query({
     }));
   },
 });
+
+
+type BackfillStatus = "library" | "currently" | "wishlist" | "dnf";
+
+export type BackfillCandidate = {
+  status: BackfillStatus;
+  id: string;
+  title: string;
+  type: "movie" | "book" | "tvshow" | "videogame" | "boardgame";
+  creator?: string;
+  posterUrl?: string;
+};
+
+/** Admin-only list of all journal items that have not been linked to a title page yet. */
+export const backfillCandidates = internalQuery({
+  args: {},
+  handler: async (ctx): Promise<BackfillCandidate[]> => {
+    const [library, currently, wishlist, dnf] = await Promise.all([
+      ctx.db.query("mediaEntries").collect(),
+      ctx.db.query("currentlyItems").collect(),
+      ctx.db.query("wishlistItems").collect(),
+      ctx.db.query("dnfItems").collect(),
+    ]);
+    const items: BackfillCandidate[] = [
+      ...library.filter((i) => !i.catalogId).map((i) => ({
+        status: "library" as const, id: i._id, title: i.title, type: i.type,
+        creator: i.creator, posterUrl: i.posterUrl,
+      })),
+      ...currently.filter((i) => !i.catalogId).map((i) => ({
+        status: "currently" as const, id: i._id, title: i.title, type: i.type,
+        creator: i.creator, posterUrl: i.posterUrl,
+      })),
+      ...wishlist.filter((i) => !i.catalogId).map((i) => ({
+        status: "wishlist" as const, id: i._id, title: i.title, type: i.type,
+        creator: i.creator, posterUrl: i.posterUrl,
+      })),
+      ...dnf.filter((i) => !i.catalogId).map((i) => ({
+        status: "dnf" as const, id: i._id, title: i.title, type: i.type,
+        creator: i.creator, posterUrl: i.posterUrl,
+      })),
+    ];
+    return items.sort((a, b) => a.id.localeCompare(b.id));
+  },
+});
+
+/** Attach a verified catalog doc to a batch of still-unlinked items. */
+export const linkBackfillItems = internalMutation({
+  args: {
+    catalogId: v.id("catalog"),
+    items: v.array(v.object({
+      status: v.union(v.literal("library"), v.literal("currently"), v.literal("wishlist"), v.literal("dnf")),
+      id: v.string(),
+    })),
+  },
+  handler: async (ctx, args) => {
+    const catalog = await ctx.db.get("catalog", args.catalogId);
+    if (!catalog) throw new Error("Catalog entry not found");
+    let linked = 0;
+    for (const item of args.items) {
+      if (item.status === "library") {
+        const id = ctx.db.normalizeId("mediaEntries", item.id);
+        const doc = id ? await ctx.db.get("mediaEntries", id) : null;
+        if (!doc || doc.catalogId || doc.type !== catalog.type) continue;
+        await ctx.db.patch("mediaEntries", doc._id, { catalogId: args.catalogId });
+        linked++;
+      } else if (item.status === "currently") {
+        const id = ctx.db.normalizeId("currentlyItems", item.id);
+        const doc = id ? await ctx.db.get("currentlyItems", id) : null;
+        if (!doc || doc.catalogId || doc.type !== catalog.type) continue;
+        await ctx.db.patch("currentlyItems", doc._id, { catalogId: args.catalogId });
+        linked++;
+      } else if (item.status === "wishlist") {
+        const id = ctx.db.normalizeId("wishlistItems", item.id);
+        const doc = id ? await ctx.db.get("wishlistItems", id) : null;
+        if (!doc || doc.catalogId || doc.type !== catalog.type) continue;
+        await ctx.db.patch("wishlistItems", doc._id, { catalogId: args.catalogId });
+        linked++;
+      } else {
+        const id = ctx.db.normalizeId("dnfItems", item.id);
+        const doc = id ? await ctx.db.get("dnfItems", id) : null;
+        if (!doc || doc.catalogId || doc.type !== catalog.type) continue;
+        await ctx.db.patch("dnfItems", doc._id, { catalogId: args.catalogId });
+        linked++;
+      }
+    }
+    return linked;
+  },
+});

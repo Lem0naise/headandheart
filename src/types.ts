@@ -281,6 +281,48 @@ export function normalizeMediaTitle(title: string): string {
 }
 
 /**
+ * Finds an existing unlinked journal item whose title/type match a title page.
+ * Items already linked to a different catalogue work are ignored. Prefers the
+ * Library entry so the page can show the user's rating, then pipeline items.
+ */
+export function findLegacyMediaMatch(
+  workspace: WorkspaceData | null | undefined,
+  title: string,
+  type: MediaType,
+  catalogId?: Id<"catalog">
+): UnifiedMedia | null {
+  if (!workspace) return null;
+  const normalized = normalizeMediaTitle(title);
+  if (!normalized) return null;
+  const matches = (item: { title: string; type: MediaType; catalogId?: Id<"catalog"> }) =>
+    item.type === type &&
+    !item.catalogId &&
+    normalizeMediaTitle(item.title) === normalized;
+
+  const library = workspace.library
+    .filter((item) => matches(item) && (!catalogId || item.catalogId !== catalogId))
+    .sort((a, b) => b.dateWatched - a.dateWatched)[0];
+  if (library) return { ...library, status: "library", activityDate: library.dateWatched };
+
+  const currently = workspace.currently
+    .filter((item) => matches(item))
+    .sort((a, b) => b.dateStarted - a.dateStarted)[0];
+  if (currently) return { ...currently, status: "currently", activityDate: currently.dateStarted };
+
+  const wishlist = workspace.wishlist
+    .filter((item) => matches(item))
+    .sort((a, b) => b.dateAdded - a.dateAdded)[0];
+  if (wishlist) return { ...wishlist, status: "wishlist", activityDate: wishlist.dateAdded };
+
+  const dnf = (workspace.dnf ?? [])
+    .filter((item) => matches(item))
+    .sort((a, b) => b.dateDropped - a.dateDropped)[0];
+  if (dnf) return { ...dnf, status: "dnf", activityDate: dnf.dateDropped };
+
+  return null;
+}
+
+/**
  * Finds an existing item matching `(title, type)` in the user's workspace.
  * - Normalizes title (trimmed, lowercased, collapsed whitespace) and requires matching `type`.
  * - When logging as `library` (or without a target status), prioritizes active/queued statuses

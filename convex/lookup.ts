@@ -1,6 +1,6 @@
 "use node";
 
-import { action } from "./_generated/server";
+import { action, internalAction } from "./_generated/server";
 import { internal } from "./_generated/api";
 import type { Id } from "./_generated/dataModel";
 import { v } from "convex/values";
@@ -784,5 +784,337 @@ export const resolveCatalog = action({
       console.error("resolveCatalog upsert error:", err instanceof Error ? err.message : err);
       return existing?._id ?? null;
     }
+  },
+});
+
+
+type BackfillStatus = "library" | "currently" | "wishlist" | "dnf";
+
+type BackfillItem = {
+  status: BackfillStatus;
+  id: string;
+  title: string;
+  type: MediaType;
+  creator?: string;
+  posterUrl?: string;
+};
+
+type BackfillGroup = {
+  key: string;
+  type: MediaType;
+  title: string;
+  items: BackfillItem[];
+};
+
+type BackfillDecision = {
+  key: string;
+  type: MediaType;
+  title: string;
+  itemCount: number;
+  status: "ready" | "needs_review";
+  providerId?: string;
+  providerTitle?: string;
+  reason?: string;
+  candidates?: { title: string; providerId?: string; year?: string; creator?: string }[];
+};
+
+function normalizeCatalogTitle(raw: string): string {
+  return raw
+    .normalize("NFKD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .toLowerCase()
+    .replace(/&/g, " and ")
+    .replace(/['\u2019]/g, "")
+    .replace(/[^a-z0-9]+/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+function gameQualifier(title: string): "video" | "board" | "card" | null {
+  const match = title.match(/\s*\(([^()]*)\)\s*$/);
+  if (!match) return null;
+  const qualifier = match[1].toLowerCase();
+  if (/\bvideo\s+games?\b/.test(qualifier)) return "video";
+  if (/\bboard\s+games?\b/.test(qualifier)) return "board";
+  if (/\bcard\s+games?\b/.test(qualifier)) return "card";
+  return null;
+}
+
+function stripGameDisambiguator(title: string): string {
+  return gameQualifier(title) ? title.replace(/\s*\([^()]*\)\s*$/, "").trim() : title.trim();
+}
+
+function catalogTitleMatches(type: MediaType, storedTitle: string, providerTitle: string): boolean {
+  if (normalizeCatalogTitle(storedTitle) === normalizeCatalogTitle(providerTitle)) return true;
+  if (type === "videogame" || type === "boardgame") {
+    const qualifier = gameQualifier(providerTitle);
+    if (qualifier) {
+      const accepted = type === "videogame"
+        ? qualifier === "video"
+        : qualifier === "board" || qualifier === "card";
+      if (!accepted) return false;
+    }
+    return normalizeCatalogTitle(stripGameDisambiguator(storedTitle)) ===
+      normalizeCatalogTitle(stripGameDisambiguator(providerTitle));
+  }
+  return false;
+}
+
+function normalizeCreatorName(raw: string): string {
+  return normalizeCatalogTitle(raw);
+}
+
+function creatorsMatch(stored: string, provider: string): boolean {
+  const a = normalizeCreatorName(stored);
+  const b = normalizeCreatorName(provider);
+  if (!a || !b) return false;
+  return a === b || a.includes(b) || b.includes(a);
+}
+
+function posterKey(url?: string): string | undefined {
+  if (!url) return undefined;
+  const openLibrary = url.match(/\/b\/id\/(\d+)/i);
+  if (openLibrary) return `ol:${openLibrary[1]}`;
+  const image = url.match(/\/([^/?#]+)\.(?:jpe?g|png|webp)(?:[?#].*)?$/i);
+  return image ? `img:${image[1].toLowerCase()}` : undefined;
+}
+
+async function searchCatalogCandidates(type: MediaType, title: string): Promise<SearchResult[]> {
+  switch (type) {
+    case "movie":
+      return searchTmdb("movie", title);
+    case "tvshow":
+      return searchTmdb("tv", title);
+    case "book":
+      return searchOpenLibrary(title);
+    case "videogame":
+    case "boardgame":
+      return searchWikipedia(title, type);
+  }
+}
+
+function buildBackfillGroups(items: BackfillItem[]): Map<string, BackfillGroup> {
+  const groups = new Map<string, BackfillGroup>();
+  for (const item of items) {
+    const normalized = normalizeCatalogTitle(item.title);
+    if (!normalized) continue;
+    const key = `${item.type}|${normalized}`;
+    const existing = groups.get(key);
+    if (existing) existing.items.push(item);
+    else groups.set(key, { key, type: item.type, title: item.title.trim(), items: [item] });
+  }
+  return groups;
+}
+
+function uniqueCandidates(results: SearchResult[], type: MediaType, title: string): SearchResult[] {
+  const byProvider = new Map<string, SearchResult>();
+  for (const result of results) {
+    if (result.type !== type || !result.providerId) continue;
+    if (!isValidProviderId(type, result.providerId)) continue;
+    if (!catalogTitleMatches(type, title, result.title)) continue;
+    if (!byProvider.has(result.providerId)) byProvider.set(result.providerId, result);
+  }
+  return [...byProvider.values()];
+}
+
+/**
+ * Dry-run planner for the one-time legacy catalogue backfill.
+ * Uses only read-only provider searches; call `backfillApply` with the ready
+ * decisions to fetch/upsert metadata and link the matching journal items.
+ */
+export const backfillPlan = internalAction({
+  args: { offset: v.number(), limit: v.number() },
+  handler: async (ctx, args): Promise<{
+    totalKeys: number;
+    nextOffset: number;
+    decisions: BackfillDecision[];
+  }> => {
+    const items = await ctx.runQuery(internal.catalog.backfillCandidates, {}) as BackfillItem[];
+    const groups = buildBackfillGroups(items);
+    const ordered = [...groups.values()].sort((a, b) => a.key.localeCompare(b.key));
+    const offset = Math.max(0, Math.floor(args.offset));
+    const limit = Math.max(1, Math.min(80, Math.floor(args.limit)));
+    const page = ordered.slice(offset, offset + limit);
+    const decisions: BackfillDecision[] = [];
+
+    for (const group of page) {
+      const base = {
+        key: group.key,
+        type: group.type,
+        title: group.title,
+        itemCount: group.items.length,
+      };
+      try {
+        const results = await searchCatalogCandidates(group.type, group.title);
+        const exact = uniqueCandidates(results, group.type, group.title);
+        if (exact.length === 0) {
+          decisions.push({
+            ...base,
+            status: "needs_review",
+            reason: "no exact title match",
+            candidates: results.slice(0, 5).map((r) => ({
+              title: r.title, providerId: r.providerId, year: r.year, creator: r.creator,
+            })),
+          });
+          continue;
+        }
+
+        const storedCreators = group.items
+          .map((item) => item.creator)
+          .filter((creator): creator is string => Boolean(creator && creator.trim()));
+        const storedPosters = group.items
+          .map((item) => posterKey(item.posterUrl))
+          .filter((key): key is string => Boolean(key));
+
+        let narrowed = exact;
+        if (narrowed.length > 1 && storedCreators.length > 0 && narrowed.some((r) => r.creator)) {
+          const withCreator = narrowed.filter((r) =>
+            !r.creator || storedCreators.some((stored) => creatorsMatch(stored, r.creator!))
+          );
+          if (withCreator.length > 0) narrowed = withCreator;
+        }
+        if (narrowed.length > 1 && storedPosters.length > 0) {
+          const withPoster = narrowed.filter((r) => {
+            const key = posterKey(r.poster);
+            return key !== undefined && storedPosters.includes(key);
+          });
+          if (withPoster.length > 0) narrowed = withPoster;
+        }
+
+        if (narrowed.length === 1) {
+          const match = narrowed[0];
+          if (
+            match.creator &&
+            storedCreators.length > 0 &&
+            !storedCreators.some((stored) => creatorsMatch(stored, match.creator!))
+          ) {
+            decisions.push({
+              ...base,
+              status: "needs_review",
+              reason: "creator mismatch",
+              candidates: [{ title: match.title, providerId: match.providerId, year: match.year, creator: match.creator }],
+            });
+            continue;
+          }
+          decisions.push({
+            ...base,
+            status: "ready",
+            providerId: match.providerId,
+            providerTitle: match.title,
+          });
+        } else {
+          decisions.push({
+            ...base,
+            status: "needs_review",
+            reason: `${narrowed.length} exact title matches`,
+            candidates: narrowed.slice(0, 8).map((r) => ({
+              title: r.title, providerId: r.providerId, year: r.year, creator: r.creator,
+            })),
+          });
+        }
+      } catch (err) {
+        decisions.push({
+          ...base,
+          status: "needs_review",
+          reason: `lookup failed: ${err instanceof Error ? err.message : "unknown error"}`,
+        });
+      }
+    }
+
+    return { totalKeys: ordered.length, nextOffset: offset + page.length, decisions };
+  },
+});
+
+/** Apply ready decisions from `backfillPlan`: fetch metadata, upsert catalogue docs, link items. */
+export const backfillApply = internalAction({
+  args: {
+    matches: v.array(v.object({
+      key: v.string(),
+      type: mediaTypeValidator,
+      providerId: v.string(),
+    })),
+  },
+  handler: async (ctx, args): Promise<{
+    key: string;
+    linked: number;
+    catalogId?: string;
+    skipped?: string;
+  }[]> => {
+    const items = await ctx.runQuery(internal.catalog.backfillCandidates, {}) as BackfillItem[];
+    const groups = buildBackfillGroups(items);
+    const results: {
+      key: string;
+      linked: number;
+      catalogId?: string;
+      skipped?: string;
+    }[] = [];
+
+    for (const match of args.matches) {
+      const group = groups.get(match.key);
+      if (!group) {
+        results.push({ key: match.key, linked: 0, skipped: "no unlinked items" });
+        continue;
+      }
+      if (group.type !== match.type) {
+        results.push({ key: match.key, linked: 0, skipped: "type mismatch" });
+        continue;
+      }
+      const providerId = match.providerId.trim().toUpperCase();
+      if (!isValidProviderId(match.type, providerId)) {
+        results.push({ key: match.key, linked: 0, skipped: "invalid provider id" });
+        continue;
+      }
+
+      try {
+        const existing = await ctx.runQuery(internal.catalog.lookup, {
+          type: match.type,
+          providerId,
+        });
+        let catalogId: Id<"catalog">;
+        if (existing) {
+          if (!catalogTitleMatches(match.type, group.title, existing.title)) {
+            results.push({ key: match.key, linked: 0, skipped: "existing catalog title mismatch" });
+            continue;
+          }
+          catalogId = existing._id;
+        } else {
+          const payload = await fetchCatalogPayload(match.type, providerId);
+          if (!payload) {
+            results.push({ key: match.key, linked: 0, skipped: "provider returned no record" });
+            continue;
+          }
+          if (!catalogTitleMatches(match.type, group.title, payload.title)) {
+            results.push({ key: match.key, linked: 0, skipped: "provider title mismatch" });
+            continue;
+          }
+          const storedCreators = group.items
+            .map((item) => item.creator)
+            .filter((creator): creator is string => Boolean(creator && creator.trim()));
+          if (
+            payload.creator &&
+            storedCreators.length > 0 &&
+            !storedCreators.some((stored) => creatorsMatch(stored, payload.creator!))
+          ) {
+            results.push({ key: match.key, linked: 0, skipped: "creator mismatch" });
+            continue;
+          }
+          catalogId = await ctx.runMutation(internal.catalog.upsert, payload);
+        }
+
+        const linked = await ctx.runMutation(internal.catalog.linkBackfillItems, {
+          catalogId,
+          items: group.items.map((item) => ({ status: item.status, id: item.id })),
+        });
+        results.push({ key: match.key, linked, catalogId: String(catalogId) });
+      } catch (err) {
+        results.push({
+          key: match.key,
+          linked: 0,
+          skipped: err instanceof Error ? err.message : "apply failed",
+        });
+      }
+    }
+
+    return results;
   },
 });

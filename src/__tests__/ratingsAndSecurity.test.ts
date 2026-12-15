@@ -26,6 +26,7 @@ import {
   computeJournalStats,
   computeWrappedStats,
   findExistingMediaMatch,
+  findLegacyMediaMatch,
   getNormalizedScore,
   mergeTags,
   normalizeMediaTitle,
@@ -1204,5 +1205,63 @@ describe("Friend taste comparison logic (convex/compareLogic)", () => {
     assert.equal(result.sharedCount, 0);
     assert.equal(result.tasteMatchPercent, null);
     assert.equal(result.disagreements.length, 0);
+  });
+});
+
+
+describe("Title page matching for existing entries", () => {
+  const catalogA = "catalog_a" as Id<"catalog">;
+  const catalogB = "catalog_b" as Id<"catalog">;
+  const base: WorkspaceData = {
+    userId: "user_1",
+    settings: { ratingSystem: "head_heart" },
+    library: [],
+    currently: [],
+    wishlist: [],
+    dnf: [],
+  };
+
+  it("finds an unlinked library entry by normalized title and type and preserves its rating", () => {
+    const entry = makeEntry({
+      title: "  Eternal  Sunshine ",
+      type: "movie",
+      headRating: 5,
+      heartRating: 4,
+      ratingSystem: "head_heart",
+      dateWatched: 100,
+    });
+    const result = findLegacyMediaMatch(
+      { ...base, library: [entry, makeEntry({ title: "Eternal Sunshine", type: "book" })] },
+      "Eternal Sunshine",
+      "movie",
+      catalogA
+    );
+    assert.equal(result?._id, entry._id);
+    assert.equal(result?.status, "library");
+    assert.equal(getNormalizedScore(result), 4.5);
+  });
+
+  it("ignores entries already linked to a different catalogue work", () => {
+    const linked = makeEntry({ title: "Dune", type: "movie", catalogId: catalogB });
+    const result = findLegacyMediaMatch({ ...base, library: [linked] }, "Dune", "movie", catalogA);
+    assert.equal(result, null);
+  });
+
+  it("prefers a library match over pipeline statuses and falls back to wishlist/currently/dnf", () => {
+    const wishlist: WishlistItem = {
+      _id: "wish_1" as Id<"wishlistItems">,
+      title: "Dune",
+      type: "movie",
+      dateAdded: 200,
+    };
+    const library = makeEntry({ title: "Dune", type: "movie", dateWatched: 100 });
+    assert.equal(
+      findLegacyMediaMatch({ ...base, library: [library], wishlist: [wishlist] }, "Dune", "movie")?._id,
+      library._id
+    );
+    assert.equal(
+      findLegacyMediaMatch({ ...base, wishlist: [wishlist] }, "Dune", "movie")?.status,
+      "wishlist"
+    );
   });
 });
