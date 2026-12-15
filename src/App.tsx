@@ -4253,6 +4253,7 @@ function MediaSearchAutocomplete({
   autoFocus?: boolean;
 }) {
   const searchMedia = useAction(api.lookup.searchMedia);
+  const wrapperRef = useRef<HTMLDivElement | null>(null);
   const [open, setOpen] = useState(false);
   const [external, setExternal] = useState<{ key: string; results: SearchPickResult[] } | null>(null);
   const [more, setMore] = useState(false);
@@ -4270,6 +4271,17 @@ function MediaSearchAutocomplete({
   ];
 
   useEffect(() => {
+    if (!open) return;
+    const handlePointerDown = (e: PointerEvent) => {
+      if (wrapperRef.current && !wrapperRef.current.contains(e.target as Node)) {
+        setOpen(false);
+      }
+    };
+    document.addEventListener("pointerdown", handlePointerDown);
+    return () => document.removeEventListener("pointerdown", handlePointerDown);
+  }, [open]);
+
+  useEffect(() => {
     if (!needProvider || remote) return;
     let cancelled = false;
     const timer = window.setTimeout(() => {
@@ -4281,15 +4293,20 @@ function MediaSearchAutocomplete({
   }, [needProvider, key, remote, more, searchMedia, type, text]);
 
   return (
-    <div className="autocomplete-wrapper" onBlur={e => {
-      if (!e.currentTarget.contains(e.relatedTarget)) setOpen(false);
-    }}>
+    <div
+      className="autocomplete-wrapper"
+      ref={wrapperRef}
+      onBlur={e => {
+        if (e.relatedTarget && !e.currentTarget.contains(e.relatedTarget)) setOpen(false);
+      }}
+    >
       <input
         className="input w-full"
         type="text"
         aria-label="Title"
         value={value}
         onFocus={() => setOpen(true)}
+        onClick={() => setOpen(true)}
         onChange={e => {
           onChange(e.target.value);
           setOpen(true);
@@ -4303,6 +4320,7 @@ function MediaSearchAutocomplete({
           {results.map((result, index) => (
             <div className="flex items-center" key={result.providerId ?? index}>
               <button type="button" className="autocomplete-item text-left flex items-center gap-2 flex-1 min-w-0"
+                onMouseDown={e => e.preventDefault()}
                 onClick={() => {
                   onChange(result.title);
                   onPick?.(result);
@@ -4322,7 +4340,9 @@ function MediaSearchAutocomplete({
             </div>
           ))}
           {!local || (needProvider && !remote) ? <p className="p-2 text-sm" role="status">Searching…</p>
-            : !remote ? <button type="button" className="autocomplete-item w-full text-left" onClick={() => setMore(true)}>
+            : !remote ? <button type="button" className="autocomplete-item w-full text-left"
+              onMouseDown={e => e.preventDefault()}
+              onClick={() => setMore(true)}>
               Search more on {providerName(type)} →
             </button>
             : !results.length && <p className="p-2 text-sm">No matches. You can still save this title manually.</p>}
