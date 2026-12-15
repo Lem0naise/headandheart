@@ -114,15 +114,6 @@ function CompactPosterRating({ entry }: { entry: MediaEntry }) {
     );
   }
 
-  if (sys === "score_10" && entry.rating != null) {
-    return (
-      <span className="lb-rating-row" title={`${entry.rating}/10`}>
-        <span>{entry.rating}/10</span>
-        {entry.isFavorite && <span className="lb-fav-star" title="Favourite">★</span>}
-      </span>
-    );
-  }
-
   // For stars_5 and head_heart, display compact Letterboxd-style stars (with ½) + numeric tooltip
   const roundedHalf = Math.round(score * 2) / 2;
   const fullStars = Math.floor(roundedHalf);
@@ -936,7 +927,7 @@ export default function ProfilePage({
       )}
 
       {activeVisibility.showContributionGraph && (
-        <Section title="Activity">
+        <Section title="Logs over time">
           <ContributionGraph entries={entries} />
         </Section>
       )}

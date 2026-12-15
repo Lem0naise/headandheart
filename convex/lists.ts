@@ -2,6 +2,7 @@ import { ConvexError, v } from "convex/values";
 import { query, mutation } from "./_generated/server";
 import { getAuthUserId } from "@convex-dev/auth/server";
 import { itemStatusValidator } from "./listHelpers";
+import { normalizeStoredRating, type ActiveRatingSystem } from "./ratingHelpers";
 
 /** Returns all custom lists owned by the signed-in user, hydrated with their items. */
 export const getLists = query({
@@ -31,11 +32,12 @@ export const getLists = query({
         headRating?: number;
         heartRating?: number;
         rating?: number;
-        ratingSystem?: "head_heart" | "stars_5" | "score_10" | "thumbs" | "none";
+        ratingSystem?: ActiveRatingSystem;
       }
     >();
 
     for (const e of library) {
+      const normalized = normalizeStoredRating(e.rating, e.ratingSystem);
       itemMap.set(e._id, {
         status: "library",
         title: e.title,
@@ -45,8 +47,8 @@ export const getLists = query({
         activityDate: e.dateWatched,
         headRating: e.headRating,
         heartRating: e.heartRating,
-        rating: e.rating,
-        ratingSystem: e.ratingSystem,
+        rating: normalized.rating,
+        ratingSystem: normalized.ratingSystem,
       });
     }
     for (const c of currently) {

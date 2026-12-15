@@ -11,7 +11,6 @@ interface LandingPageProps {
 const PREVIEW_SYSTEMS: { value: RatingSystem; label: string }[] = [
   { value: "head_heart", label: "Head & Heart" },
   { value: "stars_5", label: "5 Stars" },
-  { value: "score_10", label: "Out of 10" },
   { value: "thumbs", label: "Thumbs" },
   { value: "none", label: "Notes only" },
 ];
@@ -27,7 +26,6 @@ interface DemoEntry {
   head?: number;
   heart?: number;
   stars?: number;
-  score10?: number;
   thumb?: 0 | 1;
   note: string;
 }
@@ -43,7 +41,6 @@ const DEMO_ENTRIES: DemoEntry[] = [
     head: 4,
     heart: 5,
     stars: 5,
-    score10: 10,
     thumb: 1,
     note: "One of the funniest shows I've ever watched, and it has a bunch of moral messages to boot!",
   },
@@ -66,8 +63,7 @@ const DEMO_ENTRIES: DemoEntry[] = [
     status: "Done",
     head: 4,
     heart: 3,
-    stars: 4,
-    score10: 7,
+    stars: 3.5,
     thumb: 1,
     note: "Sharp dark humour. It has an unexpectedly heavy deeper meaning behind it...",
   },
@@ -89,13 +85,6 @@ function renderDemoRating(entry: DemoEntry, system: RatingSystem) {
         {"★".repeat(adjustedFull)}
         {hasHalf && <span className="star-half">★</span>}
         <span className="opacity-30">{"★".repeat(empty)}</span>
-      </span>
-    );
-  }
-  if (system === "score_10" && entry.score10 != null) {
-    return (
-      <span className="card-rating" style={{ color: "var(--color-accent)" }}>
-        {entry.score10}<span className="card-rating-denom">/10</span>
       </span>
     );
   }

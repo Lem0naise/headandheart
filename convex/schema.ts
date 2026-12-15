@@ -5,7 +5,7 @@ import { authTables } from "@convex-dev/auth/server";
 const ratingSystemValidator = v.union(
     v.literal("head_heart"),
     v.literal("stars_5"),
-    v.literal("score_10"),
+    v.literal("score_10"), // legacy: normalized to stars_5 (0.5-5) on read
     v.literal("thumbs"),
     v.literal("none")
 );
@@ -121,7 +121,7 @@ export default defineSchema({
         type: mediaTypeValidator,
         headRating: v.optional(v.number()), // 0-5 intellectual satisfaction
         heartRating: v.optional(v.number()), // 0-5 emotional satisfaction
-        rating: v.optional(v.number()), // single-axis rating (stars_5: 1-5, score_10: 1-10, thumbs: 0|1)
+        rating: v.optional(v.number()), // single-axis rating (stars_5: 0.5-5 in 0.5 steps, thumbs: 0|1; legacy score_10: 1-10)
         ratingSystem: v.optional(ratingSystemValidator), // scale used for this entry
         dateWatched: v.number(), // timestamp (most recent finishedAt)
         wishlistedAt: v.optional(v.number()), // when first added to wishlist

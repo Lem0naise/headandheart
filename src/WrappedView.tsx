@@ -91,8 +91,9 @@ function formatEntryScore(entry: MediaEntry, fallbackScore: number | null): stri
     if (sys === "stars_5" && entry.rating != null) {
         return `${entry.rating.toFixed(entry.rating % 1 === 0 ? 0 : 1)}★`;
     }
-    if (sys === "score_10" && entry.rating != null) {
-        return `${entry.rating}/10`;
+    if ((sys as string) === "score_10" && entry.rating != null) {
+        const stars = Math.max(0.5, Math.min(5, Math.round(entry.rating) / 2));
+        return `${stars.toFixed(stars % 1 === 0 ? 0 : 1)}★`;
     }
     if (sys === "thumbs" && entry.rating != null) {
         return entry.rating === 1 ? "👍 Liked" : "👎 Disliked";
@@ -113,8 +114,9 @@ function formatCompactScore(entry: MediaEntry): string | null {
     if (sys === "thumbs" && entry.rating != null) {
         return entry.rating === 1 ? "👍" : "👎";
     }
-    if (sys === "score_10" && entry.rating != null) {
-        return `${entry.rating}/10`;
+    if ((sys as string) === "score_10" && entry.rating != null) {
+        const stars = Math.max(0.5, Math.min(5, Math.round(entry.rating) / 2));
+        return `${stars.toFixed(stars % 1 === 0 ? 0 : 1)}★`;
     }
     if (sys === "stars_5" && entry.rating != null) {
         return `${entry.rating.toFixed(entry.rating % 1 === 0 ? 0 : 1)}★`;
@@ -187,16 +189,11 @@ export default function WrappedView({
             label: `${((idx + 1) * 0.5).toFixed(idx % 2 === 0 ? 1 : 0)}★`,
             count: 0,
         }));
-        const score10Buckets = Array.from({ length: 10 }, (_, idx) => ({
-            label: `${idx + 1}/10`,
-            count: 0,
-        }));
         const normalizedBuckets = Array.from({ length: 6 }, (_, idx) => ({
             label: `${idx} / 5`,
             count: 0,
         }));
         let starTotal = 0;
-        let score10Total = 0;
         let thumbsUp = 0;
         let thumbsDown = 0;
         let normalizedTotal = 0;
@@ -206,10 +203,10 @@ export default function WrappedView({
                 const slot = Math.min(9, Math.max(0, Math.round(e.rating * 2) - 1));
                 starBuckets[slot].count++;
                 starTotal++;
-            } else if (e.ratingSystem === "score_10" && e.rating != null && e.rating >= 1) {
+            } else if ((e.ratingSystem as string) === "score_10" && e.rating != null && e.rating >= 1) {
                 const slot = Math.min(9, Math.max(0, Math.round(e.rating) - 1));
-                score10Buckets[slot].count++;
-                score10Total++;
+                starBuckets[slot].count++;
+                starTotal++;
             } else if (e.ratingSystem === "thumbs" && e.rating != null) {
                 if (e.rating === 1) thumbsUp++;
                 else thumbsDown++;
@@ -226,8 +223,6 @@ export default function WrappedView({
         return {
             starBuckets,
             starTotal,
-            score10Buckets,
-            score10Total,
             thumbsUp,
             thumbsDown,
             normalizedBuckets,
@@ -499,7 +494,6 @@ export default function WrappedView({
     const renderSlide2 = () => {
         const hasHH = wrapped.stats.hhEntries.length > 0;
         const maxStar = Math.max(...nonHHDistributions.starBuckets.map((b) => b.count), 1);
-        const max10 = Math.max(...nonHHDistributions.score10Buckets.map((b) => b.count), 1);
         const maxNorm = Math.max(...nonHHDistributions.normalizedBuckets.map((b) => b.count), 1);
 
         return (
@@ -705,29 +699,6 @@ export default function WrappedView({
                                                         style={{
                                                             width: `${(b.count / maxStar) * 100}%`,
                                                             background: "var(--color-primary)",
-                                                        }}
-                                                    />
-                                                </div>
-                                                <strong className="text-xs">{b.count}</strong>
-                                            </div>
-                                        ))}
-                                    </div>
-                                )}
-
-                                {nonHHDistributions.score10Total > 0 && (
-                                    <div>
-                                        <h3 className="stats-section-title">
-                                            Out of 10 ({nonHHDistributions.score10Total})
-                                        </h3>
-                                        {nonHHDistributions.score10Buckets.map((b) => (
-                                            <div className="chart-bar-row" key={b.label}>
-                                                <span className="text-xs">{b.label}</span>
-                                                <div className="chart-bar-track">
-                                                    <div
-                                                        className="chart-bar-fill"
-                                                        style={{
-                                                            width: `${(b.count / max10) * 100}%`,
-                                                            background: "var(--color-secondary)",
                                                         }}
                                                     />
                                                 </div>

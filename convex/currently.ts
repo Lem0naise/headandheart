@@ -2,6 +2,7 @@ import { v } from "convex/values";
 import { query, mutation } from "./_generated/server";
 import { getAuthUserId } from "@convex-dev/auth/server";
 import { ratingSystemValidator } from "./users";
+import { validateRatings } from "./ratingHelpers";
 import {
   mediaTypeValidator,
   migrateListItems,
@@ -161,12 +162,7 @@ export const completeCurrently = mutation({
     const currentlyItem = await ctx.db.get("currentlyItems", args.currentlyItemId);
     if (!currentlyItem) throw new Error("Item not found");
     if (currentlyItem.userId !== userId) throw new Error("Not authorized");
-    if (args.headRating !== undefined && (!Number.isInteger(args.headRating) || args.headRating < 0 || args.headRating > 5)) {
-      throw new Error("Head rating must be an integer from 0-5");
-    }
-    if (args.heartRating !== undefined && (!Number.isInteger(args.heartRating) || args.heartRating < 0 || args.heartRating > 5)) {
-      throw new Error("Heart rating must be an integer from 0-5");
-    }
+    validateRatings(args);
     const newId = await ctx.db.insert("mediaEntries", {
       userId,
       title: currentlyItem.title,

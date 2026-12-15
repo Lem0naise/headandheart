@@ -3,39 +3,17 @@ import { query, mutation } from "./_generated/server";
 import { getAuthUserId } from "@convex-dev/auth/server";
 import { ratingSystemValidator, DEFAULT_PROFILE_VISIBILITY } from "./users";
 import {
+    normalizeMediaEntryRating,
+    normalizeSettingsRatingSystem,
+    validateRatings,
+} from "./ratingHelpers";
+import {
     itemStatusValidator,
     mediaTypeValidator,
     migrateListItems,
     normalizeTags,
     removeListItemsForItem,
 } from "./listHelpers";
-
-type RatingSystem = "head_heart" | "stars_5" | "score_10" | "thumbs" | "none";
-
-function validateRatings(args: {
-    headRating?: number;
-    heartRating?: number;
-    rating?: number;
-    ratingSystem?: RatingSystem;
-}) {
-    if (args.headRating !== undefined && (!Number.isInteger(args.headRating) || args.headRating < 0 || args.headRating > 5)) {
-        throw new Error("Head rating must be an integer between 0 and 5");
-    }
-    if (args.heartRating !== undefined && (!Number.isInteger(args.heartRating) || args.heartRating < 0 || args.heartRating > 5)) {
-        throw new Error("Heart rating must be an integer between 0 and 5");
-    }
-    if (args.rating !== undefined) {
-        if (args.ratingSystem === "stars_5" && (args.rating < 0 || args.rating > 5)) {
-            throw new Error("Star rating must be between 0 and 5");
-        }
-        if (args.ratingSystem === "score_10" && (!Number.isInteger(args.rating) || args.rating < 1 || args.rating > 10)) {
-            throw new Error("Score must be an integer between 1 and 10");
-        }
-        if (args.ratingSystem === "thumbs" && args.rating !== 0 && args.rating !== 1) {
-            throw new Error("Thumbs rating must be 0 or 1");
-        }
-    }
-}
 
 // Single-roundtrip workspace query: all three collections + user settings
 export const getWorkspaceData = query({
@@ -58,12 +36,12 @@ export const getWorkspaceData = query({
 
         return {
             userId,
-            library,
+            library: library.map(normalizeMediaEntryRating),
             currently,
             wishlist,
             dnf,
             settings: {
-                ratingSystem: settingsDoc?.ratingSystem ?? ("head_heart" as const),
+                ratingSystem: normalizeSettingsRatingSystem(settingsDoc?.ratingSystem),
                 colorTheme: settingsDoc?.colorTheme ?? "rose",
                 displayName: settingsDoc?.displayName,
                 username: settingsDoc?.username,
@@ -139,7 +117,7 @@ export const getAllMedia = query({
         ]);
 
         return [
-            ...library.map((item) => ({ ...item, status: "library" as const, activityDate: item.dateWatched })),
+            ...library.map((item) => ({ ...normalizeMediaEntryRating(item), status: "library" as const, activityDate: item.dateWatched })),
             ...currently.map((item) => ({ ...item, status: "currently" as const, activityDate: item.dateStarted })),
             ...wishlist.map((item) => ({ ...item, status: "wishlist" as const, activityDate: item.dateAdded })),
             ...dnf.map((item) => ({ ...item, status: "dnf" as const, activityDate: item.dateDropped })),
@@ -160,18 +138,20 @@ export const getMediaEntries = query({
 
         if (args.typeFilter) {
             const type = args.typeFilter;
-            return await ctx.db
+            const filtered = await ctx.db
                 .query("mediaEntries")
                 .withIndex("by_user_and_type", (q) =>
                     q.eq("userId", userId).eq("type", type)
                 )
                 .collect();
+            return filtered.map(normalizeMediaEntryRating);
         }
 
-        return await ctx.db
+        const entries = await ctx.db
             .query("mediaEntries")
             .withIndex("by_user", (q) => q.eq("userId", userId))
             .collect();
+        return entries.map(normalizeMediaEntryRating);
     },
 });
 
@@ -212,7 +192,7 @@ export const updateMediaEntry = mutation({
         const updates: Record<string, unknown> = {};
         if (args.title !== undefined) updates.title = args.title;
         if (args.type !== undefined) updates.type = args.type;
-        if (args.clearRating) {
+        if (args.clearRating || args.ratingSystem === "none") {
             updates.headRating = undefined;
             updates.heartRating = undefined;
             updates.rating = undefined;
@@ -223,7 +203,7 @@ export const updateMediaEntry = mutation({
                 updates.headRating = args.headRating;
                 updates.heartRating = args.heartRating;
                 updates.rating = undefined;
-            } else if (args.ratingSystem !== undefined && args.ratingSystem !== "none") {
+            } else if (args.ratingSystem !== undefined) {
                 updates.rating = args.rating;
                 updates.headRating = undefined;
                 updates.heartRating = undefined;

@@ -317,13 +317,7 @@ const RATING_SYSTEM_OPTIONS: {
     value: "stars_5",
     label: "5 Stars",
     description: "",
-    preview: "★★★★☆",
-  },
-  {
-    value: "score_10",
-    label: "Out of 10",
-    description: "",
-    preview: "8/10",
+    preview: "★★★★½",
   },
   {
     value: "thumbs",
@@ -626,10 +620,12 @@ export default function App() {
   useEffect(() => {
     if (!isAuthenticated || !liveWorkspace) return;
     try {
-      const pending = localStorage.getItem(PENDING_RATING_SYSTEM_KEY) as RatingSystem | null;
+      const rawPending = localStorage.getItem(PENDING_RATING_SYSTEM_KEY);
+      const pending =
+        rawPending === "score_10" ? "stars_5" : (rawPending as RatingSystem | null);
       if (
         pending &&
-        ["head_heart", "stars_5", "score_10", "thumbs", "none"].includes(pending)
+        ["head_heart", "stars_5", "thumbs", "none"].includes(pending)
       ) {
         localStorage.removeItem(PENDING_RATING_SYSTEM_KEY);
         if (pending !== liveWorkspace.settings.ratingSystem) {
@@ -1978,28 +1974,24 @@ function RatingBadge({
     entry.ratingSystem ??
     (entry.headRating != null && entry.heartRating != null ? "head_heart" : undefined);
 
-  if (effectiveSystem === "stars_5" && entry.rating != null) {
-    const full = Math.floor(entry.rating);
-    const hasHalf = entry.rating - full >= 0.25 && entry.rating - full < 0.75;
-    const adjustedFull = entry.rating - full >= 0.75 ? full + 1 : full;
+  if ((effectiveSystem === "stars_5" || (effectiveSystem as string) === "score_10") && entry.rating != null) {
+    const starVal =
+      (effectiveSystem as string) === "score_10"
+        ? Math.max(0.5, Math.min(5, Math.round(entry.rating) / 2))
+        : entry.rating;
+    const full = Math.floor(starVal);
+    const hasHalf = starVal - full >= 0.25 && starVal - full < 0.75;
+    const adjustedFull = starVal - full >= 0.75 ? full + 1 : full;
     const empty = Math.max(0, 5 - adjustedFull - (hasHalf ? 1 : 0));
     return (
       <span
         className="card-rating card-rating-stars"
         style={getRatingColorVars(normalizedScore)}
-        title={`${entry.rating} / 5`}
+        title={`${starVal} / 5`}
       >
         {"★".repeat(adjustedFull)}
         {hasHalf && <span className="star-half">★</span>}
         <span className="opacity-30">{"★".repeat(empty)}</span>
-      </span>
-    );
-  }
-  if (effectiveSystem === "score_10" && entry.rating != null) {
-    return (
-      <span className="card-rating" style={getRatingColorVars(normalizedScore)}>
-        {entry.rating}
-        <span className="card-rating-denom">/10</span>
       </span>
     );
   }
@@ -2943,19 +2935,49 @@ function ReexperienceModal({
   const logReexperience = useMutation(api.mediaEntries.logReexperience);
   const verb = reexperienceVerb(entry.type);
 
-  const activeSystem: RatingSystem =
-    entry.ratingSystem ??
-    (entry.headRating != null && entry.heartRating != null ? "head_heart" : ratingSystem);
+  const initialSystem: RatingSystem = (() => {
+    const raw =
+      entry.ratingSystem ??
+      (entry.headRating != null && entry.heartRating != null ? "head_heart" : ratingSystem);
+    return (raw as string) === "score_10" ? "stars_5" : raw;
+  })();
+  const initialHasRating =
+    (entry.headRating != null && entry.heartRating != null) || entry.rating != null;
+  const initialSimpleRating =
+    entry.rating != null
+      ? (entry.ratingSystem as string) === "score_10"
+        ? Math.max(0.5, Math.min(5, Math.round(entry.rating) / 2))
+        : entry.rating
+      : initialSystem === "thumbs"
+        ? 1
+        : 4;
 
+  const [activeSystem, setActiveSystem] = useState<RatingSystem>(initialSystem);
   const [dateStr, setDateStr] = useState(() => toLocalDateInput());
-  const [hasRating, setHasRating] = useState(
-    (entry.headRating != null && entry.heartRating != null) || entry.rating != null
-  );
+  const [hasRating, setHasRating] = useState(initialHasRating);
   const [headRating, setHeadRating] = useState(entry.headRating ?? 3);
   const [heartRating, setHeartRating] = useState(entry.heartRating ?? 3);
-  const [simpleRating, setSimpleRating] = useState(
-    entry.rating ?? (activeSystem === "score_10" ? 7 : activeSystem === "thumbs" ? 1 : 4)
-  );
+  const [simpleRating, setSimpleRating] = useState(initialSimpleRating);
+
+  const handleChangeSystem = (next: RatingSystem) => {
+    if (next === activeSystem) return;
+    setActiveSystem(next);
+    if (next === "none") {
+      setHasRating(false);
+    } else if (next === initialSystem && initialHasRating) {
+      setHasRating(true);
+      if (next === "head_heart") {
+        setHeadRating(entry.headRating ?? 3);
+        setHeartRating(entry.heartRating ?? 3);
+      } else {
+        setSimpleRating(initialSimpleRating);
+      }
+    } else {
+      setHasRating(false);
+      if (next === "thumbs") setSimpleRating(1);
+      else if (next === "stars_5") setSimpleRating(4);
+    }
+  };
   const [notes, setNotes] = useState("");
   const [saving, setSaving] = useState(false);
 
@@ -3029,25 +3051,24 @@ function ReexperienceModal({
             </div>
           </div>
 
-          {activeSystem !== "none" && (
-            <FlexibleRatingPicker
-              system={activeSystem}
-              hasRating={hasRating}
-              headRating={headRating}
-              heartRating={heartRating}
-              simpleRating={simpleRating}
-              onChangeHeadHeart={(h, hr) => {
-                setHeadRating(h);
-                setHeartRating(hr);
-                setHasRating(true);
-              }}
-              onChangeSimple={(val) => {
-                setSimpleRating(val);
-                setHasRating(true);
-              }}
-              onClear={() => setHasRating(false)}
-            />
-          )}
+          <FlexibleRatingPicker
+            system={activeSystem}
+            hasRating={hasRating}
+            headRating={headRating}
+            heartRating={heartRating}
+            simpleRating={simpleRating}
+            onChangeSystem={handleChangeSystem}
+            onChangeHeadHeart={(h, hr) => {
+              setHeadRating(h);
+              setHeartRating(hr);
+              setHasRating(true);
+            }}
+            onChangeSimple={(val) => {
+              setSimpleRating(val);
+              setHasRating(true);
+            }}
+            onClear={() => setHasRating(false)}
+          />
 
           <textarea
             className="input input-note w-full resize-none"
@@ -3275,25 +3296,54 @@ function MediaModal({
   const [tags, setTags] = useState<string[]>(existing?.tags ?? []);
   const [tagInput, setTagInput] = useState("");
 
-  // Rating state — optional on every entry
-  const activeRatingSystem: RatingSystem =
-    existingEntry?.ratingSystem ??
-    (existingEntry && existingEntry.headRating != null && existingEntry.heartRating != null
-      ? "head_heart"
-      : ratingSystem);
+  // Rating state — optional on every entry; defaults to Settings when creating, entry's scale when editing
+  const initialRatingSystem: RatingSystem = (() => {
+    const raw =
+      existingEntry?.ratingSystem ??
+      (existingEntry && existingEntry.headRating != null && existingEntry.heartRating != null
+        ? "head_heart"
+        : ratingSystem);
+    return (raw as string) === "score_10" ? "stars_5" : raw;
+  })();
+  const initialHasRating = Boolean(
+    existingEntry &&
+      ((existingEntry.headRating != null && existingEntry.heartRating != null) ||
+        existingEntry.rating != null)
+  );
+  const initialSimpleRating =
+    existingEntry?.rating != null
+      ? (existingEntry.ratingSystem as string) === "score_10"
+        ? Math.max(0.5, Math.min(5, Math.round(existingEntry.rating) / 2))
+        : existingEntry.rating
+      : initialRatingSystem === "thumbs"
+        ? 1
+        : 4;
 
-  const [hasRating, setHasRating] = useState<boolean>(() => {
-    if (!existingEntry) return false;
-    return (
-      (existingEntry.headRating != null && existingEntry.heartRating != null) ||
-      existingEntry.rating != null
-    );
-  });
+  const [activeRatingSystem, setActiveRatingSystem] = useState<RatingSystem>(initialRatingSystem);
+  const [hasRating, setHasRating] = useState<boolean>(initialHasRating);
   const [headRating, setHeadRating] = useState<number>(existingEntry?.headRating ?? 3);
   const [heartRating, setHeartRating] = useState<number>(existingEntry?.heartRating ?? 3);
-  const [simpleRating, setSimpleRating] = useState<number>(
-    existingEntry?.rating ?? (activeRatingSystem === "score_10" ? 7 : activeRatingSystem === "thumbs" ? 1 : 4)
-  );
+  const [simpleRating, setSimpleRating] = useState<number>(initialSimpleRating);
+
+  const handleChangeRatingSystem = (next: RatingSystem) => {
+    if (next === activeRatingSystem) return;
+    setActiveRatingSystem(next);
+    if (next === "none") {
+      setHasRating(false);
+    } else if (next === initialRatingSystem && initialHasRating) {
+      setHasRating(true);
+      if (next === "head_heart") {
+        setHeadRating(existingEntry?.headRating ?? 3);
+        setHeartRating(existingEntry?.heartRating ?? 3);
+      } else {
+        setSimpleRating(initialSimpleRating);
+      }
+    } else {
+      setHasRating(false);
+      if (next === "thumbs") setSimpleRating(1);
+      else if (next === "stars_5") setSimpleRating(4);
+    }
+  };
 
   // Progress state for In Progress / DNF
   const [progress, setProgress] = useState(existingCurrently?.progress ?? existingDnf?.progress ?? 0);
@@ -3745,13 +3795,14 @@ function MediaModal({
             </div>
 
             {/* Optional Rating section for Done items */}
-            {status === "library" && activeRatingSystem !== "none" && (
+            {status === "library" && (
               <FlexibleRatingPicker
                 system={activeRatingSystem}
                 hasRating={hasRating}
                 headRating={headRating}
                 heartRating={heartRating}
                 simpleRating={simpleRating}
+                onChangeSystem={handleChangeRatingSystem}
                 onChangeHeadHeart={(h, hr) => {
                   setHeadRating(h);
                   setHeartRating(hr);
@@ -4021,12 +4072,20 @@ function ProgressInputs({
   );
 }
 
+const PICKER_SYSTEM_CHOICES: { value: RatingSystem; label: string }[] = [
+  { value: "head_heart", label: "Head & Heart" },
+  { value: "stars_5", label: "5 Stars" },
+  { value: "thumbs", label: "Thumbs" },
+  { value: "none", label: "None" },
+];
+
 function FlexibleRatingPicker({
   system,
   hasRating,
   headRating,
   heartRating,
   simpleRating,
+  onChangeSystem,
   onChangeHeadHeart,
   onChangeSimple,
   onClear,
@@ -4036,28 +4095,57 @@ function FlexibleRatingPicker({
   headRating: number;
   heartRating: number;
   simpleRating: number;
+  onChangeSystem?: (next: RatingSystem) => void;
   onChangeHeadHeart: (head: number, heart: number) => void;
   onChangeSimple: (val: number) => void;
   onClear: () => void;
 }) {
-  if (system === "none") return null;
+  const [hoverStar, setHoverStar] = useState<number | null>(null);
+
+  if (system === "none" && !onChangeSystem) return null;
+
+  const displayedStar = hoverStar ?? (hasRating ? simpleRating : 0);
 
   return (
     <div className="rating-picker-box">
-      <div className="flex items-center justify-between mb-2">
+      <div className="flex items-center justify-between gap-2 flex-wrap mb-2">
         <span className="text-xs opacity-70">
           Rating <span className="opacity-60">(optional)</span>
         </span>
-        {hasRating && (
+        {hasRating && system !== "none" && (
           <button
             type="button"
             className="text-xs underline opacity-65 hover:opacity-100 bg-transparent border-0 text-inherit cursor-pointer"
-            onClick={onClear}
+            onClick={() => {
+              setHoverStar(null);
+              onClear();
+            }}
           >
             Clear rating
           </button>
         )}
       </div>
+
+      {onChangeSystem && (
+        <div
+          className="rating-system-switch"
+          role="radiogroup"
+          aria-label="Rating system for this entry"
+        >
+          {PICKER_SYSTEM_CHOICES.map((opt) => (
+            <button
+              key={opt.value}
+              type="button"
+              role="radio"
+              aria-checked={system === opt.value}
+              className={`rating-system-chip ${system === opt.value ? "active" : ""}`}
+              onClick={() => onChangeSystem(opt.value)}
+            >
+              {opt.label}
+            </button>
+          ))}
+        </div>
+      )}
 
       {system === "head_heart" && (
         <RatingGrid
@@ -4068,37 +4156,60 @@ function FlexibleRatingPicker({
       )}
 
       {system === "stars_5" && (
-        <div className="star-picker" role="radiogroup" aria-label="Star rating">
+        <div
+          className="star-picker"
+          role="radiogroup"
+          aria-label="Star rating (supports half stars)"
+          onMouseLeave={() => setHoverStar(null)}
+        >
           {[1, 2, 3, 4, 5].map((star) => {
-            const active = hasRating && simpleRating >= star;
+            const halfVal = star - 0.5;
+            const isFull = displayedStar >= star;
+            const isHalf = !isFull && displayedStar >= halfVal;
             return (
-              <button
-                key={star}
-                type="button"
-                className={`star-btn ${active ? "active" : ""}`}
-                onClick={() => onChangeSimple(star)}
-                aria-label={`${star} star${star === 1 ? "" : "s"}`}
-              >
-                ★
-              </button>
+              <span key={star} className="star-slot">
+                <span
+                  className={`star-visual ${isFull ? "active" : isHalf ? "half" : ""}`}
+                  aria-hidden="true"
+                >
+                  ★
+                </span>
+                <button
+                  type="button"
+                  role="radio"
+                  aria-checked={hasRating && simpleRating === halfVal}
+                  aria-label={`${halfVal} stars`}
+                  className="star-hit star-hit-left"
+                  onMouseEnter={() => setHoverStar(halfVal)}
+                  onFocus={() => setHoverStar(halfVal)}
+                  onBlur={() => setHoverStar(null)}
+                  onClick={() => {
+                    setHoverStar(null);
+                    onChangeSimple(halfVal);
+                  }}
+                />
+                <button
+                  type="button"
+                  role="radio"
+                  aria-checked={hasRating && simpleRating === star}
+                  aria-label={`${star} star${star === 1 ? "" : "s"}`}
+                  className="star-hit star-hit-right"
+                  onMouseEnter={() => setHoverStar(star)}
+                  onFocus={() => setHoverStar(star)}
+                  onBlur={() => setHoverStar(null)}
+                  onClick={() => {
+                    setHoverStar(null);
+                    onChangeSimple(star);
+                  }}
+                />
+              </span>
             );
           })}
-          {hasRating && <span className="text-sm opacity-75 ml-2">{simpleRating}/5</span>}
-        </div>
-      )}
-
-      {system === "score_10" && (
-        <div className="score10-picker" role="radiogroup" aria-label="Score out of 10">
-          {[1, 2, 3, 4, 5, 6, 7, 8, 9, 10].map((num) => (
-            <button
-              key={num}
-              type="button"
-              className={`score10-btn ${hasRating && simpleRating === num ? "active" : ""}`}
-              onClick={() => onChangeSimple(num)}
-            >
-              {num}
-            </button>
-          ))}
+          {(hasRating || hoverStar !== null) && (
+            <span className="text-sm opacity-75 ml-2">
+              {displayedStar % 1 === 0 ? displayedStar : displayedStar.toFixed(1)}/5
+            </span>
+          )}
         </div>
       )}
 
@@ -4138,15 +4249,24 @@ function CompleteModal({
   onSuccess?: (message: string) => void;
 }) {
   const completeCurrently = useMutation(api.currently.completeCurrently);
+  const [selectedSystem, setSelectedSystem] = useState<RatingSystem>(() =>
+    (ratingSystem as string) === "score_10" ? "stars_5" : ratingSystem
+  );
   const [hasRating, setHasRating] = useState(false);
   const [headRating, setHeadRating] = useState(3);
   const [heartRating, setHeartRating] = useState(3);
-  const [simpleRating, setSimpleRating] = useState(
-    ratingSystem === "score_10" ? 7 : ratingSystem === "thumbs" ? 1 : 4
-  );
+  const [simpleRating, setSimpleRating] = useState(selectedSystem === "thumbs" ? 1 : 4);
   const [dateWatched, setDateWatched] = useState(() => toLocalDateInput());
   const [notes, setNotes] = useState(item.notes ?? "");
   const [loading, setLoading] = useState(false);
+
+  const handleChangeSystem = (next: RatingSystem) => {
+    if (next === selectedSystem) return;
+    setSelectedSystem(next);
+    setHasRating(false);
+    if (next === "thumbs") setSimpleRating(1);
+    else if (next === "stars_5") setSimpleRating(4);
+  };
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -4161,13 +4281,13 @@ function CompleteModal({
     try {
       await completeCurrently({
         currentlyItemId: item._id,
-        headRating: hasRating && ratingSystem === "head_heart" ? headRating : undefined,
-        heartRating: hasRating && ratingSystem === "head_heart" ? heartRating : undefined,
+        headRating: hasRating && selectedSystem === "head_heart" ? headRating : undefined,
+        heartRating: hasRating && selectedSystem === "head_heart" ? heartRating : undefined,
         rating:
-          hasRating && ratingSystem !== "head_heart" && ratingSystem !== "none"
+          hasRating && selectedSystem !== "head_heart" && selectedSystem !== "none"
             ? simpleRating
             : undefined,
-        ratingSystem: hasRating && ratingSystem !== "none" ? ratingSystem : undefined,
+        ratingSystem: hasRating && selectedSystem !== "none" ? selectedSystem : undefined,
         dateWatched: parseLocalDateInput(dateWatched),
         notes: notes.trim() || undefined,
       });
@@ -4191,25 +4311,24 @@ function CompleteModal({
         </div>
 
         <div className="flex flex-col gap-3">
-          {ratingSystem !== "none" && (
-            <FlexibleRatingPicker
-              system={ratingSystem}
-              hasRating={hasRating}
-              headRating={headRating}
-              heartRating={heartRating}
-              simpleRating={simpleRating}
-              onChangeHeadHeart={(h, hr) => {
-                setHeadRating(h);
-                setHeartRating(hr);
-                setHasRating(true);
-              }}
-              onChangeSimple={(v) => {
-                setSimpleRating(v);
-                setHasRating(true);
-              }}
-              onClear={() => setHasRating(false)}
-            />
-          )}
+          <FlexibleRatingPicker
+            system={selectedSystem}
+            hasRating={hasRating}
+            headRating={headRating}
+            heartRating={heartRating}
+            simpleRating={simpleRating}
+            onChangeSystem={handleChangeSystem}
+            onChangeHeadHeart={(h, hr) => {
+              setHeadRating(h);
+              setHeartRating(hr);
+              setHasRating(true);
+            }}
+            onChangeSimple={(v) => {
+              setSimpleRating(v);
+              setHasRating(true);
+            }}
+            onClear={() => setHasRating(false)}
+          />
 
           <div className="flex items-center gap-2 flex-wrap">
             <input

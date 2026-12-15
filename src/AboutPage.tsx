@@ -12,7 +12,7 @@ const FAQS = [
   },
   {
     q: "Do I have to use the 2D Head & Heart rating grid?",
-    a: "Not at all. Pick Head & Heart (6×6), 5 Stars, Out of 10, Thumbs up/down, or Notes only in Settings.",
+    a: "Not at all. Pick Head & Heart (6×6), 5 Stars (with half-stars), Thumbs up/down, or Notes only in Settings — and you can switch per entry anytime.",
   },
   {
     q: "Can I export my data?",
@@ -72,8 +72,8 @@ export default function AboutPage({
         <p className="mt-3">
           However, Head &amp; Heart has grown into a personal pocket journal for{" "}
           <strong>movies, books, TV shows, video games, and board games</strong> all in one place. So, if
-          you&apos;d rather use 5 Stars, Out of 10, Thumbs, or just notes with no rating at all, you
-          can switch anytime in Settings.
+          you&apos;d rather use 5 Stars (with half-stars), Thumbs, or just notes with no rating at all, you
+          can switch anytime in Settings or on any entry.
         </p>
       </section>
 
