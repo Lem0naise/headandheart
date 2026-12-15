@@ -2,6 +2,7 @@ import { ConvexError, v } from "convex/values";
 import { query, mutation, type QueryCtx } from "./_generated/server";
 import type { Doc, Id } from "./_generated/dataModel";
 import { getAuthUserId } from "@convex-dev/auth/server";
+import { scoreOnFive } from "./compareLogic";
 import {
   activeRatingSystemValidator,
   normalizeMediaEntryRating,
@@ -590,40 +591,22 @@ export const getFriendActivity = query({
         const summary = await buildUserSummary(ctx, friendId, settings);
         const entries = await ctx.db
           .query("mediaEntries")
-          .withIndex("by_user", (q) => q.eq("userId", friendId))
-          .collect();
-        entries.sort((a, b) => b.dateWatched - a.dateWatched);
+          .withIndex("by_user_and_date", (q) => q.eq("userId", friendId))
+          .order("desc")
+          .take(2);
 
-        return entries.slice(0, 2).map((entry) => {
-          const normalized = normalizeMediaEntryRating(entry);
-          const system = normalized.ratingSystem;
-          let score: number | null = null;
-          if (
-            system === "head_heart" &&
-            normalized.headRating != null &&
-            normalized.heartRating != null
-          ) {
-            score = (normalized.headRating + normalized.heartRating) / 2;
-          } else if (system === "stars_5" && normalized.rating != null) {
-            score = normalized.rating;
-          } else if (system === "thumbs" && normalized.rating != null) {
-            score = normalized.rating === 1 ? 5 : 1;
-          }
-          return {
-            friend: {
-              displayName: summary.displayName,
-              username: summary.username,
-              avatarUrl: summary.avatarUrl,
-            },
-            title: entry.title,
-            type: entry.type,
-            creator: entry.creator,
-            posterUrl: entry.posterUrl,
-            catalogId: entry.catalogId,
-            date: entry.dateWatched,
-            score,
-          };
-        });
+        return entries.map((entry) => ({
+          friend: {
+            displayName: summary.displayName,
+            username: summary.username,
+            avatarUrl: summary.avatarUrl,
+          },
+          title: entry.title,
+          type: entry.type,
+          posterUrl: entry.posterUrl,
+          date: entry.dateWatched,
+          score: scoreOnFive(normalizeMediaEntryRating(entry)),
+        }));
       })
     );
 

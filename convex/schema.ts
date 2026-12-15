@@ -161,7 +161,8 @@ export default defineSchema({
         relogs: v.optional(v.array(relogValidator)),
     })
         .index("by_user", ["userId"])
-        .index("by_user_and_type", ["userId", "type"]),
+        .index("by_user_and_type", ["userId", "type"])
+        .index("by_user_and_date", ["userId", "dateWatched"]),
 
     // Wishlist items (no ratings yet)
     wishlistItems: defineTable({

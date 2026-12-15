@@ -95,3 +95,69 @@ void test("friend activity only includes accepted, visible friends and strips pr
   assert.equal(activity.some((event) => event.title === "Pending Friend Film"), false);
   assert.deepEqual(await t.query(api.users.getFriendActivity, {}), []);
 });
+
+
+void test("friend activity scores rating systems, includes public profiles, and caps results", async () => {
+  const { t, ids, viewer } = await setup();
+  const publicFriend = await t.run(async (ctx) => {
+    const friend = await ctx.db.insert("users", {});
+    await ctx.db.insert("userSettings", {
+      userId: friend,
+      username: "publicfriend",
+      displayName: "Public Friend",
+      ratingSystem: "head_heart",
+      profilePrivacy: "public",
+    });
+    await ctx.db.insert("friendships", {
+      requesterId: ids.viewer,
+      addresseeId: friend,
+      status: "accepted",
+      createdAt: 1,
+    });
+    await ctx.db.insert("mediaEntries", {
+      userId: ids.friend,
+      title: "Thumbs Up",
+      type: "movie",
+      dateWatched: 500,
+      rating: 1,
+      ratingSystem: "thumbs",
+    });
+    await ctx.db.insert("mediaEntries", {
+      userId: ids.friend,
+      title: "Legacy Ten",
+      type: "movie",
+      dateWatched: 450,
+      rating: 7,
+      ratingSystem: "score_10",
+    });
+    await ctx.db.insert("mediaEntries", {
+      userId: friend,
+      title: "Public Ninth",
+      type: "book",
+      dateWatched: 400,
+      rating: 4,
+      ratingSystem: "stars_5",
+    });
+    await ctx.db.insert("mediaEntries", {
+      userId: friend,
+      title: "Public Tenth",
+      type: "book",
+      dateWatched: 350,
+      rating: 3,
+      ratingSystem: "stars_5",
+    });
+    return friend;
+  });
+  assert.ok(publicFriend);
+  const activity = await viewer.query(api.users.getFriendActivity, {});
+  assert.equal(activity.length, 4);
+  const byTitle = new Map(activity.map((event) => [event.title, event]));
+  assert.equal(byTitle.get("Thumbs Up")?.score, 5);
+  assert.equal(byTitle.get("Legacy Ten")?.score, 3.5);
+  assert.equal(byTitle.get("Public Ninth")?.score, 4);
+  assert.equal(byTitle.get("Public Tenth")?.score, 3);
+  assert.equal(activity.some((event) => event.title === "Newer Film"), false);
+  assert.equal(activity.some((event) => event.title === "Older Film"), false);
+  assert.equal("catalogId" in activity[0], false);
+  assert.equal("creator" in activity[0], false);
+});

@@ -890,6 +890,18 @@ function MediaPage({ id, workspace, onToast }: {
   );
 }
 
+function useMediaQuery(query: string): boolean {
+  return useSyncExternalStore(
+    (onChange) => {
+      const media = window.matchMedia(query);
+      media.addEventListener("change", onChange);
+      return () => media.removeEventListener("change", onChange);
+    },
+    () => window.matchMedia(query).matches,
+    () => false
+  );
+}
+
 function SidebarAvatar({ name, avatarUrl }: { name: string; avatarUrl?: string }) {
   const initials = (name || "?")
     .split(/\s+/)
@@ -898,7 +910,7 @@ function SidebarAvatar({ name, avatarUrl }: { name: string; avatarUrl?: string }
     .slice(0, 2)
     .toUpperCase();
   if (avatarUrl) {
-    return <img src={avatarUrl} alt="" className="friend-avatar home-sidebar-avatar" />;
+    return <img src={avatarUrl} alt="" className="friend-avatar home-sidebar-avatar" referrerPolicy="no-referrer" />;
   }
   return (
     <div className="friend-avatar-placeholder home-sidebar-avatar" aria-hidden="true">
@@ -909,20 +921,23 @@ function SidebarAvatar({ name, avatarUrl }: { name: string; avatarUrl?: string }
 
 function HomeSidebar({
   workspace,
+  active,
   onOpenProfile,
   onOpenFriends,
   onOpenUsernameProfile,
 }: {
   workspace: WorkspaceData | null;
+  active: boolean;
   onOpenProfile: () => void;
   onOpenFriends: () => void;
   onOpenUsernameProfile: (username: string) => void;
 }) {
-  const friendsData = useQuery(api.users.getFriendsData, {});
-  const activity = useQuery(api.users.getFriendActivity, {});
+  const friendsData = useQuery(api.users.getFriendsData, active ? {} : "skip");
+  const activity = useQuery(api.users.getFriendActivity, active ? {} : "skip");
   const settings = workspace?.settings;
   const displayName = settings?.displayName?.trim() || "Journaler";
   const username = settings?.username;
+  const profileReady = Boolean(workspace);
   const friends = friendsData?.friends ?? [];
   const requestCount = friendsData?.incomingRequests.length ?? 0;
   const finishedCount = workspace?.library.length ?? 0;
@@ -934,25 +949,32 @@ function HomeSidebar({
   return (
     <aside className="home-sidebar" aria-label="Profile and friends">
       <section className="page-sheet home-sidebar-profile">
-        <div className="home-sidebar-profile-head">
-          <SidebarAvatar name={displayName} avatarUrl={settings?.avatarUrl} />
-          <div className="min-w-0">
-            <h2 className="home-sidebar-name truncate">{displayName}</h2>
-            {username && <p className="home-sidebar-handle truncate">@{username}</p>}
-          </div>
-        </div>
-        {settings?.bio && <p className="home-sidebar-bio">{settings.bio}</p>}
-        <div className="home-sidebar-stats">
-          <span>
-            <strong>{finishedCount}</strong> finished
-          </span>
-          <span>
-            <strong>{friends.length}</strong> {friends.length === 1 ? "friend" : "friends"}
-          </span>
-        </div>
-        <button type="button" className="btn btn-ghost btn-sm home-sidebar-profile-btn" onClick={onOpenProfile}>
-          View profile →
-        </button>
+        {profileReady ? (
+          <>
+            <div className="home-sidebar-profile-head">
+              <SidebarAvatar name={displayName} avatarUrl={settings?.avatarUrl} />
+              <div className="min-w-0">
+                <h2 className="home-sidebar-name truncate">{displayName}</h2>
+                {username && <p className="home-sidebar-handle truncate">@{username}</p>}
+              </div>
+            </div>
+            {settings?.bio && <p className="home-sidebar-bio">{settings.bio}</p>}
+            <div className="home-sidebar-stats">
+              <span>
+                <strong>{finishedCount}</strong> finished
+              </span>
+              <span>
+                <strong>{friendsData === undefined ? "…" : friends.length}</strong>{" "}
+                {friends.length === 1 ? "friend" : "friends"}
+              </span>
+            </div>
+            <button type="button" className="btn btn-ghost btn-sm home-sidebar-profile-btn" onClick={onOpenProfile}>
+              View profile →
+            </button>
+          </>
+        ) : (
+          <p className="home-sidebar-empty" role="status">Loading profile…</p>
+        )}
       </section>
 
       <section className="page-sheet home-sidebar-section">
@@ -1016,7 +1038,7 @@ function HomeSidebar({
                   onClick={() => openFriend(event.friend)}
                 >
                   {event.posterUrl ? (
-                    <img src={event.posterUrl} alt="" className="home-sidebar-activity-poster" loading="lazy" />
+                    <img src={event.posterUrl} alt="" className="home-sidebar-activity-poster" loading="lazy" referrerPolicy="no-referrer" />
                   ) : (
                     <span className="home-sidebar-activity-placeholder" aria-hidden="true">
                       {media?.icon}
@@ -1722,6 +1744,7 @@ export default function App() {
     Boolean(myUsername) &&
     route.username.trim().toLowerCase() === myUsername!.trim().toLowerCase();
 
+  const isDesktopSidebar = useMediaQuery("(min-width: 1024px)");
   const showingFriends = route.kind === "home" && view === "friends";
   const showProfileNav = hasWorkspaceShell && (
     isViewingOwnUsernameRoute || (route.kind === "home" && view === "profile") || showingFriends
@@ -1966,6 +1989,7 @@ export default function App() {
                   </div>
                   <HomeSidebar
                     workspace={workspace}
+                    active={isDesktopSidebar}
                     onOpenProfile={() => openHomeView("profile")}
                     onOpenFriends={() => openHomeView("friends")}
                     onOpenUsernameProfile={(handle) => {
