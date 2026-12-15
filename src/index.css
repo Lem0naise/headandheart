@@ -5035,3 +5035,30 @@ div.home-sidebar-avatar {
   border: 1px solid var(--app-border);
   border-radius: 0.75rem;
 }
+
+
+@media (max-width: 767px) {
+  .btn-sm,
+  .icon-close-btn,
+  .status-pill,
+  .tag-chip,
+  .lb-type-pill {
+    min-height: 44px;
+  }
+
+  .icon-close-btn {
+    min-width: 44px;
+    justify-content: center;
+  }
+
+  .tag-chip {
+    padding-block: 0.35rem;
+  }
+
+  .profile-toggle-item input[type="checkbox"],
+  .friend-row input[type="checkbox"] {
+    width: 1.35rem;
+    height: 1.35rem;
+    flex-shrink: 0;
+  }
+}

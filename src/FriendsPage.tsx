@@ -177,6 +177,7 @@ export default function FriendsPage({
             type="button"
             className="btn btn-ghost btn-sm"
             disabled={disabled}
+            aria-label={`Remove ${profile.settings.displayName ?? "friend"}`}
             onClick={() => void handleRemove(profile.userId, profile.friendshipId)}
           >
             Friends ✓ · Remove
@@ -204,6 +205,7 @@ export default function FriendsPage({
               type="button"
               className="btn btn-primary btn-sm"
               disabled={disabled}
+              aria-label={`Accept friend request from ${profile.settings.displayName ?? "this user"}`}
               onClick={() => void handleRespond(profile.userId, profile.friendshipId, true)}
             >
               Accept
@@ -212,6 +214,7 @@ export default function FriendsPage({
               type="button"
               className="btn btn-ghost btn-sm"
               disabled={disabled}
+              aria-label={`Decline friend request from ${profile.settings.displayName ?? "this user"}`}
               onClick={() => void handleRespond(profile.userId, profile.friendshipId, false)}
             >
               Decline
@@ -224,6 +227,7 @@ export default function FriendsPage({
           type="button"
           className="btn btn-primary btn-sm"
           disabled={disabled}
+          aria-label={`Add ${profile.settings.displayName ?? "this user"} as friend`}
           onClick={() => void handleSendRequest(profile.userId)}
         >
           + Add friend
@@ -334,6 +338,7 @@ export default function FriendsPage({
                           type="button"
                           className="btn btn-primary btn-sm"
                           disabled={busyId === user.userId}
+                          aria-label={`Accept friend request from ${user.displayName}`}
                           onClick={() => void handleRespond(user.userId, user.friendshipId, true)}
                         >
                           Accept
@@ -381,6 +386,7 @@ export default function FriendsPage({
                       type="button"
                       className="btn btn-primary btn-sm"
                       disabled={busyId === req.userId}
+                      aria-label={`Accept friend request from ${req.displayName}`}
                       onClick={() => void handleRespond(req.userId, req.friendshipId, true)}
                     >
                       Accept
@@ -389,6 +395,7 @@ export default function FriendsPage({
                       type="button"
                       className="btn btn-ghost btn-sm"
                       disabled={busyId === req.userId}
+                      aria-label={`Decline friend request from ${req.displayName}`}
                       onClick={() => void handleRespond(req.userId, req.friendshipId, false)}
                     >
                       Decline

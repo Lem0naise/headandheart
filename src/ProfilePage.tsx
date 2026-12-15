@@ -281,11 +281,53 @@ export default function ProfilePage({
 
   const [editing, setEditing] = useState(false);
   const isEditing = !readOnly && (editing || !settings.displayName);
-  const [activityOpen, setActivityOpen] = useState(false);
-  const [activityTypeFilter, setActivityTypeFilter] = useState<"all" | MediaType>("all");
-  const [activitySort, setActivitySort] = useState<ActivitySort>("dateNewest");
+  const initialActivityParams = useMemo(() => new URLSearchParams(window.location.search), []);
+  const [activityOpen, setActivityOpen] = useState(
+    () => initialActivityParams.get("activity") === "1"
+  );
+  const [activityTypeFilter, setActivityTypeFilter] = useState<"all" | MediaType>(() => {
+    const value = initialActivityParams.get("activityType");
+    return ACTIVITY_TYPE_TABS.some((tab) => tab.value === value) ? (value as "all" | MediaType) : "all";
+  });
+  const [activitySort, setActivitySort] = useState<ActivitySort>(() => {
+    const value = initialActivityParams.get("activitySort");
+    return ["dateNewest", "dateOldest", "ratingDesc", "ratingAsc", "alphaAZ", "alphaZA"].includes(value ?? "")
+      ? (value as ActivitySort)
+      : "dateNewest";
+  });
+  const activityScrollRef = useRef(0);
   const [heatmapMediaFilter, setHeatmapMediaFilter] = useState<MediaTypeFilter>("all");
   const [selectedEntry, setSelectedEntry] = useState<MediaEntry | null>(null);
+
+  useEffect(() => {
+    const params = new URLSearchParams(window.location.search);
+    if (activityOpen) {
+      params.set("activity", "1");
+      if (activityTypeFilter !== "all") params.set("activityType", activityTypeFilter);
+      else params.delete("activityType");
+      if (activitySort !== "dateNewest") params.set("activitySort", activitySort);
+      else params.delete("activitySort");
+    } else {
+      params.delete("activity");
+      params.delete("activityType");
+      params.delete("activitySort");
+    }
+    const query = params.toString();
+    const nextUrl = `${window.location.pathname}${query ? `?${query}` : ""}${window.location.hash}`;
+    const currentUrl = `${window.location.pathname}${window.location.search}${window.location.hash}`;
+    if (nextUrl !== currentUrl) window.history.replaceState({}, "", nextUrl);
+  }, [activityOpen, activityTypeFilter, activitySort]);
+
+  const openActivity = () => {
+    activityScrollRef.current = window.scrollY;
+    setActivityOpen(true);
+    window.scrollTo({ top: 0, behavior: "instant" });
+  };
+
+  const closeActivity = () => {
+    setActivityOpen(false);
+    window.requestAnimationFrame(() => window.scrollTo({ top: activityScrollRef.current, behavior: "instant" }));
+  };
 
   const [displayName, setDisplayName] = useState(settings.displayName ?? "");
   const [username, setUsername] = useState(settings.username ?? "");
@@ -553,7 +595,7 @@ export default function ProfilePage({
             <button
               type="button"
               className="lb-back-btn"
-              onClick={() => setActivityOpen(false)}
+              onClick={closeActivity}
             >
               ‹ {settings.displayName || "Profile"}
             </button>
@@ -590,6 +632,7 @@ export default function ProfilePage({
                 type="button"
                 aria-pressed={activityTypeFilter === tab.value}
                 className={`lb-type-pill ${activityTypeFilter === tab.value ? "active" : ""}`}
+                onFocus={(e) => e.currentTarget.scrollIntoView({ inline: "nearest", block: "nearest" })}
                 onClick={() => setActivityTypeFilter(tab.value)}
               >
                 <span>{tab.label}</span>
@@ -948,8 +991,7 @@ export default function ProfilePage({
               className="see-all-activity-btn"
               onClick={() => {
                 setActivityTypeFilter("all");
-                setActivityOpen(true);
-                window.scrollTo({ top: 0, behavior: "smooth" });
+                openActivity();
               }}
             >
               <span>See all activity</span>
