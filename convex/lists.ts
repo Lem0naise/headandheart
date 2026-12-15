@@ -1,7 +1,14 @@
 import { ConvexError, v } from "convex/values";
-import { query, mutation } from "./_generated/server";
+import { query, mutation, type QueryCtx } from "./_generated/server";
+import type { Id } from "./_generated/dataModel";
 import { getAuthUserId } from "@convex-dev/auth/server";
-import { itemStatusValidator } from "./listHelpers";
+import {
+  itemStatusValidator,
+  listVisibilityValidator,
+  canViewList,
+  type ItemStatus,
+} from "./listHelpers";
+import { normalizeUsername } from "./users";
 import { normalizeStoredRating, type ActiveRatingSystem } from "./ratingHelpers";
 
 /** Returns all custom lists owned by the signed-in user, hydrated with their items. */
@@ -127,6 +134,7 @@ export const getLists = query({
           name: list.name,
           description: list.description,
           isRanked: list.isRanked,
+          visibility: list.visibility ?? "private",
           createdAt: list.createdAt,
           updatedAt: list.updatedAt,
           items,
@@ -158,6 +166,7 @@ export const getListsForItem = query({
           _id: l._id,
           name: l.name,
           isRanked: l.isRanked,
+          visibility: l.visibility ?? "private",
         })),
       memberListIds: memberships.map((m) => m.listId),
     };
@@ -169,6 +178,7 @@ export const createList = mutation({
     name: v.string(),
     description: v.optional(v.string()),
     isRanked: v.boolean(),
+    visibility: v.optional(listVisibilityValidator),
   },
   handler: async (ctx, args) => {
     const userId = await getAuthUserId(ctx);
@@ -183,6 +193,7 @@ export const createList = mutation({
       name,
       description: args.description?.trim() || undefined,
       isRanked: args.isRanked,
+      visibility: args.visibility ?? "private",
       createdAt: now,
       updatedAt: now,
     });
@@ -195,6 +206,7 @@ export const updateList = mutation({
     name: v.optional(v.string()),
     description: v.optional(v.string()),
     isRanked: v.optional(v.boolean()),
+    visibility: v.optional(listVisibilityValidator),
   },
   handler: async (ctx, args) => {
     const userId = await getAuthUserId(ctx);
@@ -215,6 +227,9 @@ export const updateList = mutation({
     }
     if (args.isRanked !== undefined) {
       patch.isRanked = args.isRanked;
+    }
+    if (args.visibility !== undefined) {
+      patch.visibility = args.visibility;
     }
     await ctx.db.patch("lists", args.id, patch);
   },
@@ -370,5 +385,170 @@ export const updateListItemNote = mutation({
       note: args.note.trim() || undefined,
     });
     await ctx.db.patch("lists", row.listId, { updatedAt: Date.now() });
+  },
+});
+
+/** True when `a` and `b` share an accepted friendship (in either direction). */
+async function areFriends(
+  ctx: QueryCtx,
+  a: Id<"users">,
+  b: Id<"users">
+): Promise<boolean> {
+  const [outgoing, incoming] = await Promise.all([
+    ctx.db
+      .query("friendships")
+      .withIndex("by_pair", (q) => q.eq("requesterId", a).eq("addresseeId", b))
+      .first(),
+    ctx.db
+      .query("friendships")
+      .withIndex("by_pair", (q) => q.eq("requesterId", b).eq("addresseeId", a))
+      .first(),
+  ]);
+  return outgoing?.status === "accepted" || incoming?.status === "accepted";
+}
+
+type SharedListItem = {
+  title: string;
+  type: "movie" | "book" | "tvshow" | "videogame" | "boardgame";
+  creator?: string;
+  posterUrl?: string;
+};
+
+/**
+ * Resolves a single list membership row to its minimal public shape, verifying
+ * the underlying item still exists and belongs to the list's owner before
+ * exposing any of its fields.
+ */
+async function resolveSharedListItem(
+  ctx: QueryCtx,
+  ownerId: Id<"users">,
+  status: ItemStatus,
+  itemId: string
+): Promise<SharedListItem | null> {
+  let doc: {
+    title: string;
+    type: SharedListItem["type"];
+    creator?: string;
+    posterUrl?: string;
+    userId: Id<"users">;
+  } | null = null;
+
+  if (status === "library") {
+    const id = ctx.db.normalizeId("mediaEntries", itemId);
+    doc = id ? await ctx.db.get("mediaEntries", id) : null;
+  } else if (status === "currently") {
+    const id = ctx.db.normalizeId("currentlyItems", itemId);
+    doc = id ? await ctx.db.get("currentlyItems", id) : null;
+  } else if (status === "wishlist") {
+    const id = ctx.db.normalizeId("wishlistItems", itemId);
+    doc = id ? await ctx.db.get("wishlistItems", id) : null;
+  } else {
+    const id = ctx.db.normalizeId("dnfItems", itemId);
+    doc = id ? await ctx.db.get("dnfItems", id) : null;
+  }
+
+  if (!doc || doc.userId !== ownerId) return null;
+  return {
+    title: doc.title,
+    type: doc.type,
+    creator: doc.creator,
+    posterUrl: doc.posterUrl,
+  };
+}
+
+/**
+ * Returns the list summaries visible to the caller (or a signed-out visitor)
+ * for another user's profile, keyed by @username. Visibility follows each
+ * list's own `visibility` (defaulting to "private"), independent of the
+ * profile's overall privacy lock.
+ */
+export const getProfileLists = query({
+  args: { username: v.string() },
+  handler: async (ctx, args) => {
+    const normalized = normalizeUsername(args.username);
+    if (!normalized) return [];
+
+    const [settings, viewerId] = await Promise.all([
+      ctx.db
+        .query("userSettings")
+        .withIndex("by_username", (q) => q.eq("username", normalized))
+        .first(),
+      getAuthUserId(ctx),
+    ]);
+    if (!settings) return [];
+
+    const isOwner = Boolean(viewerId && viewerId === settings.userId);
+    const isFriend = Boolean(
+      viewerId && !isOwner && (await areFriends(ctx, viewerId, settings.userId))
+    );
+
+    const lists = await ctx.db
+      .query("lists")
+      .withIndex("by_user", (q) => q.eq("userId", settings.userId))
+      .collect();
+
+    return lists
+      .filter((list) => canViewList(list.visibility, isOwner, isFriend))
+      .sort((a, b) => b.updatedAt - a.updatedAt)
+      .map((list) => ({
+        _id: list._id,
+        name: list.name,
+        description: list.description,
+        isRanked: list.isRanked,
+        visibility: list.visibility ?? "private",
+      }));
+  },
+});
+
+/**
+ * Loads a single shared list by id for `/lists/:id` share links, enforcing the
+ * same visibility rules as `getProfileLists`. Returns `null` when the list is
+ * missing or the caller is not allowed to view it. Exposes only a minimal
+ * summary and ordered, owner-verified items — never notes, statuses, ratings,
+ * internal ids, or other user data.
+ */
+export const getSharedList = query({
+  args: { listId: v.string() },
+  handler: async (ctx, args) => {
+    const normalizedId = ctx.db.normalizeId("lists", args.listId);
+    if (!normalizedId) return null;
+    const list = await ctx.db.get("lists", normalizedId);
+    if (!list) return null;
+
+    const viewerId = await getAuthUserId(ctx);
+    const isOwner = Boolean(viewerId && viewerId === list.userId);
+    const isFriend = Boolean(
+      list.visibility === "friends" && viewerId && !isOwner && (await areFriends(ctx, viewerId, list.userId))
+    );
+    if (!canViewList(list.visibility, isOwner, isFriend)) return null;
+
+    const [rows, settings] = await Promise.all([
+      ctx.db
+        .query("listItems")
+        .withIndex("by_list", (q) => q.eq("listId", normalizedId))
+        .collect(),
+      ctx.db
+        .query("userSettings")
+        .withIndex("by_user", (q) => q.eq("userId", list.userId))
+        .first(),
+    ]);
+
+    const ordered = rows
+      .filter((row) => row.userId === list.userId)
+      .sort((a, b) => a.position - b.position || a.addedAt - b.addedAt);
+    const resolved = await Promise.all(ordered.map((row) =>
+      resolveSharedListItem(ctx, list.userId, row.itemStatus, row.itemId)
+    ));
+    const items = resolved.filter((item): item is SharedListItem => item !== null);
+
+    return {
+      _id: list._id,
+      name: list.name,
+      description: list.description,
+      isRanked: list.isRanked,
+      visibility: list.visibility ?? "private",
+      username: settings?.username,
+      items,
+    };
   },
 });

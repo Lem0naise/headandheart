@@ -4262,3 +4262,87 @@ dialog.modal-overlay::backdrop { background: transparent; }
   height: 100%;
   object-fit: cover;
 }
+
+/* Profile collections and read-only list pages */
+.profile-list-link,
+.shared-list-item {
+  display: flex;
+  align-items: center;
+  gap: 0.9rem;
+  border-top: 1px solid var(--app-rule);
+  padding-block: 0.9rem;
+  overflow-wrap: anywhere;
+}
+
+.profile-list-link {
+  justify-content: space-between;
+}
+
+.profile-list-link:first-of-type,
+.shared-list ol {
+  margin-top: 0.8rem;
+}
+
+.profile-list-link:last-child,
+.shared-list-item:last-child {
+  padding-bottom: 0;
+}
+
+.profile-list-link:hover h3,
+.profile-list-link:focus-visible h3 {
+  text-decoration: underline;
+}
+
+.shared-list {
+  overflow-wrap: anywhere;
+}
+
+.shared-list-item img,
+.shared-list-placeholder {
+  flex: none;
+  width: 3rem;
+  height: 4.5rem;
+  object-fit: cover;
+  border-radius: 0.4rem;
+}
+
+.shared-list-placeholder {
+  display: grid;
+  place-items: center;
+  background: var(--paper-raised);
+  color: var(--color-primary);
+}
+
+/* Lists — visibility & share link */
+.list-visibility-note {
+  margin-top: 0.35rem;
+  font-size: 0.82rem;
+  line-height: 1.42;
+  color: var(--app-muted);
+}
+
+.list-visibility-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.3rem;
+  padding: 0.12rem 0.55rem;
+  border-radius: 999px;
+  font-size: 0.74rem;
+  line-height: 1.4;
+  border: 1px solid var(--app-border);
+  background: var(--paper-surface);
+  color: var(--app-muted);
+  white-space: nowrap;
+}
+
+.list-visibility-badge-public {
+  color: var(--color-primary);
+  border-color: color-mix(in srgb, var(--color-primary) 45%, var(--app-border));
+  background: color-mix(in srgb, var(--color-primary) 11%, var(--paper-surface));
+}
+
+.list-visibility-badge-friends {
+  color: var(--color-accent);
+  border-color: color-mix(in srgb, var(--color-accent) 45%, var(--app-border));
+  background: color-mix(in srgb, var(--color-accent) 11%, var(--paper-surface));
+}

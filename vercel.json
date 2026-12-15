@@ -1,0 +1,6 @@
+{
+  "rewrites": [
+    { "source": "/lists/:id", "destination": "/index.html" },
+    { "source": "/u/:username", "destination": "/index.html" }
+  ]
+}
