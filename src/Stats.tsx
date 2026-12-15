@@ -445,7 +445,7 @@ export default function StatsView({
                                     entries={stats.hhEntries}
                                     value={hhMediaFilter}
                                     onChange={setHhMediaFilter}
-                                    ariaLabel="Filter Head & Heart heatmap by media type"
+                                    ariaLabel="Filter Head & Heart section by media type"
                                 />
                                 {filteredHhEntries.length === 0 ? (
                                     <p className="margin-note py-4">
@@ -480,8 +480,8 @@ export default function StatsView({
 
                             <Section title="Head & Heart Ratings">
                                 <div className="grid grid-cols-1 lg:grid-cols-2 gap-8">
-                                    <RatingDistribution title="Head" counts={stats.headDistribution} color="var(--color-secondary)" />
-                                    <RatingDistribution title="Heart" counts={stats.heartDistribution} color="var(--color-primary)" />
+                                    <RatingDistribution title="Head" counts={hhSectionStats.headDistribution} color="var(--color-secondary)" />
+                                    <RatingDistribution title="Heart" counts={hhSectionStats.heartDistribution} color="var(--color-primary)" />
                                 </div>
                             </Section>
                         </>
@@ -617,11 +617,30 @@ export default function StatsView({
                                 <>
                                     <h3 className="stats-section-title">{worldComparison.label}</h3>
                                     <p className="text-sm opacity-75">{worldComparison.description}</p>
+                                    <p className="margin-note mt-2 text-xs">
+                                        Compared {worldComparison.compared} of {worldComparison.eligibleCount} eligible rated titles
+                                        {worldComparison.eligibleCount > worldComparison.sampleSize
+                                            ? ` (${worldComparison.sampleSize} most recent sample)`
+                                            : ""}. Movies, TV and books with a world rating are eligible; games are excluded.
+                                    </p>
                                     <div className="stats-grid mt-4">
-                                        <StatCard label="Compared" value={worldComparison.compared.toString()} detail="titles" />
+                                        <StatCard label="Compared" value={worldComparison.compared.toString()} detail={`of ${worldComparison.eligibleCount} eligible`} />
                                         <StatCard label="Avg gap" value={`${worldComparison.averageDifference.toFixed(1)}`} detail="points" />
                                         <StatCard label="Big gaps" value={`${worldComparison.bigDisagreements}%`} detail="≥1 point" />
                                     </div>
+                                    {worldComparison.details.length > 0 && (
+                                        <div className="world-compare-details mt-4">
+                                            {worldComparison.details.slice(0, 8).map((row) => (
+                                                <div key={row.title} className="world-compare-detail-row">
+                                                    <span className="min-w-0 truncate">{row.title}</span>
+                                                    <span className="text-xs opacity-75">
+                                                        You {row.score.toFixed(1)} · World {row.global.toFixed(1)} ·{" "}
+                                                        <strong>{row.diff > 0 ? "+" : ""}{row.diff.toFixed(1)}</strong>
+                                                    </span>
+                                                </div>
+                                            ))}
+                                        </div>
+                                    )}
                                 </>
                             )}
                         </Section>
@@ -1078,19 +1097,22 @@ export function TasteGalaxy({ entries }: { entries: HeadHeartEntry[] }) {
                                       color: "#3a2b3a",
                                   };
                         return (
-                            <div
+                            <button
                                 key={`${rIndex}-${cIndex}`}
+                                type="button"
                                 className="rounded-sm flex items-center justify-center text-xs font-bold relative group"
                                 style={cellStyle}
+                                title={`Head ${5 - rIndex}, Heart ${cIndex}: ${count} ${count === 1 ? "entry" : "entries"}`}
+                                aria-label={`Head ${5 - rIndex}, Heart ${cIndex}: ${count} ${count === 1 ? "entry" : "entries"}`}
                             >
                                 {count > 0 && count}
-                                <div
-                                    className="absolute bottom-full mb-1 left-1/2 -translate-x-1/2 hidden group-hover:block text-xs p-1 rounded whitespace-nowrap z-10 pointer-events-none"
+                                <span
+                                    className="absolute bottom-full mb-1 left-1/2 -translate-x-1/2 hidden group-hover:block group-focus:block text-xs p-1 rounded whitespace-nowrap z-10 pointer-events-none"
                                     style={{ background: "var(--paper-surface)", color: "var(--app-text)", border: "1px solid var(--app-border)" }}
                                 >
-                                    Head: {5 - rIndex}, Heart: {cIndex}
-                                </div>
-                            </div>
+                                    Head {5 - rIndex}, Heart {cIndex} · {count} {count === 1 ? "entry" : "entries"}
+                                </span>
+                            </button>
                         );
                     })
                 )}
@@ -1153,40 +1175,49 @@ function useWorldComparison(entries: MediaEntry[]) {
         return map;
     }, [linkedRatings]);
 
-    const linkedComparisons = useMemo(() => {
-        const diffs: number[] = [];
+    type WorldDetail = { title: string; score: number; global: number; diff: number };
+    const linkedDetails = useMemo<WorldDetail[]>(() => {
+        const details: WorldDetail[] = [];
         for (const entry of linkedEntries) {
             const score = getNormalizedScore(entry);
             if (score === null) continue;
             const global = globalByCatalogId.get(entry.catalogId);
-            if (global === undefined) continue; // linked entries never fall back to title
-            diffs.push(score - global);
+            if (global === undefined) continue;
+            details.push({ title: entry.title, score, global, diff: score - global });
         }
-        return diffs;
+        return details;
     }, [linkedEntries, globalByCatalogId]);
 
-    const [legacy, setLegacy] = useState<{ entries: MediaEntry[]; differences: number[] } | null>(null);
+    const [legacy, setLegacy] = useState<{ entries: MediaEntry[]; details: WorldDetail[] } | null>(null);
     const unlinkedLoading = unlinkedEntries.length > 0 && legacy?.entries !== unlinkedEntries;
-    const unlinkedComparisons = legacy?.entries === unlinkedEntries ? legacy.differences : [];
+    const unlinkedDetails = legacy?.entries === unlinkedEntries ? legacy.details : [];
 
     useEffect(() => {
         if (unlinkedEntries.length === 0) return;
         let cancelled = false;
         void Promise.all(
-            unlinkedEntries.map(async (entry) => {
+            unlinkedEntries.map(async (entry): Promise<WorldDetail | null> => {
                 try {
                     const score = getNormalizedScore(entry);
                     if (score === null) return null;
                     const result = await getGlobalRating({ title: entry.title, type: entry.type });
                     if (result.globalRating === null) return null;
-                    return score - result.globalRating;
+                    return {
+                        title: entry.title,
+                        score,
+                        global: result.globalRating,
+                        diff: score - result.globalRating,
+                    };
                 } catch {
                     return null;
                 }
             })
         ).then((results) => {
             if (!cancelled) {
-                setLegacy({ entries: unlinkedEntries, differences: results.filter((r): r is number => r !== null) });
+                setLegacy({
+                    entries: unlinkedEntries,
+                    details: results.filter((r): r is WorldDetail => r !== null),
+                });
             }
         });
         return () => { cancelled = true; };
@@ -1194,7 +1225,17 @@ function useWorldComparison(entries: MediaEntry[]) {
 
     const linkedLoading = linkedIds.length > 0 && linkedRatings === undefined;
     const loading = linkedLoading || unlinkedLoading;
-    const comparisons = [...linkedComparisons, ...unlinkedComparisons];
+    const details = [...linkedDetails, ...unlinkedDetails];
+    const comparisons = details.map((row) => row.diff);
+    const eligibleCount = useMemo(
+        () =>
+            entries.filter(
+                (entry) =>
+                    (entry.type === "movie" || entry.type === "tvshow" || entry.type === "book") &&
+                    getNormalizedScore(entry) !== null
+            ).length,
+        [entries]
+    );
 
     const averageDifference = comparisons.length
         ? comparisons.reduce((sum, d) => sum + Math.abs(d), 0) / comparisons.length
@@ -1213,5 +1254,15 @@ function useWorldComparison(entries: MediaEntry[]) {
             ? "Your recent ratings run below the wider crowd."
             : "Your recent ratings land close to the wider crowd.";
 
-    return { loading, compared: comparisons.length, averageDifference, bigDisagreements, label, description };
+    return {
+        loading,
+        compared: comparisons.length,
+        eligibleCount,
+        sampleSize: candidates.length,
+        details,
+        averageDifference,
+        bigDisagreements,
+        label,
+        description,
+    };
 }

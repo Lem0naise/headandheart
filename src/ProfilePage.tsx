@@ -1017,9 +1017,9 @@ export default function ProfilePage({
       )}
 
       {activeVisibility.showHeatmapAndScatter && (
-        <Section title="Heatmap">
+        <Section title="Head & Heart grid">
           {hhEntries.length === 0 ? (
-            <p className="margin-note">Log a Head &amp; Heart rating to see your heatmap.</p>
+            <p className="margin-note">Log a Head &amp; Heart rating to see your Head &amp; Heart grid.</p>
           ) : (
             <>
               <MediaTypeFilterBar
