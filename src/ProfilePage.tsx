@@ -8,6 +8,7 @@ import {
   PROFILE_PRIVACY_OPTIONS,
   PROFILE_SHOWCASE_OPTIONS,
   computeJournalStats,
+  filterEntriesByMediaType,
   friendlyType,
   getNormalizedScore,
   isHeadHeartEntry,
@@ -15,6 +16,7 @@ import {
   resizeAvatarFile,
   type MediaEntry,
   type MediaType,
+  type MediaTypeFilter,
   type ProfilePrivacy,
   type ProfileShowcaseMode,
   type ProfileVisibility,
@@ -23,6 +25,7 @@ import {
 import {
   ContributionGraph,
   MediaScatterPlot,
+  MediaTypeFilterBar,
   Section,
   StatCard,
   TasteGalaxy,
@@ -274,6 +277,7 @@ export default function ProfilePage({
   const [activityOpen, setActivityOpen] = useState(false);
   const [activityTypeFilter, setActivityTypeFilter] = useState<"all" | MediaType>("all");
   const [activitySort, setActivitySort] = useState<ActivitySort>("dateNewest");
+  const [heatmapMediaFilter, setHeatmapMediaFilter] = useState<MediaTypeFilter>("all");
   const [selectedEntry, setSelectedEntry] = useState<MediaEntry | null>(null);
 
   const [displayName, setDisplayName] = useState(settings.displayName ?? "");
@@ -340,7 +344,11 @@ export default function ProfilePage({
     : savedShowcase;
 
   const stats = useMemo(() => computeJournalStats(entries), [entries]);
-  const hhEntries = entries.filter(isHeadHeartEntry);
+  const hhEntries = useMemo(() => entries.filter(isHeadHeartEntry), [entries]);
+  const filteredHhEntries = useMemo(
+    () => filterEntriesByMediaType(hhEntries, heatmapMediaFilter),
+    [hhEntries, heatmapMediaFilter]
+  );
 
   const showcaseItems = useMemo(() => {
     const favs = entries.filter((entry) => entry.isFavorite === true);
@@ -1102,12 +1110,26 @@ export default function ProfilePage({
           {hhEntries.length === 0 ? (
             <p className="margin-note">Log a Head &amp; Heart rating to see your heatmap and scatter graph.</p>
           ) : (
-            <div className="grid grid-cols-1 lg:grid-cols-[auto_minmax(0,1fr)] gap-8 items-center">
-              <div className="flex justify-center pl-4 pb-4">
-                <TasteGalaxy entries={hhEntries} />
-              </div>
-              <MediaScatterPlot entries={hhEntries} />
-            </div>
+            <>
+              <MediaTypeFilterBar
+                entries={hhEntries}
+                value={heatmapMediaFilter}
+                onChange={setHeatmapMediaFilter}
+                ariaLabel="Filter heatmap and scatter graph by media type"
+              />
+              {filteredHhEntries.length === 0 ? (
+                <p className="margin-note py-4">
+                  No Head &amp; Heart ratings for {friendlyType(heatmapMediaFilter)} yet.
+                </p>
+              ) : (
+                <div className="grid grid-cols-1 lg:grid-cols-[auto_minmax(0,1fr)] gap-8 items-center">
+                  <div className="flex justify-center pl-4 pb-4">
+                    <TasteGalaxy entries={filteredHhEntries} />
+                  </div>
+                  <MediaScatterPlot entries={filteredHhEntries} />
+                </div>
+              )}
+            </>
           )}
         </Section>
       )}

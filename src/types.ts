@@ -2,6 +2,8 @@ import type { Id } from "../convex/_generated/dataModel";
 
 export type MediaType = "movie" | "book" | "tvshow" | "videogame" | "boardgame";
 
+export type MediaTypeFilter = "all" | MediaType;
+
 export type RoutePath = "/" | "/about" | "/import" | `/u/${string}` | `/compare/${string}` | `/lists/${string}` | `/media/${string}`;
 
 export type RatingSystem = "head_heart" | "stars_5" | "thumbs" | "none";
@@ -455,6 +457,46 @@ export function isHeadHeartEntry(e: MediaEntry): e is HeadHeartEntry {
 
 export function friendlyType(type: string) {
   return type === "tvshow" ? "TV shows" : type === "videogame" ? "video games" : type === "boardgame" ? "board games" : `${type}s`;
+}
+
+export function friendlyTypeSingular(type: MediaType): string {
+  switch (type) {
+    case "movie":
+      return "Movie";
+    case "book":
+      return "Book";
+    case "tvshow":
+      return "TV Show";
+    case "videogame":
+      return "Video Game";
+    case "boardgame":
+      return "Board Game";
+  }
+}
+
+export function filterEntriesByMediaType<T extends { type: MediaType }>(
+  entries: readonly T[],
+  filter: MediaTypeFilter
+): T[] {
+  if (filter === "all") return [...entries];
+  return entries.filter((entry) => entry.type === filter);
+}
+
+export function countEntriesByMediaType(
+  entries: readonly { type: MediaType }[]
+): Record<MediaTypeFilter, number> {
+  const counts: Record<MediaTypeFilter, number> = {
+    all: entries.length,
+    movie: 0,
+    book: 0,
+    tvshow: 0,
+    videogame: 0,
+    boardgame: 0,
+  };
+  for (const entry of entries) {
+    counts[entry.type]++;
+  }
+  return counts;
 }
 
 export function computeJournalStats(entries: MediaEntry[]) {

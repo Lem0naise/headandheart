@@ -6,13 +6,17 @@ import type { Id } from "../convex/_generated/dataModel";
 import {
     computeJournalStats,
     computeYearLongestWeekStreak,
+    countEntriesByMediaType,
+    filterEntriesByMediaType,
     friendlyType,
+    friendlyTypeSingular,
     getAvailableYears,
     getEntriesForYear,
     getNormalizedScore,
     type HeadHeartEntry,
     type MediaEntry,
     type MediaType,
+    type MediaTypeFilter,
     type RatingSystem,
     type YearlyGoal,
 } from "./types";
@@ -34,6 +38,15 @@ const GOAL_TYPE_OPTIONS: { value: "" | MediaType; label: string }[] = [
     { value: "tvshow", label: "TV Shows" },
     { value: "videogame", label: "Video Games" },
     { value: "boardgame", label: "Board Games" },
+];
+
+const MEDIA_FILTER_TABS: { value: MediaTypeFilter; label: string }[] = [
+    { value: "all", label: "All" },
+    { value: "movie", label: "Movies" },
+    { value: "tvshow", label: "TV" },
+    { value: "book", label: "Books" },
+    { value: "videogame", label: "Games" },
+    { value: "boardgame", label: "Board games" },
 ];
 
 function mediaAccentColor(type?: MediaType): string {
@@ -73,6 +86,15 @@ export default function StatsView({
     );
 
     const stats = useMemo(() => computeJournalStats(filteredEntries), [filteredEntries]);
+    const [hhMediaFilter, setHhMediaFilter] = useState<MediaTypeFilter>("all");
+    const filteredHhEntries = useMemo(
+        () => filterEntriesByMediaType(stats.hhEntries, hhMediaFilter),
+        [stats.hhEntries, hhMediaFilter]
+    );
+    const hhSectionStats = useMemo(
+        () => (hhMediaFilter === "all" ? stats : computeJournalStats(filteredHhEntries)),
+        [hhMediaFilter, stats, filteredHhEntries]
+    );
     const worldComparison = useWorldComparison(filteredEntries);
 
     const wrappedYear = activeYear ?? availableYears[0];
@@ -420,25 +442,41 @@ export default function StatsView({
                     {stats.hhEntries.length > 0 && (
                         <>
                             <Section title="Head & Heart">
-                                <div className="grid grid-cols-1 lg:grid-cols-[minmax(0,1fr)_auto] gap-6 items-center">
-                                    <div>
-                                        <h3 className="stats-section-title">{stats.personality.title}</h3>
-                                        <div className="mt-4 flex items-center gap-3">
-                                            <span className="text-3xl" aria-hidden="true">{stats.personality.icon}</span>
+                                <MediaTypeFilterBar
+                                    entries={stats.hhEntries}
+                                    value={hhMediaFilter}
+                                    onChange={setHhMediaFilter}
+                                    ariaLabel="Filter Head & Heart heatmap by media type"
+                                />
+                                {filteredHhEntries.length === 0 ? (
+                                    <p className="margin-note py-4">
+                                        {activeYear !== null
+                                            ? `No Head & Heart ratings for ${friendlyType(hhMediaFilter)} in ${activeYear}.`
+                                            : `No Head & Heart ratings for ${friendlyType(hhMediaFilter)} yet.`}
+                                    </p>
+                                ) : (
+                                    <>
+                                        <div className="grid grid-cols-1 lg:grid-cols-[minmax(0,1fr)_auto] gap-6 items-center">
                                             <div>
-                                                <p className="font-semibold">
-                                                    Head {stats.averageHead.toFixed(1)} · Heart {stats.averageHeart.toFixed(1)}
-                                                </p>
-                                                <p className="margin-note">{stats.headHeartInsight}</p>
+                                                <h3 className="stats-section-title">{hhSectionStats.personality.title}</h3>
+                                                <div className="mt-4 flex items-center gap-3">
+                                                    <span className="text-3xl" aria-hidden="true">{hhSectionStats.personality.icon}</span>
+                                                    <div>
+                                                        <p className="font-semibold">
+                                                            Head {hhSectionStats.averageHead.toFixed(1)} · Heart {hhSectionStats.averageHeart.toFixed(1)}
+                                                        </p>
+                                                        <p className="margin-note">{hhSectionStats.headHeartInsight}</p>
+                                                    </div>
+                                                </div>
                                             </div>
+                                            <TasteGalaxy entries={filteredHhEntries} />
                                         </div>
-                                    </div>
-                                    <TasteGalaxy entries={stats.hhEntries} />
-                                </div>
-                                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 mt-5 text-sm">
-                                    <p className="margin-note">Most common: {stats.hotZone}</p>
-                                    <p className="margin-note">Empty corners: {stats.voidZone}</p>
-                                </div>
+                                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 mt-5 text-sm">
+                                            <p className="margin-note">Most common: {hhSectionStats.hotZone}</p>
+                                            <p className="margin-note">Empty corners: {hhSectionStats.voidZone}</p>
+                                        </div>
+                                    </>
+                                )}
                             </Section>
 
                             <Section title="Head & Heart Ratings">
@@ -969,6 +1007,45 @@ function formatDuration(ms: number): string {
     return `${y} yrs`;
 }
 
+export function MediaTypeFilterBar({
+    entries,
+    value,
+    onChange,
+    ariaLabel = "Filter by media type",
+}: {
+    entries: readonly { type: MediaType }[];
+    value: MediaTypeFilter;
+    onChange: (next: MediaTypeFilter) => void;
+    ariaLabel?: string;
+}) {
+    const counts = useMemo(() => countEntriesByMediaType(entries), [entries]);
+
+    return (
+        <div className="lb-type-bar" role="tablist" aria-label={ariaLabel}>
+            {MEDIA_FILTER_TABS.map((tab) => (
+                <button
+                    key={tab.value}
+                    type="button"
+                    role="tab"
+                    aria-selected={value === tab.value}
+                    onClick={() => onChange(tab.value)}
+                    className={`lb-type-pill ${value === tab.value ? "active" : ""}`}
+                >
+                    {tab.value !== "all" && (
+                        <span
+                            className="lb-type-dot shrink-0"
+                            style={{ background: mediaAccentColor(tab.value) }}
+                            aria-hidden="true"
+                        />
+                    )}
+                    <span>{tab.label}</span>
+                    <span className="lb-type-count">{counts[tab.value]}</span>
+                </button>
+            ))}
+        </div>
+    );
+}
+
 export function TasteGalaxy({ entries }: { entries: HeadHeartEntry[] }) {
     const grid = Array(6).fill(0).map(() => Array(6).fill(0));
     let maxCount = 0;
@@ -1048,14 +1125,6 @@ export function MediaScatterPlot({ entries }: { entries: HeadHeartEntry[] }) {
     const scale = (val: number) => padding + (val / 5) * (size - 2 * padding);
     const invertScale = (val: number) => size - (padding + (val / 5) * (size - 2 * padding));
 
-    const getColor = (t: string) => {
-        if (t === "movie") return "var(--color-primary)";
-        if (t === "book") return "var(--color-lavender)";
-        if (t === "tvshow") return "var(--color-secondary)";
-        if (t === "videogame") return "var(--color-accent)";
-        return "var(--color-peach)";
-    };
-
     return (
         <div className="w-full max-w-[380px] mx-auto rounded-xl p-4 aspect-square relative" style={{ background: "var(--desk)", border: "1px solid var(--app-border)" }}>
             <svg viewBox={`0 0 ${size} ${size}`} className="w-full h-full overflow-visible">
@@ -1071,8 +1140,8 @@ export function MediaScatterPlot({ entries }: { entries: HeadHeartEntry[] }) {
                 <text x={size / 2} y={size - 5} textAnchor="middle" fontSize="11" fill="var(--app-muted)" fontWeight="bold">HEART</text>
                 <line x1={scale(0)} y1={invertScale(0)} x2={scale(5)} y2={invertScale(5)} stroke="var(--app-border)" strokeDasharray="4" strokeWidth="1.5" />
                 {points.map((p) => (
-                    <circle key={p._id} cx={scale(p.x)} cy={invertScale(p.y)} r={4} fill={getColor(p.type)} opacity={0.85}>
-                        <title>{p.title} ({p.type}): Head {p.headRating}, Heart {p.heartRating}</title>
+                    <circle key={p._id} cx={scale(p.x)} cy={invertScale(p.y)} r={4} fill={mediaAccentColor(p.type)} opacity={0.85}>
+                        <title>{p.title} ({friendlyTypeSingular(p.type)}): Head {p.headRating}, Heart {p.heartRating}</title>
                     </circle>
                 ))}
             </svg>
