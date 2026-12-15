@@ -20,7 +20,7 @@ function AvatarCircle({ name, avatarUrl }: { name: string; avatarUrl?: string })
     .toUpperCase();
 
   if (avatarUrl) {
-    return <img src={avatarUrl} alt={name} className="friend-avatar" />;
+    return <img src={avatarUrl} alt="" className="friend-avatar" />;
   }
   return (
     <div className="friend-avatar-placeholder" aria-hidden="true">
@@ -302,6 +302,7 @@ export default function FriendsPage({
                       <button
                         type="button"
                         className="btn btn-ghost btn-sm"
+                        aria-label={`View profile for ${user.displayName}`}
                         onClick={() => openUserProfile(user)}
                       >
                         Profile
@@ -476,6 +477,7 @@ export default function FriendsPage({
                   <button
                     type="button"
                     className="btn btn-primary btn-sm"
+                    aria-label={`View profile for ${friend.displayName}`}
                     onClick={() => openUserProfile(friend)}
                   >
                     View Profile
@@ -483,6 +485,7 @@ export default function FriendsPage({
                   <button
                     type="button"
                     className="btn btn-ghost btn-sm"
+                    aria-label={`Remove ${friend.displayName}`}
                     disabled={busyId === friend.userId}
                     onClick={() => void handleRemove(friend.userId, friend.friendshipId)}
                   >

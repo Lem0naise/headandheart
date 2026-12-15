@@ -870,6 +870,9 @@ function MediaPage({ id, workspace, onToast }: {
   const media = MEDIA_TYPE_MAP.get(page.type);
   return (
     <article className="collection-content page-sheet catalog-page">
+      <button type="button" className="btn btn-ghost btn-sm catalog-back-btn" onClick={() => window.history.back()}>
+        ← Back
+      </button>
       <div className="catalog-hero">
         {page.posterUrl ? <img src={page.posterUrl} alt="" referrerPolicy="no-referrer" />
           : <span className="catalog-placeholder" aria-hidden="true">{media?.icon}</span>}
@@ -2242,6 +2245,7 @@ export default function App() {
         <nav className="mobile-bottom-nav md:hidden" aria-label="Primary navigation">
           <button
             className={route.kind === "home" && view === "home" ? "active" : ""}
+            aria-current={route.kind === "home" && view === "home" ? "page" : undefined}
             onClick={() => openHomeView("home")}
           >
             {Icons.home}
@@ -2249,6 +2253,7 @@ export default function App() {
           </button>
           <button
             className={route.kind === "home" && (view === "stats" || view === "wrapped") ? "active" : ""}
+            aria-current={route.kind === "home" && (view === "stats" || view === "wrapped") ? "page" : undefined}
             onClick={() => openHomeView("stats")}
           >
             {Icons.chart}
@@ -2262,6 +2267,7 @@ export default function App() {
                 ? "active"
                 : ""
             }
+            aria-current={(route.kind === "home" && (view === "profile" || view === "friends")) || isViewingOwnUsernameRoute ? "page" : undefined}
             onClick={() => openHomeView("profile")}
           >
             {Icons.user}
@@ -2292,7 +2298,15 @@ export default function App() {
       )}
 
       {!isReadOnly && showExport && (
-        <Suspense fallback={null}>
+        <Suspense
+          fallback={(
+            <div className="modal-overlay">
+              <div className="modal-content" role="dialog" aria-modal="true" aria-label="Export CSV">
+                <p role="status">Loading export…</p>
+              </div>
+            </div>
+          )}
+        >
           <ExportModal onClose={() => setShowExport(false)} />
         </Suspense>
       )}
@@ -3095,6 +3109,7 @@ function Content({
               type="button"
               aria-pressed={statusFilter === s}
               className={`status-pill status-pill-${s} ${statusFilter === s ? "active" : ""}`}
+              onFocus={(e) => e.currentTarget.scrollIntoView({ inline: "nearest", block: "nearest" })}
               onClick={() => onStatusFilterChange(s)}
             >
               <span>{statusLabel(s)}</span>
@@ -3110,6 +3125,7 @@ function Content({
               type="button"
               aria-pressed={typeFilter === value}
               className={`status-pill type-${value} ${typeFilter === value ? "active" : ""}`}
+              onFocus={(e) => e.currentTarget.scrollIntoView({ inline: "nearest", block: "nearest" })}
               onClick={() => onTypeFilterChange(value)}
             >
               {label}
@@ -3291,6 +3307,8 @@ function Content({
           <p className="empty-line">
             {searchQuery.trim() || tagFilter
               ? "No matches in this view."
+              : typeFilter !== "all"
+              ? `No ${MEDIA_TYPE_MAP.get(typeFilter)?.label.toLowerCase()} entries in ${statusLabel(statusFilter)} yet.`
               : statusFilter === "all"
               ? "Your journal is empty."
               : statusFilter === "library"

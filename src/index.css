@@ -3108,10 +3108,13 @@ dialog.modal-overlay::backdrop { background: transparent; }
   align-items: center;
   gap: 0.3rem;
   background: transparent;
-  border: none;
-  padding: 0.2rem 0.4rem;
-  color: var(--color-primary);
-  font-size: 0.95rem;
+  border: 1px solid var(--app-border);
+  padding: 0.25rem 0.55rem;
+  color: var(--app-text);
+  font-size: 0.9rem;
+  font-weight: 500;
+  text-decoration: underline;
+  text-underline-offset: 2px;
   cursor: pointer;
   border-radius: 0.4rem;
   transition: opacity 0.12s ease, transform 0.12s ease;
@@ -4907,5 +4910,27 @@ div.home-sidebar-avatar {
     bottom: -1rem;
     margin: 0 -1rem -1rem;
     padding: 0.65rem 1rem calc(0.65rem + env(safe-area-inset-bottom));
+  }
+}
+
+
+.catalog-back-btn {
+  justify-self: start;
+  align-self: start;
+  margin-bottom: -0.5rem;
+}
+
+@media (max-width: 767px) {
+  .status-pills {
+    padding-bottom: 0.4rem;
+    scroll-snap-type: x proximity;
+    -webkit-overflow-scrolling: touch;
+    -webkit-mask-image: linear-gradient(to right, #000 0, #000 calc(100% - 1rem), transparent 100%);
+    mask-image: linear-gradient(to right, #000 0, #000 calc(100% - 1rem), transparent 100%);
+  }
+
+  .status-pill {
+    flex-shrink: 0;
+    scroll-snap-align: start;
   }
 }
