@@ -2307,7 +2307,7 @@ export default function App() {
             onClick={() => openHomeView("profile")}
           >
             {Icons.user}
-            <span>Profile</span>
+            <span>Social</span>
           </button>
           <button
             className={route.kind === "home" && view === "settings" ? "active" : ""}
@@ -2455,6 +2455,29 @@ function Header({
           <span className="logo-icon">{Icons.heart}</span>
           <span>Head &amp; Heart</span>
         </button>
+
+        {isEffectivelyAuthenticated && (
+          <nav className="header-primary-nav" aria-label="Primary navigation">
+            {([
+              ["home", "Journal"],
+              ["stats", "Stats"],
+              ["wrapped", "Wrapped"],
+              ["lists", "Lists"],
+              ["friends", "Friends"],
+              ["profile", "Profile"],
+            ] as const).map(([viewName, label]) => (
+              <button
+                key={viewName}
+                type="button"
+                className={`header-primary-link ${route.kind === "home" && currentView === viewName ? "active" : ""}`}
+                aria-current={route.kind === "home" && currentView === viewName ? "page" : undefined}
+                onClick={() => onViewChange(viewName)}
+              >
+                {label}
+              </button>
+            ))}
+          </nav>
+        )}
 
         {isEffectivelyAuthenticated && route.kind === "home" && currentView === "home" && (
           <div className="header-search hidden md:flex">
