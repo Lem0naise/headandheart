@@ -144,6 +144,7 @@ export const importMediaRows = mutation({
       type: MediaType;
       needsPoster: boolean;
       needsCreator: boolean;
+      needsCatalog: boolean;
     }[] = [];
 
     for (const row of args.rows) {
@@ -220,7 +221,8 @@ export const importMediaRows = mutation({
           const finalCreator = match.creator || row.creator;
           const needsPoster = !finalPoster;
           const needsCreator = canLookupCreator(row.type) && !finalCreator;
-          if (needsPoster || needsCreator) {
+          const needsCatalog = !(match.catalogId ?? resolvedCatalogId);
+          if (needsPoster || needsCreator || needsCatalog) {
             backfillTargets.push({
               id: match._id,
               status: "library",
@@ -228,6 +230,7 @@ export const importMediaRows = mutation({
               type: row.type,
               needsPoster,
               needsCreator,
+              needsCatalog,
             });
           }
           continue;
@@ -255,7 +258,8 @@ export const importMediaRows = mutation({
         imported++;
         const needsPoster = !row.posterUrl;
         const needsCreator = canLookupCreator(row.type) && !row.creator;
-        if (needsPoster || needsCreator) {
+        const needsCatalog = !resolvedCatalogId;
+        if (needsPoster || needsCreator || needsCatalog) {
           backfillTargets.push({
             id,
             status: "library",
@@ -263,6 +267,7 @@ export const importMediaRows = mutation({
             type: row.type,
             needsPoster,
             needsCreator,
+            needsCatalog,
           });
         }
       } else if (row.status === "wishlist") {
@@ -291,7 +296,8 @@ export const importMediaRows = mutation({
           const finalCreator = match.creator || row.creator;
           const needsPoster = !finalPoster;
           const needsCreator = canLookupCreator(row.type) && !finalCreator;
-          if (needsPoster || needsCreator) {
+          const needsCatalog = !(match.catalogId ?? resolvedCatalogId);
+          if (needsPoster || needsCreator || needsCatalog) {
             backfillTargets.push({
               id: match._id,
               status: "wishlist",
@@ -299,6 +305,7 @@ export const importMediaRows = mutation({
               type: row.type,
               needsPoster,
               needsCreator,
+              needsCatalog,
             });
           }
           continue;
@@ -319,7 +326,8 @@ export const importMediaRows = mutation({
         imported++;
         const needsPoster = !row.posterUrl;
         const needsCreator = canLookupCreator(row.type) && !row.creator;
-        if (needsPoster || needsCreator) {
+        const needsCatalog = !resolvedCatalogId;
+        if (needsPoster || needsCreator || needsCatalog) {
           backfillTargets.push({
             id,
             status: "wishlist",
@@ -327,6 +335,7 @@ export const importMediaRows = mutation({
             type: row.type,
             needsPoster,
             needsCreator,
+            needsCatalog,
           });
         }
       } else if (row.status === "currently") {
@@ -357,7 +366,8 @@ export const importMediaRows = mutation({
           const finalCreator = match.creator || row.creator;
           const needsPoster = !finalPoster;
           const needsCreator = canLookupCreator(row.type) && !finalCreator;
-          if (needsPoster || needsCreator) {
+          const needsCatalog = !(match.catalogId ?? resolvedCatalogId);
+          if (needsPoster || needsCreator || needsCatalog) {
             backfillTargets.push({
               id: match._id,
               status: "currently",
@@ -365,6 +375,7 @@ export const importMediaRows = mutation({
               type: row.type,
               needsPoster,
               needsCreator,
+              needsCatalog,
             });
           }
           continue;
@@ -390,7 +401,8 @@ export const importMediaRows = mutation({
         imported++;
         const needsPoster = !row.posterUrl;
         const needsCreator = canLookupCreator(row.type) && !row.creator;
-        if (needsPoster || needsCreator) {
+        const needsCatalog = !resolvedCatalogId;
+        if (needsPoster || needsCreator || needsCatalog) {
           backfillTargets.push({
             id,
             status: "currently",
@@ -398,6 +410,7 @@ export const importMediaRows = mutation({
             type: row.type,
             needsPoster,
             needsCreator,
+            needsCatalog,
           });
         }
       } else {
@@ -428,7 +441,8 @@ export const importMediaRows = mutation({
           const finalCreator = match.creator || row.creator;
           const needsPoster = !finalPoster;
           const needsCreator = canLookupCreator(row.type) && !finalCreator;
-          if (needsPoster || needsCreator) {
+          const needsCatalog = !(match.catalogId ?? resolvedCatalogId);
+          if (needsPoster || needsCreator || needsCatalog) {
             backfillTargets.push({
               id: match._id,
               status: "dnf",
@@ -436,6 +450,7 @@ export const importMediaRows = mutation({
               type: row.type,
               needsPoster,
               needsCreator,
+              needsCatalog,
             });
           }
           continue;
@@ -463,7 +478,8 @@ export const importMediaRows = mutation({
         imported++;
         const needsPoster = !row.posterUrl;
         const needsCreator = canLookupCreator(row.type) && !row.creator;
-        if (needsPoster || needsCreator) {
+        const needsCatalog = !resolvedCatalogId;
+        if (needsPoster || needsCreator || needsCatalog) {
           backfillTargets.push({
             id,
             status: "dnf",
@@ -471,6 +487,7 @@ export const importMediaRows = mutation({
             type: row.type,
             needsPoster,
             needsCreator,
+            needsCatalog,
           });
         }
       }
@@ -490,6 +507,7 @@ export const patchImportedMetadata = mutation({
     ),
     posterUrl: v.optional(v.string()),
     creator: v.optional(v.string()),
+    catalogId: v.optional(catalogIdValidator),
   },
   handler: async (ctx, args) => {
     const userId = await getAuthUserId(ctx);
@@ -498,14 +516,25 @@ export const patchImportedMetadata = mutation({
     const poster = args.posterUrl?.trim() || undefined;
     const creator = args.creator?.trim() || undefined;
     validateMediaFields({ posterUrl: poster, creator });
-    if (!poster && !creator) return false;
+    if (!poster && !creator && !args.catalogId) return false;
+
+    const patchFor = async (
+      doc: { posterUrl?: string; creator?: string; catalogId?: unknown; type: MediaType }
+    ) => {
+      const catalogId = args.catalogId
+        ? await validateCatalogRef(ctx, args.catalogId, doc.type)
+        : undefined;
+      const patch: Record<string, unknown> = {};
+      if (poster && !doc.posterUrl) patch.posterUrl = poster;
+      if (creator && !doc.creator) patch.creator = creator;
+      if (catalogId && !doc.catalogId) patch.catalogId = catalogId;
+      return patch;
+    };
 
     if (args.target.status === "library") {
       const doc = await ctx.db.get("mediaEntries", args.target.id);
       if (!doc || doc.userId !== userId) return false;
-      const patch: Partial<{ posterUrl: string; creator: string }> = {};
-      if (poster && !doc.posterUrl) patch.posterUrl = poster;
-      if (creator && !doc.creator) patch.creator = creator;
+      const patch = await patchFor(doc);
       if (Object.keys(patch).length === 0) return false;
       await ctx.db.patch("mediaEntries", args.target.id, patch);
       return true;
@@ -514,9 +543,7 @@ export const patchImportedMetadata = mutation({
     if (args.target.status === "currently") {
       const doc = await ctx.db.get("currentlyItems", args.target.id);
       if (!doc || doc.userId !== userId) return false;
-      const patch: Partial<{ posterUrl: string; creator: string }> = {};
-      if (poster && !doc.posterUrl) patch.posterUrl = poster;
-      if (creator && !doc.creator) patch.creator = creator;
+      const patch = await patchFor(doc);
       if (Object.keys(patch).length === 0) return false;
       await ctx.db.patch("currentlyItems", args.target.id, patch);
       return true;
@@ -525,9 +552,7 @@ export const patchImportedMetadata = mutation({
     if (args.target.status === "wishlist") {
       const doc = await ctx.db.get("wishlistItems", args.target.id);
       if (!doc || doc.userId !== userId) return false;
-      const patch: Partial<{ posterUrl: string; creator: string }> = {};
-      if (poster && !doc.posterUrl) patch.posterUrl = poster;
-      if (creator && !doc.creator) patch.creator = creator;
+      const patch = await patchFor(doc);
       if (Object.keys(patch).length === 0) return false;
       await ctx.db.patch("wishlistItems", args.target.id, patch);
       return true;
@@ -535,9 +560,7 @@ export const patchImportedMetadata = mutation({
 
     const doc = await ctx.db.get("dnfItems", args.target.id);
     if (!doc || doc.userId !== userId) return false;
-    const patch: Partial<{ posterUrl: string; creator: string }> = {};
-    if (poster && !doc.posterUrl) patch.posterUrl = poster;
-    if (creator && !doc.creator) patch.creator = creator;
+    const patch = await patchFor(doc);
     if (Object.keys(patch).length === 0) return false;
     await ctx.db.patch("dnfItems", args.target.id, patch);
     return true;

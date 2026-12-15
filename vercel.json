@@ -1,5 +1,6 @@
 {
   "rewrites": [
+    { "source": "/manualreview", "destination": "/index.html" },
     { "source": "/media/:id", "destination": "/index.html" },
     { "source": "/lists/:id", "destination": "/index.html" },
     { "source": "/u/:username", "destination": "/index.html" }

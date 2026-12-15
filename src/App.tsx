@@ -20,6 +20,7 @@ import {
   useRef,
   useCallback,
   useDeferredValue,
+  useId,
   useSyncExternalStore,
   lazy,
   memo,
@@ -80,6 +81,7 @@ function warmFriendsPage() {
 const ExportModal = lazy(() => import("./ExportModal"));
 const AboutPage = lazy(() => import("./AboutPage"));
 const ImportGuidePage = lazy(() => import("./ImportGuidePage"));
+const ManualReviewPage = lazy(() => import("./ManualReviewPage"));
 const CompareView = lazy(() => import("./CompareView"));
 
 function scrollToElementById(id: string, attempts = 8) {
@@ -708,30 +710,49 @@ function FindTitlePage({ item }: { item: Recommendation }) {
   );
 }
 
-function WishlistAction({ item, listId, workspace }: {
+function WishlistAction({ item, listId, workspace, extraActions }: {
   item: Recommendation;
   listId?: string;
   workspace?: WorkspaceData | null;
+  extraActions?: ReactNode;
 }) {
   const { isAuthenticated, isLoading } = useConvexAuth();
   const save = useMutation(api.lists.saveRecommendation);
+  const addWishlist = useMutation(api.wishlist.addWishlistItem);
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState("");
   const [possible, setPossible] = useState(false);
   const [saved, setSaved] = useState<{status: AppMode; id: string} | null>(null);
   const match = findExistingMediaMatch(workspace, item.title, item.type, "wishlist", item.catalogId);
   const exact = match && item.catalogId && match.catalogId === item.catalogId ? match : null;
-  const current = exact ? { status: exact.status, id: exact._id } : saved;
-  if (isLoading) return <span role="status">Loading…</span>;
+  const current = exact
+    ? { status: exact.status, id: exact._id }
+    : saved ?? (!listId && !item.catalogId && match ? { status: match.status, id: match._id } : null);
+  if (isLoading) {
+    return (
+      <div className="recommendation-actions">
+        <span role="status">Loading…</span>
+        {extraActions}
+      </div>
+    );
+  }
   if (!isAuthenticated) {
     const path = window.location.pathname + (item.membershipId ? `#pick-${item.membershipId}` : "");
-    return <a className="btn btn-ghost btn-sm" href={`/?returnTo=${encodeURIComponent(path)}#auth-card`}>Sign in to save</a>;
+    return (
+      <div className="recommendation-actions">
+        <a className="btn btn-ghost btn-sm" href={`/?returnTo=${encodeURIComponent(path)}#auth-card`}>Sign in to save</a>
+        {extraActions}
+      </div>
+    );
   }
   if (current) {
     return (
-      <a href={journalUrl(current.status, current.id)} className="btn btn-ghost btn-sm">
-        {current.status === "wishlist" ? "In Wishlist ✓" : `View · ${statusLabel(current.status)}`}
-      </a>
+      <div className="recommendation-actions">
+        <a href={journalUrl(current.status, current.id)} className="btn btn-ghost btn-sm">
+          {current.status === "wishlist" ? "In Wishlist ✓" : `View · ${statusLabel(current.status)}`}
+        </a>
+        {extraActions}
+      </div>
     );
   }
   const add = async (allowSeparate = false) => {
@@ -739,16 +760,26 @@ function WishlistAction({ item, listId, workspace }: {
     setBusy(true);
     setMessage("");
     try {
-      const result = await save(listId
-        ? { listId, membershipId: item.membershipId, expectedTitle: item.title, allowSeparate }
-        : { catalogId: item.catalogId, allowSeparate });
-      if (result.status === "ambiguous") {
-        setPossible(true);
+      if (listId) {
+        const result = await save({ listId, membershipId: item.membershipId, expectedTitle: item.title, allowSeparate });
+        if (result.status === "ambiguous") setPossible(true);
+        else setSaved({ status: result.status === "added" ? "wishlist" : result.status, id: result.id });
+      } else if (item.catalogId) {
+        const result = await save({ catalogId: item.catalogId, allowSeparate });
+        if (result.status === "ambiguous") setPossible(true);
+        else setSaved({ status: result.status === "added" ? "wishlist" : result.status, id: result.id });
       } else {
-        setSaved({ status: result.status === "added" ? "wishlist" : result.status, id: result.id });
+        const id = await addWishlist({
+          title: item.title,
+          type: item.type,
+          dateAdded: Date.now(),
+          creator: item.creator,
+          posterUrl: item.posterUrl,
+        });
+        setSaved({ status: "wishlist", id });
       }
     } catch {
-      setMessage("Couldn’t save this title. Check your connection or reopen the list.");
+      setMessage("Couldn’t save this title. Check your connection or try again.");
     } finally {
       setBusy(false);
     }
@@ -766,6 +797,7 @@ function WishlistAction({ item, listId, workspace }: {
         onClick={() => void add(possible)}>
         {busy ? "Saving…" : possible ? "Save separately" : "+ Wishlist"}
       </button>
+      {extraActions}
       {message && <p role="alert" className="text-sm">{message}</p>}
     </div>
   );
@@ -847,10 +879,17 @@ function MediaPage({ id, workspace, onToast }: {
           {page.genres?.length ? <p className="margin-note">{page.genres.join(" · ")}</p> : null}
         </div>
       </div>
-      {!journalEntry && <div className="flex flex-wrap items-center gap-3">
-        <WishlistAction item={item} workspace={workspace} />
-        {workspace && <button className="btn btn-ghost btn-sm" onClick={() => setLogging(true)}>Log this title</button>}
-      </div>}
+      {!journalEntry && (
+        <WishlistAction
+          item={item}
+          workspace={workspace}
+          extraActions={workspace ? (
+            <button type="button" className="btn btn-ghost btn-sm" aria-label="Log this title" onClick={() => setLogging(true)}>
+              Log
+            </button>
+          ) : undefined}
+        />
+      )}
       {page.globalRating != null && (
         <div className="world-compare">
           <span>{source}</span><strong>{page.globalRating}/5</strong>
@@ -1065,8 +1104,14 @@ function HomeSidebar({
   );
 }
 
-function SharedListPage({ listId, workspace }: { listId: string; workspace?: WorkspaceData | null }) {
+function SharedListPage({ listId, workspace, onToast }: {
+  listId: string;
+  workspace?: WorkspaceData | null;
+  onToast?: (message: string) => void;
+}) {
+
   const [preview, setPreview] = useState<string | null>(null);
+  const [loggingItem, setLoggingItem] = useState<Recommendation | null>(null);
   const list = useQuery(api.lists.getSharedList, { listId });
   useEffect(() => {
     if (list && window.location.hash.startsWith("#pick-")) {
@@ -1123,7 +1168,28 @@ function SharedListPage({ listId, workspace }: { listId: string; workspace?: Wor
                     {content}
                   </button>
                 )}
-                <WishlistAction item={item} listId={listId} workspace={workspace} />
+                <WishlistAction
+                  item={{ ...item, membershipId: item.membershipId }}
+                  listId={listId}
+                  workspace={workspace}
+                  extraActions={workspace ? (
+                    <button
+                      type="button"
+                      className="btn btn-ghost btn-sm"
+                      aria-label="Log this title"
+                      onClick={() => setLoggingItem({
+                        title: item.title,
+                        type: item.type,
+                        creator: item.creator,
+                        posterUrl: item.posterUrl,
+                        catalogId: item.catalogId,
+                        membershipId: item.membershipId,
+                      })}
+                    >
+                      Log
+                    </button>
+                  ) : undefined}
+                />
                 {preview === item.membershipId && (
                   <div className="shared-preview">
                     {item.posterUrl && <img src={item.posterUrl} alt="" referrerPolicy="no-referrer" />}
@@ -1137,6 +1203,15 @@ function SharedListPage({ listId, workspace }: { listId: string; workspace?: Wor
           );
         })}
       </ol>
+      {loggingItem && workspace && (
+        <MediaModal
+          initialPick={loggingItem}
+          workspace={workspace}
+          ratingSystem={workspace.settings.ratingSystem}
+          onClose={() => setLoggingItem(null)}
+          onSuccess={(message) => { if (message) onToast?.(message); }}
+        />
+      )}
     </section>
   );
 }
@@ -1149,6 +1224,7 @@ function UsernameProfileRoute({
   onOpenCompare,
   onSignIn,
   onToast,
+  entryActions,
 }: {
   username: string;
   backLabel: string;
@@ -1157,6 +1233,7 @@ function UsernameProfileRoute({
   onOpenCompare: (handle: string) => void;
   onSignIn: () => void;
   onToast: (msg: string) => void;
+  entryActions?: (entry: MediaEntry) => ReactNode;
 }) {
   const profile = useQuery(api.users.getProfileByUsername, { username });
   const sendFriendRequest = useMutation(api.users.sendFriendRequest);
@@ -1389,6 +1466,7 @@ function UsernameProfileRoute({
             onBack={onBack}
             onToast={onToast}
             onUsernameChanged={profile.isSelf ? onUsernameChanged : undefined}
+            entryActions={entryActions}
           />
         </Suspense>
       </ViewErrorBoundary>
@@ -1533,12 +1611,15 @@ export default function App() {
     let title = "Head & Heart — Pocket Media Journal for Movies, Books, TV & Games";
     let canonicalPath = "/";
     if (route.kind === "home" && view === "settings") title = "Settings — Head & Heart";
+    if (route.kind === "manualreview") title = "Manual title review — Head & Heart";
     if (route.kind === "about") {
       title = "About Head & Heart — 2D Rating System & Cross-Media Journal";
       canonicalPath = "/about";
     } else if (route.kind === "import") {
       title = "Import from Letterboxd, Goodreads, StoryGraph, IMDb & BGG — Head & Heart";
       canonicalPath = "/import";
+    } else if (route.kind === "manualreview") {
+      canonicalPath = "/manualreview";
     } else if (route.kind === "profile") {
       const handle = route.username.toLowerCase();
       title = `@${handle} — Head & Heart`;
@@ -1568,6 +1649,7 @@ export default function App() {
     const hasFilterState =
       route.kind === "list" ||
       route.kind === "compare" ||
+      route.kind === "manualreview" ||
       (route.kind === "home" &&
       Boolean(
         statusFilter !== "all" ||
@@ -1602,6 +1684,7 @@ export default function App() {
   const [showAddModal, setShowAddModal] = useState(false);
   const [showImport, setShowImport] = useState(false);
   const [showExport, setShowExport] = useState(false);
+  const [recommendationLogItem, setRecommendationLogItem] = useState<Recommendation | null>(null);
 
   const liveEntries = useQuery(
     api.mediaEntries.getWorkspaceData,
@@ -1731,7 +1814,6 @@ export default function App() {
     cachedWorkspace?.userId === currentUserId;
   const workspace = liveWorkspace ?? (cacheMatchesCurrentUser ? cachedWorkspace : null);
   const ratingSystem: RatingSystem = workspace?.settings.ratingSystem ?? "head_heart";
-
   // Show the persistent authenticated shell if signed in, or while auth resolves with a cached snapshot.
   // First-time logged-out visitors see LandingPage immediately while auth resolves in the background.
   const hasWorkspaceShell =
@@ -1739,6 +1821,27 @@ export default function App() {
     (authLoading && cachedWorkspace !== null && cacheMatchesCurrentUser);
   const showWelcome = !hasWorkspaceShell;
   const isReadOnly = !isAuthenticated;
+  const renderProfileEntryActions = useCallback((entry: MediaEntry): ReactNode => {
+    if (!workspace || isReadOnly) return null;
+    const item: Recommendation = {
+      title: entry.title,
+      type: entry.type,
+      creator: entry.creator,
+      posterUrl: entry.posterUrl,
+      catalogId: entry.catalogId,
+    };
+    return (
+      <WishlistAction
+        item={item}
+        workspace={workspace}
+        extraActions={(
+          <button type="button" className="btn btn-ghost btn-sm" aria-label="Log this title" onClick={() => setRecommendationLogItem(item)}>
+            Log
+          </button>
+        )}
+      />
+    );
+  }, [workspace, isReadOnly]);
   const myUsername = workspace?.settings.username;
   const isViewingOwnUsernameRoute =
     route.kind === "profile" &&
@@ -1914,9 +2017,15 @@ export default function App() {
               />
             </Suspense>
           </ViewErrorBoundary>
+        ) : route.kind === "manualreview" ? (
+          <ViewErrorBoundary>
+            <Suspense fallback={<div className="collection-content"><p role="status">Loading review…</p></div>}>
+              <ManualReviewPage />
+            </Suspense>
+          </ViewErrorBoundary>
         ) : route.kind === "list" ? (
           <ViewErrorBoundary>
-            <SharedListPage listId={route.listId} workspace={liveWorkspace} />
+            <SharedListPage listId={route.listId} workspace={liveWorkspace} onToast={setToast} />
           </ViewErrorBoundary>
         ) : route.kind === "media" ? (
           <ViewErrorBoundary>
@@ -1956,6 +2065,7 @@ export default function App() {
             onOpenCompare={(handle) => navigate(`/compare/${encodeURIComponent(handle)}`)}
             onSignIn={navigateToSignIn}
             onToast={(msg) => setToast(msg)}
+            entryActions={renderProfileEntryActions}
           />
         ) : (
           <>
@@ -2085,6 +2195,7 @@ export default function App() {
                           onBack={() => openHomeView("home")}
                           onToast={(msg) => setToast(msg)}
                           onUsernameChanged={replaceWithProfileUrl}
+                          entryActions={renderProfileEntryActions}
                         />
                       ) : (
                         <StatsLoadingSkeleton />
@@ -2183,6 +2294,16 @@ export default function App() {
         <Suspense fallback={null}>
           <ExportModal onClose={() => setShowExport(false)} />
         </Suspense>
+      )}
+
+      {!isReadOnly && recommendationLogItem && workspace && (
+        <MediaModal
+          initialPick={recommendationLogItem}
+          workspace={workspace}
+          ratingSystem={ratingSystem}
+          onClose={() => setRecommendationLogItem(null)}
+          onSuccess={(message) => { if (message) setToast(message); }}
+        />
       )}
 
       {toast && (
@@ -4432,6 +4553,36 @@ type SearchPickResult = {
 type CatalogResolution = { id: Id<"catalog">; creator?: string };
 type PendingCatalog = { version: number; promise: Promise<CatalogResolution | null> };
 
+function escapeSearchRegExp(raw: string): string {
+  return raw.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+
+function HighlightedSearchText({ text, query }: { text: string; query: string }) {
+  const rawTokens = query
+    .trim()
+    .split(/\s+/)
+    .filter(Boolean)
+    .sort((a, b) => b.length - a.length);
+  if (rawTokens.length === 0) return <>{text}</>;
+  const pattern = new RegExp(
+    `(${rawTokens.map(escapeSearchRegExp).join("|")})`,
+    "gi"
+  );
+  const tokenSet = new Set(rawTokens.map((token) => token.toLowerCase()));
+  const parts = text.split(pattern);
+  return (
+    <>
+      {parts.map((part, index) =>
+        tokenSet.has(part.toLowerCase()) ? (
+          <mark key={index} className="autocomplete-match">{part}</mark>
+        ) : (
+          <span key={index}>{part}</span>
+        )
+      )}
+    </>
+  );
+}
+
 function MediaSearchAutocomplete({
   value,
   type,
@@ -4447,9 +4598,12 @@ function MediaSearchAutocomplete({
 }) {
   const searchMedia = useAction(api.lookup.searchMedia);
   const wrapperRef = useRef<HTMLDivElement | null>(null);
+  const dropdownRef = useRef<HTMLDivElement | null>(null);
+  const listId = useId();
   const [open, setOpen] = useState(false);
   const [external, setExternal] = useState<{ key: string; results: SearchPickResult[] } | null>(null);
   const [more, setMore] = useState(false);
+  const [activeIndex, setActiveIndex] = useState(0);
   const text = value.trim();
   const key = `${type}:${text}`;
   const active = open && text.length >= 2 && text.length <= 80;
@@ -4462,6 +4616,16 @@ function MediaSearchAutocomplete({
     ...(local ?? []),
     ...(remote ?? []).filter(result => !result.providerId || !seen.has(result.providerId)),
   ];
+
+  const safeActiveIndex = results.length > 0 ? Math.min(activeIndex, results.length - 1) : 0;
+
+  useEffect(() => {
+    if (!active) return;
+    const activeOption = dropdownRef.current?.querySelector<HTMLElement>(
+      `[data-autocomplete-index="${safeActiveIndex}"]`
+    );
+    activeOption?.scrollIntoView({ block: "nearest" });
+  }, [active, safeActiveIndex]);
 
   useEffect(() => {
     if (!open) return;
@@ -4485,6 +4649,13 @@ function MediaSearchAutocomplete({
     return () => { cancelled = true; window.clearTimeout(timer); };
   }, [needProvider, key, remote, more, searchMedia, type, text]);
 
+  const pickResult = (result: SearchPickResult) => {
+    onChange(result.title);
+    onPick?.(result);
+    setOpen(false);
+    setMore(false);
+  };
+
   return (
     <div
       className="autocomplete-wrapper"
@@ -4496,12 +4667,42 @@ function MediaSearchAutocomplete({
       <input
         className="input w-full"
         type="text"
+        role="combobox"
         aria-label="Title"
+        aria-autocomplete="list"
+        aria-expanded={active}
+        aria-controls={listId}
+        aria-activedescendant={active && results.length > 0 ? `${listId}-option-${safeActiveIndex}` : undefined}
         value={value}
         onFocus={() => setOpen(true)}
         onClick={() => setOpen(true)}
+        onKeyDown={e => {
+          if (e.key === "Escape") {
+            if (active) {
+              e.preventDefault();
+              e.stopPropagation();
+              setOpen(false);
+            }
+            return;
+          }
+          if (!active || results.length === 0) return;
+          if (e.key === "ArrowDown") {
+            e.preventDefault();
+            setActiveIndex(index => (index + 1) % results.length);
+          } else if (e.key === "ArrowUp") {
+            e.preventDefault();
+            setActiveIndex(index => (index - 1 + results.length) % results.length);
+          } else if (e.key === "Enter") {
+            const result = results[safeActiveIndex] ?? results[0];
+            if (result) {
+              e.preventDefault();
+              pickResult(result);
+            }
+          }
+        }}
         onChange={e => {
           onChange(e.target.value);
+          setActiveIndex(0);
           setOpen(true);
           setMore(false);
         }}
@@ -4509,33 +4710,60 @@ function MediaSearchAutocomplete({
         autoFocus={autoFocus}
       />
       {active && (
-        <div className="autocomplete-dropdown">
-          {results.map((result, index) => (
-            <div className="flex items-center" key={result.providerId ?? index}>
-              <button type="button" className="autocomplete-item text-left flex items-center gap-2 flex-1 min-w-0"
-                onMouseDown={e => e.preventDefault()}
-                onClick={() => {
-                  onChange(result.title);
-                  onPick?.(result);
-                  setOpen(false);
-                  setMore(false);
-                }}>
-                {result.poster && <img src={result.poster} alt="" className="w-7 h-10 rounded object-cover shrink-0" />}
-                <span className="min-w-0">
-                  <span className="block font-medium">{result.title}</span>
-                  <span className="block text-xs opacity-75">
-                    {[result.creator, result.year, MEDIA_TYPE_MAP.get(result.type)?.label].filter(Boolean).join(" · ")}
+        <div className="autocomplete-dropdown" ref={dropdownRef}>
+          <div id={listId} role="listbox">
+          {results.map((result, index) => {
+            const isLocalCatalogue = Boolean(result.catalogId);
+            return (
+              <div
+                className={`autocomplete-row flex items-center ${index === safeActiveIndex ? "is-active" : ""}`}
+                key={result.providerId ?? index}
+                onMouseEnter={() => setActiveIndex(index)}
+              >
+                <button
+                  type="button"
+                  role="option"
+                  id={`${listId}-option-${index}`}
+                  aria-selected={index === safeActiveIndex}
+                  tabIndex={-1}
+                  data-autocomplete-index={index}
+                  className="autocomplete-item text-left flex items-center gap-2 flex-1 min-w-0"
+                  onMouseDown={e => e.preventDefault()}
+                  onClick={() => pickResult(result)}
+                >
+                  {result.poster && <img src={result.poster} alt="" className="w-7 h-10 rounded object-cover shrink-0" />}
+                  <span className="min-w-0 flex-1">
+                    <span className="block font-medium">
+                      <HighlightedSearchText text={result.title} query={text} />
+                    </span>
+                    <span className="autocomplete-meta block text-xs opacity-75">
+                      {[result.creator, result.year, MEDIA_TYPE_MAP.get(result.type)?.label].filter(Boolean).join(" · ")}
+                      <span className={`autocomplete-source ${isLocalCatalogue ? "is-catalogue" : ""}`}>
+                        {isLocalCatalogue ? "Catalogue" : providerName(result.type)}
+                      </span>
+                    </span>
                   </span>
-                </span>
-              </button>
-              {result.catalogId && <a className="catalog-link p-2" target="_blank" rel="noreferrer"
-                aria-label={`Open ${result.title} in a new tab`} href={`/media/${result.catalogId}`}>View ↗</a>}
-            </div>
-          ))}
+                </button>
+                {result.catalogId && (
+                  <a
+                    className="catalog-link p-2"
+                    target="_blank"
+                    rel="noreferrer"
+                    aria-label={`Open ${result.title} in a new tab`}
+                    href={`/media/${result.catalogId}`}
+                    onClick={() => setOpen(false)}
+                  >
+                    View ↗
+                  </a>
+                )}
+              </div>
+            );
+          })}
+          </div>
           {!local || (needProvider && !remote) ? <p className="p-2 text-sm" role="status">Searching…</p>
             : !remote ? <button type="button" className="autocomplete-item w-full text-left"
               onMouseDown={e => e.preventDefault()}
-              onClick={() => setMore(true)}>
+              onClick={() => { setActiveIndex(0); setMore(true); }}>
               Search more on {providerName(type)} →
             </button>
             : !results.length && <p className="p-2 text-sm">No matches. You can still save this title manually.</p>}
@@ -6231,6 +6459,7 @@ interface BackfillTarget {
   type: MediaType;
   needsPoster: boolean;
   needsCreator: boolean;
+  needsCatalog: boolean;
 }
 
 const IMPORT_CHUNK_SIZE = 75;
@@ -6302,6 +6531,7 @@ function ImportModal({
   const patchMetadata = useMutation(api.mediaImport.patchImportedMetadata);
   const searchMedia = useAction(api.lookup.searchMedia);
   const getMediaCreator = useAction(api.lookup.getMediaCreator);
+  const resolveCatalog = useAction(api.lookup.resolveCatalog);
 
   const [parsed, setParsed] = useState<ParseResult | null>(null);
   const [rawCsvText, setRawCsvText] = useState<string | null>(null);
@@ -6379,7 +6609,8 @@ function ImportModal({
     workspace.library.forEach((i) => {
       const needsPoster = !i.posterUrl;
       const needsCreator = supportsCreator(i.type) && !i.creator;
-      if (needsPoster || needsCreator) {
+      const needsCatalog = !i.catalogId;
+      if (needsPoster || needsCreator || needsCatalog) {
         list.push({
           id: i._id,
           status: "library",
@@ -6387,13 +6618,15 @@ function ImportModal({
           type: i.type,
           needsPoster,
           needsCreator,
+          needsCatalog,
         });
       }
     });
     workspace.currently.forEach((i) => {
       const needsPoster = !i.posterUrl;
       const needsCreator = supportsCreator(i.type) && !i.creator;
-      if (needsPoster || needsCreator) {
+      const needsCatalog = !i.catalogId;
+      if (needsPoster || needsCreator || needsCatalog) {
         list.push({
           id: i._id,
           status: "currently",
@@ -6401,13 +6634,15 @@ function ImportModal({
           type: i.type,
           needsPoster,
           needsCreator,
+          needsCatalog,
         });
       }
     });
     workspace.wishlist.forEach((i) => {
       const needsPoster = !i.posterUrl;
       const needsCreator = supportsCreator(i.type) && !i.creator;
-      if (needsPoster || needsCreator) {
+      const needsCatalog = !i.catalogId;
+      if (needsPoster || needsCreator || needsCatalog) {
         list.push({
           id: i._id,
           status: "wishlist",
@@ -6415,13 +6650,15 @@ function ImportModal({
           type: i.type,
           needsPoster,
           needsCreator,
+          needsCatalog,
         });
       }
     });
     (workspace.dnf ?? []).forEach((i) => {
       const needsPoster = !i.posterUrl;
       const needsCreator = supportsCreator(i.type) && !i.creator;
-      if (needsPoster || needsCreator) {
+      const needsCatalog = !i.catalogId;
+      if (needsPoster || needsCreator || needsCatalog) {
         list.push({
           id: i._id,
           status: "dnf",
@@ -6429,6 +6666,7 @@ function ImportModal({
           type: i.type,
           needsPoster,
           needsCreator,
+          needsCatalog,
         });
       }
     });
@@ -6647,6 +6885,7 @@ function ImportModal({
 
       let stillNeedsPoster = item.needsPoster;
       let stillNeedsCreator = item.needsCreator;
+      let stillNeedsCatalog = item.needsCatalog;
 
       try {
         const results = await searchMedia({ query: item.title, type: item.type });
@@ -6654,9 +6893,13 @@ function ImportModal({
           remaining.push(...targets.slice(i));
           break;
         }
+        if (item.needsCatalog) stillNeedsCatalog = false;
 
         if (results.length > 0) {
           const targetKey = normalizeTitleKey(item.title);
+          const exactTitleMatches = results.filter(
+            (r) => normalizeTitleKey(r.title) === targetKey
+          );
           const exactWithPoster = results.find(
             (r) => normalizeTitleKey(r.title) === targetKey && Boolean(r.poster)
           );
@@ -6680,7 +6923,23 @@ function ImportModal({
             }
           }
 
-          if ((posterUrl || creator) && !cancelBackfillRef.current) {
+          let catalogId: Id<"catalog"> | undefined;
+          if (
+            item.needsCatalog &&
+            best.providerId &&
+            exactTitleMatches.length === 1 &&
+            normalizeTitleKey(best.title) === targetKey &&
+            !cancelBackfillRef.current
+          ) {
+            try {
+              catalogId =
+                (await resolveCatalog({ type: item.type, providerId: best.providerId })) ?? undefined;
+            } catch {
+              /* catalog linking is best-effort; the entry is still saved */
+            }
+          }
+
+          if ((posterUrl || creator || catalogId) && !cancelBackfillRef.current) {
             const targetArg =
               item.status === "library"
                 ? { status: "library" as const, id: item.id as Id<"mediaEntries"> }
@@ -6693,11 +6952,13 @@ function ImportModal({
               target: targetArg,
               posterUrl,
               creator,
+              catalogId,
             });
             if (changed) {
               enriched++;
               if (posterUrl) stillNeedsPoster = false;
               if (creator) stillNeedsCreator = false;
+              if (catalogId) stillNeedsCatalog = false;
             }
           }
         }
@@ -6705,11 +6966,12 @@ function ImportModal({
         /* skip failed lookup and continue */
       }
 
-      if (stillNeedsPoster || stillNeedsCreator) {
+      if (stillNeedsPoster || stillNeedsCreator || stillNeedsCatalog) {
         remaining.push({
           ...item,
           needsPoster: stillNeedsPoster,
           needsCreator: stillNeedsCreator,
+          needsCatalog: stillNeedsCatalog,
         });
       }
       processedCount = i + 1;
@@ -6724,7 +6986,7 @@ function ImportModal({
       }
 
       if (i < targets.length - 1 && !cancelBackfillRef.current) {
-        await new Promise((r) => setTimeout(r, 180));
+        await new Promise((r) => setTimeout(r, 550));
       }
     }
 
@@ -6734,9 +6996,9 @@ function ImportModal({
     }
     setBackfilling(false);
     if (!cancelBackfillRef.current) {
-      onToast(`Fetched covers & details for ${enriched} item${enriched === 1 ? "" : "s"}.`);
+      onToast(`Fetched details & title links for ${enriched} item${enriched === 1 ? "" : "s"}.`);
     } else if (enriched > 0) {
-      onToast(`Stopped early — saved covers & details for ${enriched} item${enriched === 1 ? "" : "s"}.`);
+      onToast(`Stopped early — saved details & title links for ${enriched} item${enriched === 1 ? "" : "s"}.`);
     }
   };
 
@@ -6784,11 +7046,11 @@ function ImportModal({
               {(backfillQueue.length > 0 || backfilling || backfillProgress !== null) && (
                 <div className="import-summary-card flex flex-col gap-2.5">
                   <div>
-                    <div className="text-sm font-semibold">Fetch missing covers &amp; creators</div>
+                    <div className="text-sm font-semibold">Fetch missing details &amp; link title pages</div>
                     <p className="text-xs opacity-70 mt-0.5">
                       {backfillQueue.length > 0
-                        ? `${backfillQueue.length} imported item${backfillQueue.length === 1 ? "" : "s"} ${backfillQueue.length === 1 ? "doesn't" : "don't"} have cover art or creators yet. We can look them up automatically from TMDB, OpenLibrary, and Wikipedia.`
-                        : "All imported items now have covers and creators."}
+                        ? `${backfillQueue.length} imported item${backfillQueue.length === 1 ? "" : "s"} ${backfillQueue.length === 1 ? "doesn't" : "don't"} have cover art, creators, or a title-page link yet. We can look them up automatically from TMDB, OpenLibrary, and Wikipedia.`
+                        : "All imported items now have covers, creators, and title-page links."}
                     </p>
                   </div>
 
@@ -6819,7 +7081,7 @@ function ImportModal({
                       >
                         {backfillProgress
                           ? `Retry remaining (${backfillQueue.length})`
-                          : `Fetch covers (${backfillQueue.length})`}
+                          : `Fetch details (${backfillQueue.length})`}
                       </button>
                     )}
                     {backfilling && (
@@ -7108,8 +7370,8 @@ function ImportModal({
                   <div className="flex items-center justify-between gap-2 flex-wrap">
                     <span className="text-xs opacity-75">
                       {existingMissingCovers.length > 0
-                        ? `${existingMissingCovers.length} item${existingMissingCovers.length === 1 ? "" : "s"} in your journal ${existingMissingCovers.length === 1 ? "is" : "are"} missing a cover or creator.`
-                        : "All items in your journal now have covers and creators."}
+                        ? `${existingMissingCovers.length} item${existingMissingCovers.length === 1 ? "" : "s"} in your journal ${existingMissingCovers.length === 1 ? "is" : "are"} missing a cover, creator, or title-page link.`
+                        : "All items in your journal now have covers, creators, and title-page links."}
                     </span>
                     {!backfilling && existingMissingCovers.length > 0 && (
                       <button
@@ -7117,7 +7379,7 @@ function ImportModal({
                         className="btn btn-ghost btn-sm"
                         onClick={() => void runBackfill(existingMissingCovers)}
                       >
-                        Fetch missing covers
+                        Fetch missing details
                       </button>
                     )}
                     {backfilling && (
