@@ -9,6 +9,7 @@ import {
 } from "convex/react";
 import { ConvexError } from "convex/values";
 import { useModalDialog } from "./modalA11y";
+import { handleTabListKeyDown } from "./filterNav";
 import { api } from "../convex/_generated/api";
 import type { Id } from "../convex/_generated/dataModel";
 import { useAuthActions } from "@convex-dev/auth/react";
@@ -1970,7 +1971,7 @@ export default function App() {
 
       <main className="app-main">
         {showProfileNav && (
-          <nav className="collection-content profile-subnav" aria-label="Profile sections">
+          <nav className="collection-content profile-subnav" aria-label="Profile sections" onKeyDown={handleTabListKeyDown}>
             <button
               type="button"
               className={`status-pill${showingFriends ? "" : " active"}`}
@@ -3102,7 +3103,7 @@ function Content({
     <div className="collection-content flex flex-col gap-3">
       {/* Status filter pills + controls */}
       <div className="journal-controls" ref={filtersRef}>
-        <div className="status-pills" role="group" aria-label="Filter by status">
+        <div className="status-pills" role="group" aria-label="Filter by status" onKeyDown={handleTabListKeyDown}>
           {(["all", "library", "currently", "wishlist", "dnf"] as StatusFilter[]).map((s) => (
             <button
               key={s}
@@ -3118,7 +3119,7 @@ function Content({
           ))}
         </div>
 
-        <div className="status-pills media-pills" role="group" aria-label="Filter by media type">
+        <div className="status-pills media-pills" role="group" aria-label="Filter by media type" onKeyDown={handleTabListKeyDown}>
           {[{ value: "all" as const, label: "All media" }, ...MEDIA_TYPES].map(({ value, label }) => (
             <button
               key={value}
