@@ -551,5 +551,6 @@ export const moveItemStatus = mutation({
         }
 
         await migrateListItems(ctx, userId, oldItemId, args.toStatus, newItemId);
+        return newItemId;
     },
 });

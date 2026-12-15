@@ -3,6 +3,7 @@ import { v } from "convex/values";
 import { internalMutation, internalQuery, query } from "./_generated/server";
 import { validateMediaFields } from "./validation";
 import { mediaTypeValidator } from "./listHelpers";
+import { rankCatalogMatches } from "./catalogSearch";
 
 const key = { type: mediaTypeValidator, providerId: v.string() };
 
@@ -60,11 +61,12 @@ export const search = query({
   args: { type: mediaTypeValidator, text: v.string() },
   handler: async (ctx, { type, text }) => {
     if (!(await getAuthUserId(ctx)) || text.trim().length < 2 || text.length > 80) return [];
-    const matches = await ctx.db.query("catalog")
+    const indexed = await ctx.db.query("catalog")
       .withSearchIndex("by_title", q => q.search("title", text.trim()).eq("type", type))
-      .take(8);
-    return matches.map(({ _id, providerId, title, year, creator, posterUrl }) =>
-      ({ catalogId: _id, providerId, title, year, creator, poster: posterUrl, type }));
+      .take(80);
+    return rankCatalogMatches(indexed, text.trim()).slice(0, 8)
+      .map(({ _id, providerId, title, year, creator, posterUrl }) =>
+        ({ catalogId: _id, providerId, title, year, creator, poster: posterUrl, type }));
   },
 });
 

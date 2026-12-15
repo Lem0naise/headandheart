@@ -6,6 +6,7 @@ import { api, internal } from "../../convex/_generated/api";
 import { parseRoutePath, routeToPath } from "../urlState";
 import { findExistingMediaMatch, getNormalizedScore } from "../types";
 import { parseCsvImport } from "../importers";
+import { rankCatalogMatches } from "../../convex/catalogSearch";
 
 async function catalogFixture() {
   const t = convexTest(schema, {
@@ -103,4 +104,46 @@ void test("two users can log a film independently, move it and distinguish a rem
   await viewer.mutation(api.mediaImport.importMediaRows, { mode: "add", duplicateStrategy: "skip", rows });
   const imported = (await viewer.query(api.mediaEntries.getWorkspaceData, {}))!;
   assert.deepEqual(imported.library.map(row => row.catalogId), [id, remake]);
+});
+
+
+void test("catalogue search ignores common-word-only matches and ranks exact titles first", () => {
+  const books = [
+    { title: "Stories of Your Life and Others" },
+    { title: "The Restaurant at the End of the Universe" },
+    { title: "The Long Dark Tea-Time of the Soul" },
+    { title: "House of Leaves" },
+    { title: "House of Leaves: A Study Guide" },
+  ];
+  assert.deepEqual(
+    rankCatalogMatches(books, "House of Leaves").map((b) => b.title),
+    ["House of Leaves", "House of Leaves: A Study Guide"]
+  );
+  const movies = [
+    { title: "The Truman Show" },
+    { title: "The Rocky Horror Picture Show" },
+    { title: "Behind the Music: The Rocky Horror Picture Show" },
+  ];
+  assert.deepEqual(
+    rankCatalogMatches(movies, "Rocky Horror Picture Show").map((m) => m.title),
+    ["The Rocky Horror Picture Show", "Behind the Music: The Rocky Horror Picture Show"]
+  );
+});
+
+
+void test("catalogue search query filters out records that only share stop words", async () => {
+  const { t, viewer } = await catalogFixture();
+  for (const title of [
+    "Stories of Your Life and Others",
+    "The Restaurant at the End of the Universe",
+    "The Long Dark Tea-Time of the Soul",
+    "House of Leaves",
+  ]) {
+    await t.mutation(internal.catalog.upsert, {
+      type: "book", providerId: String(title.length), title,
+    });
+  }
+  const matches = await viewer.query(api.catalog.search, { type: "book", text: "House of Leaves" });
+  assert.equal(matches.length, 1);
+  assert.equal(matches[0].title, "House of Leaves");
 });

@@ -4239,6 +4239,9 @@ type SearchPickResult = {
   type: MediaType;
 };
 
+type CatalogResolution = { id: Id<"catalog">; creator?: string };
+type PendingCatalog = { version: number; promise: Promise<CatalogResolution | null> };
+
 function MediaSearchAutocomplete({
   value,
   type,
@@ -4394,8 +4397,10 @@ function MediaModal({
   const [catalogId, setCatalogId] = useState(existing?.catalogId ?? initialPick?.catalogId);
   const [matchFailed, setMatchFailed] = useState(false);
   const selectionVersion = useRef(0);
+  const pendingCatalogRef = useRef<PendingCatalog | null>(null);
   const clearPick = () => {
     selectionVersion.current++;
+    pendingCatalogRef.current = null;
     setCatalogId(undefined);
     setLoadingCreator(false);
     setMatchFailed(false);
@@ -4589,10 +4594,57 @@ function MediaModal({
     };
   };
 
+  type SavedTarget = { status: AppMode; id: string };
+
+  const attachCatalogInBackground = (
+    target: SavedTarget,
+    pending: PendingCatalog | null,
+    fillCreator: boolean
+  ) => {
+    if (!pending) return;
+    void pending.promise
+      .then(async (resolved) => {
+        if (!resolved) return;
+        const extra = fillCreator && resolved.creator ? { creator: resolved.creator } : {};
+        try {
+          if (target.status === "library") {
+            await updateEntry({
+              id: target.id as Id<"mediaEntries">,
+              catalogId: resolved.id,
+              ...extra,
+            });
+          } else if (target.status === "currently") {
+            await updateCurrently({
+              id: target.id as Id<"currentlyItems">,
+              catalogId: resolved.id,
+              ...extra,
+            });
+          } else if (target.status === "wishlist") {
+            await updateWishlist({
+              id: target.id as Id<"wishlistItems">,
+              catalogId: resolved.id,
+              ...extra,
+            });
+          } else {
+            await updateDnf({
+              id: target.id as Id<"dnfItems">,
+              catalogId: resolved.id,
+              ...extra,
+            });
+          }
+        } catch {
+          // The entry is already saved; it can still be linked manually from its edit modal.
+        }
+      })
+      .catch(() => {
+        // Resolution failures leave the entry unlinked rather than blocking the save.
+      });
+  };
+
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     const trimmedTitle = title.trim();
-    if (!trimmedTitle || loading || loadingCreator) return;
+    if (!trimmedTitle || loading) return;
     setLoading(true);
     const timestamp = parseLocalDateInput(dateStr);
     const trimmedCreator = creator.trim() || undefined;
@@ -4603,12 +4655,14 @@ function MediaModal({
       pendingTag && !tags.includes(pendingTag) && tags.length < 10
         ? [...tags, pendingTag]
         : tags;
+    const backgroundCatalog = !catalogId && pendingCatalogRef.current ? pendingCatalogRef.current : null;
+    const fillCreatorFromCatalog = !trimmedCreator;
 
     try {
       if (isEditing && existing) {
         if (existing.status !== status) {
           const r = buildRatingPayload();
-          await moveItemStatus({
+          const movedId = await moveItemStatus({
             fromStatus: existing.status,
             toStatus: status,
             libraryId: existing.status === "library" ? existing._id : undefined,
@@ -4635,6 +4689,7 @@ function MediaModal({
             currentEpisode: type === "tvshow" && useSeasonEpisode && currentEpisode > 0 ? currentEpisode : undefined,
             tags: finalTags,
           });
+          attachCatalogInBackground({ status, id: movedId }, backgroundCatalog, fillCreatorFromCatalog);
           onSuccess?.(`Moved to ${statusLabel(status)}.`);
         } else if (existing.status === "library") {
           const r = buildRatingPayload();
@@ -4655,6 +4710,7 @@ function MediaModal({
             isFavorite,
             tags: finalTags,
           });
+          attachCatalogInBackground({ status: existing.status, id: existing._id }, backgroundCatalog, fillCreatorFromCatalog);
           onSuccess?.("Saved.");
         } else if (existing.status === "currently") {
           await updateCurrently({
@@ -4673,6 +4729,7 @@ function MediaModal({
             currentEpisode: type === "tvshow" && useSeasonEpisode && currentEpisode > 0 ? currentEpisode : undefined,
             tags: finalTags,
           });
+          attachCatalogInBackground({ status: existing.status, id: existing._id }, backgroundCatalog, fillCreatorFromCatalog);
           onSuccess?.("Saved.");
         } else if (existing.status === "dnf") {
           await updateDnf({
@@ -4692,6 +4749,7 @@ function MediaModal({
             currentEpisode: type === "tvshow" && useSeasonEpisode && currentEpisode > 0 ? currentEpisode : undefined,
             tags: finalTags,
           });
+          attachCatalogInBackground({ status: existing.status, id: existing._id }, backgroundCatalog, fillCreatorFromCatalog);
           onSuccess?.("Saved.");
         } else {
           await updateWishlist({
@@ -4705,6 +4763,7 @@ function MediaModal({
             posterUrl,
             tags: finalTags,
           });
+          attachCatalogInBackground({ status: existing.status, id: existing._id }, backgroundCatalog, fillCreatorFromCatalog);
           onSuccess?.("Saved.");
         }
       } else if (
@@ -4765,7 +4824,7 @@ function MediaModal({
               : matchProgressSource?.currentEpisode
             : undefined;
 
-        await moveItemStatus({
+        const movedId = await moveItemStatus({
           fromStatus: existingMatch.status,
           toStatus: status,
           libraryId: undefined,
@@ -4792,11 +4851,12 @@ function MediaModal({
           currentEpisode: resolvedEpisode,
           tags: mergedTags.length > 0 ? mergedTags : undefined,
         });
+        attachCatalogInBackground({ status, id: movedId }, backgroundCatalog, fillCreatorFromCatalog);
         onSuccess?.(`Moved from ${statusLabel(existingMatch.status)} to ${statusLabel(status)}.`);
       } else {
         if (status === "library") {
           const r = buildRatingPayload();
-          await addEntry({
+          const createdId = await addEntry({
             catalogId,
             title: trimmedTitle,
             type,
@@ -4811,8 +4871,9 @@ function MediaModal({
             isFavorite: isFavorite || undefined,
             tags: finalTags.length > 0 ? finalTags : undefined,
           });
+          attachCatalogInBackground({ status, id: createdId }, backgroundCatalog, fillCreatorFromCatalog);
         } else if (status === "currently") {
-          await addCurrently({
+          const createdId = await addCurrently({
             catalogId,
             title: trimmedTitle,
             type,
@@ -4827,8 +4888,9 @@ function MediaModal({
             currentEpisode: type === "tvshow" && useSeasonEpisode && currentEpisode > 0 ? currentEpisode : undefined,
             tags: finalTags.length > 0 ? finalTags : undefined,
           });
+          attachCatalogInBackground({ status, id: createdId }, backgroundCatalog, fillCreatorFromCatalog);
         } else if (status === "dnf") {
-          await addDnf({
+          const createdId = await addDnf({
             catalogId,
             title: trimmedTitle,
             type,
@@ -4844,8 +4906,9 @@ function MediaModal({
             currentEpisode: type === "tvshow" && useSeasonEpisode && currentEpisode > 0 ? currentEpisode : undefined,
             tags: finalTags.length > 0 ? finalTags : undefined,
           });
+          attachCatalogInBackground({ status, id: createdId }, backgroundCatalog, fillCreatorFromCatalog);
         } else {
-          await addWishlist({
+          const createdId = await addWishlist({
             catalogId,
             title: trimmedTitle,
             type,
@@ -4855,6 +4918,7 @@ function MediaModal({
             posterUrl,
             tags: finalTags.length > 0 ? finalTags : undefined,
           });
+          attachCatalogInBackground({ status, id: createdId }, backgroundCatalog, fillCreatorFromCatalog);
         }
         onSuccess?.("Added.");
       }
@@ -5021,28 +5085,49 @@ function MediaModal({
               autoFocus={!isEditing && !initialPick}
               onChange={(value) => { clearPick(); setTitle(value); }}
               onPick={(result) => {
+                selectionVersion.current++;
+                const version = selectionVersion.current;
+                pendingCatalogRef.current = null;
+                setMatchFailed(false);
+                setLoadingCreator(false);
                 setPosterUrl(result.poster);
                 setType(result.type);
                 setCreator(result.creator ?? "");
                 setCatalogId(result.catalogId);
                 if (!result.providerId || result.catalogId) return;
-                const version = ++selectionVersion.current;
                 setLoadingCreator(true);
-                void resolveCatalog({ type: result.type, providerId: result.providerId })
+                const promise: Promise<CatalogResolution | null> = resolveCatalog({
+                  type: result.type,
+                  providerId: result.providerId,
+                })
                   .then(async (id) => {
-                    if (selectionVersion.current !== version) return;
-                    if (!id) { setMatchFailed(true); return; }
-                    setCatalogId(id);
-                    const doc = await convex.query(api.catalog.get, { id });
-                    if (selectionVersion.current === version && doc?.creator) {
-                      setCreator(old => old || doc.creator || "");
+                    if (!id) {
+                      if (selectionVersion.current === version) setMatchFailed(true);
+                      return null;
                     }
+                    let doc: { creator?: string } | null = null;
+                    try {
+                      doc = await convex.query(api.catalog.get, { id });
+                    } catch {
+                      /* resolution still succeeded even if the follow-up read failed */
+                    }
+                    if (selectionVersion.current === version) {
+                      setCatalogId(id);
+                      if (doc?.creator) setCreator(old => old || doc.creator || "");
+                    }
+                    return { id, creator: doc?.creator };
                   })
-                  .catch(() => { if (selectionVersion.current === version) setMatchFailed(true); })
-                  .finally(() => { if (selectionVersion.current === version) setLoadingCreator(false); });
+                  .catch(() => {
+                    if (selectionVersion.current === version) setMatchFailed(true);
+                    return null;
+                  })
+                  .finally(() => {
+                    if (selectionVersion.current === version) setLoadingCreator(false);
+                  });
+                pendingCatalogRef.current = { version, promise };
               }}
             />
-            {loadingCreator && <span role="status">Matching title… <button type="button" className="btn btn-ghost btn-sm" onClick={clearPick}>Continue without matching</button></span>}
+            {loadingCreator && <span role="status">Linking title page in the background… <button type="button" className="btn btn-ghost btn-sm" onClick={clearPick}>Cancel link</button></span>}
             {catalogId && (
               <div className="flex gap-3 items-center">
                 <a className="catalog-link" href={`/media/${catalogId}`} target="_blank" rel="noreferrer">View title page ↗</a>
@@ -5161,7 +5246,7 @@ function MediaModal({
               type="text"
               value={creator}
               onChange={(e) => setCreator(e.target.value)}
-              placeholder={loadingCreator ? "Looking up creator…" : creatorPlaceholder(type)}
+              placeholder={creatorPlaceholder(type)}
             />
 
             {/* Date + quick shortcuts */}
@@ -5332,7 +5417,7 @@ function MediaModal({
               <button
                 type="submit"
                 className="btn btn-primary btn-sm"
-                disabled={loading || loadingCreator || !title.trim()}
+                disabled={loading || !title.trim()}
               >
                 {loading
                   ? "…"
