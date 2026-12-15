@@ -9,7 +9,7 @@ import {
 } from "convex/react";
 import { ConvexError } from "convex/values";
 import { useModalDialog } from "./modalA11y";
-import { handleTabListKeyDown } from "./filterNav";
+import { handleRadioGroupKeyDown, handleTabListKeyDown } from "./filterNav";
 import { api } from "../convex/_generated/api";
 import type { Id } from "../convex/_generated/dataModel";
 import { useAuthActions } from "@convex-dev/auth/react";
@@ -4390,13 +4390,7 @@ function DropModal({
   const [dateStr, setDateStr] = useState(() => toLocalDateInput());
   const [saving, setSaving] = useState(false);
 
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") onClose();
-    };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [onClose]);
+  const dialogRef = useModalDialog(onClose);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -4419,7 +4413,7 @@ function DropModal({
 
   return (
     <div className="modal-overlay" onClick={onClose}>
-      <div className="modal-content" onClick={(e) => e.stopPropagation()}>
+      <div className="modal-content" ref={dialogRef} role="dialog" aria-modal="true" aria-label="Mark as Did Not Finish" tabIndex={-1} onClick={(e) => e.stopPropagation()}>
         <div className="modal-header">
           <h2>Mark as Did Not Finish</h2>
           <button type="button" className="icon-close-btn" onClick={onClose} aria-label="Close">
@@ -4435,12 +4429,14 @@ function DropModal({
           <input
             type="date"
             className="input w-full"
+            aria-label="Date dropped"
             value={dateStr}
             onChange={(e) => setDateStr(e.target.value)}
           />
           <textarea
             className="input w-full resize-none"
             rows={3}
+            aria-label="Reason for dropping"
             value={reason}
             onChange={(e) => setReason(e.target.value)}
             placeholder="Why did you stop? (optional — e.g. pacing dragged, not in the mood right now)"
@@ -4521,13 +4517,7 @@ function ReexperienceModal({
   const [notes, setNotes] = useState("");
   const [saving, setSaving] = useState(false);
 
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") onClose();
-    };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [onClose]);
+  const dialogRef = useModalDialog(onClose);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -4558,7 +4548,7 @@ function ReexperienceModal({
 
   return (
     <div className="modal-overlay" onClick={onClose}>
-      <div className="modal-content" onClick={(e) => e.stopPropagation()}>
+      <div className="modal-content" ref={dialogRef} role="dialog" aria-modal="true" aria-label={`Log ${verb}`} tabIndex={-1} onClick={(e) => e.stopPropagation()}>
         <div className="modal-header">
           <h2>Log {verb}</h2>
           <button type="button" className="icon-close-btn" onClick={onClose} aria-label="Close">
@@ -5512,7 +5502,7 @@ function MediaModal({
         </div>
 
         {/* Status segmented picker */}
-        <div className="segmented-control mb-3" role="radiogroup" aria-label="Status">
+        <div className="segmented-control mb-3" role="radiogroup" aria-label="Status" onKeyDown={handleRadioGroupKeyDown}>
           {(["library", "currently", "wishlist", "dnf"] as AppMode[]).map((s) => (
             <button
               key={s}
@@ -5577,7 +5567,7 @@ function MediaModal({
         ) : (
           <form onSubmit={(e) => void handleSubmit(e)} className="flex flex-col gap-3">
             {/* Media type quick chips */}
-            <div className="type-chips" role="radiogroup" aria-label="Media type">
+            <div className="type-chips" role="radiogroup" aria-label="Media type" onKeyDown={handleRadioGroupKeyDown}>
               {MEDIA_TYPES.map((t) => (
                 <button
                   key={t.value}
@@ -6131,6 +6121,7 @@ function FlexibleRatingPicker({
         <div
           className="rating-system-switch"
           role="radiogroup"
+          onKeyDown={handleRadioGroupKeyDown}
           aria-label="Rating system for this entry"
         >
           {PICKER_SYSTEM_CHOICES.map((opt) => (
@@ -6215,7 +6206,7 @@ function FlexibleRatingPicker({
       )}
 
       {system === "thumbs" && (
-        <div className="thumbs-picker" role="radiogroup" aria-label="Thumbs rating">
+        <div className="thumbs-picker" role="radiogroup" aria-label="Thumbs rating" onKeyDown={handleRadioGroupKeyDown}>
           <button
             type="button"
             className={`thumb-btn ${hasRating && simpleRating === 1 ? "active thumb-up" : ""}`}
@@ -6269,13 +6260,7 @@ function CompleteModal({
     else if (next === "stars_5") setSimpleRating(4);
   };
 
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") onClose();
-    };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [onClose]);
+  const dialogRef = useModalDialog(onClose);
 
   const handleComplete = async () => {
     setLoading(true);
@@ -6303,7 +6288,7 @@ function CompleteModal({
 
   return (
     <div className="modal-overlay" onClick={onClose}>
-      <div className="modal-content" onClick={(e) => e.stopPropagation()}>
+      <div className="modal-content" ref={dialogRef} role="dialog" aria-modal="true" aria-label={`Finish ${item.title}`} tabIndex={-1} onClick={(e) => e.stopPropagation()}>
         <div className="modal-header">
           <h2>Finish “{item.title}”</h2>
           <button type="button" className="icon-close-btn" onClick={onClose} aria-label="Close">
@@ -6703,13 +6688,7 @@ function ImportModal({
     onClose();
   }, [isBusy, onClose]);
 
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape" && !isBusy) handleClose();
-    };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [handleClose, isBusy]);
+  const dialogRef = useModalDialog(handleClose);
 
   const existingKeys = useMemo(() => {
     const set = new Set<string>();
@@ -7141,7 +7120,7 @@ function ImportModal({
 
   return (
     <div className="modal-overlay" onClick={handleClose}>
-      <div className="modal-content !max-w-xl" onClick={(event) => event.stopPropagation()}>
+      <div className="modal-content !max-w-xl" ref={dialogRef} role="dialog" aria-modal="true" aria-label="Import Journal" tabIndex={-1} onClick={(event) => event.stopPropagation()}>
         <div className="modal-header">
           <h2>Import Journal</h2>
           <button
