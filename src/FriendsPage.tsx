@@ -8,6 +8,7 @@ import ProfilePage from "./ProfilePage";
 
 interface FriendsPageProps {
   onBack: () => void;
+  onOpenProfile?: () => void;
   onToast: (msg: string) => void;
   onOpenUsernameProfile?: (username: string) => void;
 }
@@ -50,6 +51,7 @@ function errorMessage(err: unknown, fallback: string): string {
 
 export default function FriendsPage({
   onBack,
+  onOpenProfile,
   onToast,
   onOpenUsernameProfile,
 }: FriendsPageProps) {
@@ -270,6 +272,27 @@ export default function FriendsPage({
   return (
     <div className="flex flex-col gap-5 pb-12">
       <section className="page-sheet">
+        {onOpenProfile && (
+          <div className="profile-subnav" role="tablist" aria-label="Profile sections">
+            <button
+              type="button"
+              role="tab"
+              aria-selected="false"
+              className="status-pill"
+              onClick={onOpenProfile}
+            >
+              Profile
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected="true"
+              className="status-pill active"
+            >
+              Friends{friends.length > 0 ? ` (${friends.length})` : ""}
+            </button>
+          </div>
+        )}
         <div className="flex flex-wrap items-center justify-between gap-3">
           <h1 className="text-4xl">Friends</h1>
           <button type="button" onClick={onBack} className="btn btn-ghost btn-sm">

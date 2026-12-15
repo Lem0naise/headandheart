@@ -152,6 +152,28 @@ export default function LandingPage({
         </div>
       </section>
 
+      {/* Import Callout */}
+      <section className="landing-section">
+        <div className="page-sheet landing-import-callout">
+          <div>
+            <h2 className="text-2xl mb-1">Coming from Letterboxd, Goodreads, or StoryGraph?</h2>
+            <p className="opacity-75 m-0">
+              Bring your existing movies, books, TV shows, and board games in with one upload — including ratings, reviews, watchlists, and automatic cover art backfill.
+            </p>
+          </div>
+          <a
+            href="/import"
+            className="btn btn-secondary btn-sm shrink-0"
+            onClick={(e) => {
+              e.preventDefault();
+              onNavigate("/import");
+            }}
+          >
+            See the 60-second import guide →
+          </a>
+        </div>
+      </section>
+
       {/* Interactive Journal Preview */}
       <section className="landing-section" aria-label="Interactive journal preview">
         <div className="preview-header">
@@ -264,28 +286,6 @@ export default function LandingPage({
         </div>
       </section>
 
-      {/* Import Callout */}
-      <section className="landing-section">
-        <div className="page-sheet landing-import-callout">
-          <div>
-            <h2 className="text-2xl mb-1">Coming from Letterboxd, Goodreads, or StoryGraph?</h2>
-            <p className="opacity-75 m-0">
-              Bring your existing movies, books, TV shows, and board games in with one upload — including ratings, reviews, watchlists, and automatic cover art backfill.
-            </p>
-          </div>
-          <a
-            href="/import"
-            className="btn btn-secondary btn-sm shrink-0"
-            onClick={(e) => {
-              e.preventDefault();
-              onNavigate("/import");
-            }}
-          >
-            See the 60-second import guide →
-          </a>
-        </div>
-      </section>
-
       {/* Sign In / Sign Up */}
       <section id="auth-card" className="landing-auth">
         <div className="text-center mb-4">
@@ -325,7 +325,7 @@ export default function LandingPage({
             {theme === "light" ? "Dark paper" : "Light paper"}
           </button>
         </div>
-        <p className="footer-note">Head &amp; Heart. Your private pocket media journal.</p>
+        <p className="footer-note">Head &amp; Heart — your pocket media journal, solo or with friends.</p>
       </footer>
     </div>
   );

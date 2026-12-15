@@ -10,7 +10,7 @@ interface AboutPageProps {
 const FAQS = [
   {
     q: "Is Head & Heart free?",
-    a: "Yes. Head & Heart is free to use with no ads, no paywalled stats, and no social noise.",
+    a: "Yes. Head & Heart is free to use with no ads and no paywalled stats.",
   },
   {
     q: "What media types can I track?",
@@ -26,7 +26,7 @@ const FAQS = [
   },
   {
     q: "Is my journal public or private?",
-    a: "Private by default. Your entries, notes, and ratings are only visible to you — with optional Friends sharing if you ever want to compare journals with people you know.",
+    a: "Your choice — keep your journal private, share with friends, or publish a shareable /u/username profile. Personal notes stay private unless you opt in.",
   },
 ];
 
@@ -189,7 +189,7 @@ export default function AboutPage({
             {theme === "light" ? "Dark paper" : "Light paper"}
           </button>
         </div>
-        <p className="footer-note">Head &amp; Heart — your private pocket media journal.</p>
+        <p className="footer-note">Head &amp; Heart — your pocket media journal, solo or with friends.</p>
       </footer>
     </article>
   );

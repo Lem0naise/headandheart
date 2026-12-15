@@ -46,14 +46,6 @@ function PublicHeader({ route }) {
         React.createElement(
           "a",
           {
-            href: "/import",
-            className: "header-nav-link" + (route === "/import" ? " active" : ""),
-          },
-          "Import"
-        ),
-        React.createElement(
-          "a",
-          {
             href: "/about",
             className: "header-nav-link" + (route === "/about" ? " active" : ""),
           },

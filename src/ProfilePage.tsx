@@ -639,6 +639,27 @@ export default function ProfilePage({
   return (
     <div className="flex flex-col gap-5 pb-12">
       <section className="page-sheet profile-header-card">
+        {!readOnly && onOpenFriends && (
+          <div className="profile-subnav" role="tablist" aria-label="Profile sections">
+            <button
+              type="button"
+              role="tab"
+              aria-selected="true"
+              className="status-pill active"
+            >
+              Profile
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected="false"
+              className="status-pill"
+              onClick={onOpenFriends}
+            >
+              Friends{friendCount !== undefined ? ` (${friendCount})` : ""}
+            </button>
+          </div>
+        )}
         <div className="flex flex-wrap items-center justify-between gap-3">
           <h1 className="text-4xl">{readOnly ? (settings.displayName || "Profile") : "Profile"}</h1>
           <div className="flex flex-wrap items-center gap-2">

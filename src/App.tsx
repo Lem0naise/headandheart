@@ -599,7 +599,7 @@ function UsernameProfileRoute({
   backLabel,
   onBack,
   onOpenFriends,
-  onNavigate,
+  onUsernameChanged,
   onSignIn,
   onToast,
 }: {
@@ -608,7 +608,7 @@ function UsernameProfileRoute({
   backLabel: string;
   onBack: () => void;
   onOpenFriends: () => void;
-  onNavigate: (path: RoutePath) => void;
+  onUsernameChanged: (nextHandle: string | undefined) => void;
   onSignIn: () => void;
   onToast: (msg: string) => void;
 }) {
@@ -801,7 +801,7 @@ function UsernameProfileRoute({
       <section className="page-sheet almanac-section text-center">
         <p className="text-xl mb-1">Start your own pocket media journal</p>
         <p className="margin-note mb-4">
-          Track movies, books, TV shows, video games, and board games in one quiet place — free and private by default.
+          Track movies, books, TV shows, video games, and board games in one place — free, exportable, and shareable with friends on your terms.
         </p>
         <button
           type="button"
@@ -832,17 +832,7 @@ function UsernameProfileRoute({
             backLabel={backLabel}
             onBack={onBack}
             onToast={onToast}
-            onUsernameChanged={
-              profile.isSelf
-                ? (nextHandle) => {
-                    if (nextHandle) {
-                      onNavigate(`/u/${nextHandle}`);
-                    } else {
-                      onBack();
-                    }
-                  }
-                : undefined
-            }
+            onUsernameChanged={profile.isSelf ? onUsernameChanged : undefined}
           />
         </Suspense>
       </ViewErrorBoundary>
@@ -1069,6 +1059,43 @@ export default function App() {
   const hasWorkspaceShell = isAuthenticated || (authLoading && cachedWorkspace !== null);
   const showWelcome = !hasWorkspaceShell;
   const isReadOnly = !isAuthenticated;
+  const myUsername = workspace?.settings.username;
+  const isViewingOwnUsernameRoute =
+    route.kind === "profile" &&
+    Boolean(myUsername) &&
+    route.username.trim().toLowerCase() === myUsername!.trim().toLowerCase();
+
+  const replaceWithProfileUrl = useCallback((nextHandle: string | undefined) => {
+    setProfileBackView(null);
+    if (nextHandle) {
+      const targetPath = `/u/${nextHandle}` as RoutePath;
+      window.history.replaceState({}, "", targetPath);
+      setRoute({ kind: "profile", username: nextHandle });
+    } else {
+      window.history.replaceState({}, "", "/");
+      setRoute({ kind: "home" });
+      setView("profile");
+    }
+  }, []);
+
+  const openHomeView = useCallback(
+    (nextView: View) => {
+      setProfileBackView(null);
+      if (nextView === "profile") {
+        if (myUsername) {
+          navigate(`/u/${myUsername}`);
+          return;
+        }
+      }
+      if (route.kind !== "home") {
+        window.history.pushState({}, "", "/");
+        setRoute({ kind: "home" });
+        window.scrollTo({ top: 0, behavior: "instant" });
+      }
+      setView(nextView);
+    },
+    [myUsername, navigate, route.kind]
+  );
 
   const handleOpenAdd = useCallback(() => {
     if (isReadOnly) return;
@@ -1083,15 +1110,7 @@ export default function App() {
         route={route}
         onNavigate={navigate}
         currentView={view}
-        onViewChange={(v) => {
-          setProfileBackView(null);
-          if (route.kind !== "home") {
-            window.history.pushState({}, "", "/");
-            setRoute({ kind: "home" });
-            window.scrollTo({ top: 0, behavior: "instant" });
-          }
-          setView(v);
-        }}
+        onViewChange={openHomeView}
         searchQuery={searchQuery}
         onSearchChange={setSearchQuery}
         theme={theme}
@@ -1171,7 +1190,7 @@ export default function App() {
               setView("friends");
               window.scrollTo({ top: 0, behavior: "instant" });
             }}
-            onNavigate={navigate}
+            onUsernameChanged={replaceWithProfileUrl}
             onSignIn={navigateToSignIn}
             onToast={(msg) => setToast(msg)}
           />
@@ -1262,6 +1281,7 @@ export default function App() {
                           onOpenFriends={() => setView("friends")}
                           onBack={() => setView("home")}
                           onToast={(msg) => setToast(msg)}
+                          onUsernameChanged={replaceWithProfileUrl}
                         />
                       ) : (
                         <StatsLoadingSkeleton />
@@ -1275,6 +1295,7 @@ export default function App() {
                     <Suspense fallback={<StatsLoadingSkeleton />}>
                       <FriendsPage
                         onBack={() => setView("home")}
+                        onOpenProfile={() => openHomeView("profile")}
                         onToast={(msg) => setToast(msg)}
                         onOpenUsernameProfile={(handle) => {
                           setProfileBackView("friends");
@@ -1302,25 +1323,30 @@ export default function App() {
       </main>
 
       {/* Mobile bottom bar sits outside sticky <header> to prevent fixed-positioning glitches */}
-      {hasWorkspaceShell && route.kind === "home" && (
+      {hasWorkspaceShell && (route.kind === "home" || route.kind === "profile") && (
         <nav className="mobile-bottom-nav md:hidden" aria-label="Primary navigation">
           <button
-            className={view === "home" ? "active" : ""}
-            onClick={() => setView("home")}
+            className={route.kind === "home" && view === "home" ? "active" : ""}
+            onClick={() => openHomeView("home")}
           >
             {Icons.home}
             <span>Journal</span>
           </button>
           <button
-            className={view === "stats" ? "active" : ""}
-            onClick={() => setView("stats")}
+            className={route.kind === "home" && (view === "stats" || view === "wrapped") ? "active" : ""}
+            onClick={() => openHomeView("stats")}
           >
             {Icons.chart}
             <span>Stats</span>
           </button>
           <button
-            className={view === "profile" ? "active" : ""}
-            onClick={() => setView("profile")}
+            className={
+              (route.kind === "home" && (view === "profile" || view === "friends")) ||
+              isViewingOwnUsernameRoute
+                ? "active"
+                : ""
+            }
+            onClick={() => openHomeView("profile")}
           >
             {Icons.user}
             <span>Profile</span>
@@ -1470,16 +1496,6 @@ function Header({
         {!isEffectivelyAuthenticated && (
           <nav className="header-actions" aria-label="Public navigation">
             <a
-              href="/import"
-              className={`header-nav-link ${route.kind === "import" ? "active" : ""}`}
-              onClick={(e) => {
-                e.preventDefault();
-                onNavigate("/import");
-              }}
-            >
-              Import
-            </a>
-            <a
               href="/about"
               className={`header-nav-link ${route.kind === "about" ? "active" : ""}`}
               onClick={(e) => {
@@ -1542,7 +1558,7 @@ function Header({
                 <div className="dropdown-menu" role="menu">
                   <button
                     type="button"
-                    className="dropdown-item"
+                    className="dropdown-item dropdown-item-desktop-only"
                     onClick={() => { onViewChange("home"); setMenuOpen(false); }}
                   >
                     {Icons.home}
@@ -1550,19 +1566,11 @@ function Header({
                   </button>
                   <button
                     type="button"
-                    className="dropdown-item"
+                    className="dropdown-item dropdown-item-desktop-only"
                     onClick={() => { onViewChange("stats"); setMenuOpen(false); }}
                   >
                     {Icons.chart}
                     <span>Stats</span>
-                  </button>
-                  <button
-                    type="button"
-                    className="dropdown-item"
-                    onClick={() => { onViewChange("wrapped"); setMenuOpen(false); }}
-                  >
-                    {Icons.sparkles}
-                    <span>Year in Review</span>
                   </button>
                   <button
                     type="button"
@@ -1574,15 +1582,7 @@ function Header({
                   </button>
                   <button
                     type="button"
-                    className="dropdown-item"
-                    onClick={() => { onViewChange("friends"); setMenuOpen(false); }}
-                  >
-                    {Icons.users}
-                    <span>Friends</span>
-                  </button>
-                  <button
-                    type="button"
-                    className="dropdown-item"
+                    className="dropdown-item dropdown-item-desktop-only"
                     onClick={() => { onViewChange("profile"); setMenuOpen(false); }}
                   >
                     {Icons.user}
@@ -1591,50 +1591,13 @@ function Header({
                   {!readOnly && (
                     <button
                       type="button"
-                      className="dropdown-item"
+                      className="dropdown-item dropdown-item-desktop-only"
                       onClick={() => { onOpenSettings(); setMenuOpen(false); }}
                     >
                       {Icons.settings}
                       <span>Settings</span>
                     </button>
                   )}
-                  <button
-                    type="button"
-                    className="dropdown-item"
-                    onClick={() => { onNavigate("/about"); setMenuOpen(false); }}
-                  >
-                    <span className="dropdown-glyph" aria-hidden="true">?</span>
-                    <span>About</span>
-                  </button>
-                  <button
-                    type="button"
-                    className="dropdown-item"
-                    onClick={() => { onNavigate("/import"); setMenuOpen(false); }}
-                  >
-                    {Icons.upload}
-                    <span>Import guide</span>
-                  </button>
-                  <a
-                    href="https://github.com/Lem0naise/headandheart"
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    className="dropdown-item"
-                    role="menuitem"
-                    onClick={() => setMenuOpen(false)}
-                  >
-                    {Icons.github}
-                    <span>Open Source · GitHub</span>
-                  </a>
-                  <button
-                    type="button"
-                    className="dropdown-item"
-                    onClick={() => { onThemeToggle(); setMenuOpen(false); }}
-                  >
-                    <span className="dropdown-glyph" aria-hidden="true">
-                      {theme === "light" ? "☾" : "☀"}
-                    </span>
-                    <span>{theme === "light" ? "Dark mode" : "Light mode"}</span>
-                  </button>
                   {!readOnly && (
                     <>
                       <div className="dropdown-divider" />
@@ -1644,7 +1607,7 @@ function Header({
                         onClick={() => { onOpenImport(); setMenuOpen(false); }}
                       >
                         {Icons.upload}
-                        <span>Import journal</span>
+                        <span>Import</span>
                       </button>
                       <button
                         type="button"
@@ -1658,6 +1621,36 @@ function Header({
                       </button>
                     </>
                   )}
+                  <div className="dropdown-divider" />
+                  <button
+                    type="button"
+                    className="dropdown-item"
+                    onClick={() => { onThemeToggle(); setMenuOpen(false); }}
+                  >
+                    <span className="dropdown-glyph" aria-hidden="true">
+                      {theme === "light" ? "☾" : "☀"}
+                    </span>
+                    <span>{theme === "light" ? "Dark mode" : "Light mode"}</span>
+                  </button>
+                  <button
+                    type="button"
+                    className="dropdown-item"
+                    onClick={() => { onNavigate("/about"); setMenuOpen(false); }}
+                  >
+                    <span className="dropdown-glyph" aria-hidden="true">?</span>
+                    <span>About</span>
+                  </button>
+                  <a
+                    href="https://github.com/Lem0naise/headandheart"
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="dropdown-item"
+                    role="menuitem"
+                    onClick={() => setMenuOpen(false)}
+                  >
+                    {Icons.github}
+                    <span>Open Source · GitHub</span>
+                  </a>
                   <div className="dropdown-divider" />
                   <button
                     type="button"
