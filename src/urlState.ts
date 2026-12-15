@@ -188,7 +188,7 @@ export function isDefaultHomeState(state: HomeUiState): boolean {
     state.headWeight === DEFAULT_HOME_UI_STATE.headWeight &&
     state.inspectingKey === null &&
     state.wrappedYear === undefined &&
-    state.wrappedSlide === undefined
+    (state.wrappedSlide === undefined || state.wrappedSlide === 0)
   );
 }
 
@@ -206,7 +206,7 @@ export function serializeHomeState(state: HomeUiState, hash?: string): string {
   }
   if (state.view !== "home") params.set("view", state.view);
   if (state.wrappedYear !== undefined) params.set("year", String(state.wrappedYear));
-  if (state.wrappedSlide !== undefined) params.set("slide", String(state.wrappedSlide));
+  if (state.wrappedSlide !== undefined && state.wrappedSlide !== 0) params.set("slide", String(state.wrappedSlide));
 
   const query = params.toString();
   const base = query ? `/?${query}` : "/";

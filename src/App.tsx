@@ -32,6 +32,7 @@ import {
 } from "react";
 import {
   COLOR_THEMES,
+  PROFILE_PRIVACY_OPTIONS,
   findExistingMediaMatch,
   findLegacyMediaMatch,
   getNormalizedScore,
@@ -2011,6 +2012,11 @@ export default function App() {
     isAuthenticated && showProfileNav ? {} : "skip"
   );
 
+  const handleWrappedSlideChange = useCallback(
+    (slide: number) => updateHome({ wrappedSlide: slide }, "replace"),
+    [updateHome]
+  );
+
   const replaceWithProfileUrl = useCallback(
     (nextHandle: string | undefined) => {
       setProfileBackView(null);
@@ -2311,7 +2317,7 @@ export default function App() {
                           initialYear={wrappedYear}
                           initialSlide={wrappedSlide ?? 0}
                           displayName={workspace.settings.displayName}
-                          onSlideChange={(slide) => updateHome({ wrappedSlide: slide }, "replace")}
+                          onSlideChange={handleWrappedSlideChange}
                           onBack={() => updateHome({ view: "stats" }, "push")}
                         />
                       ) : (
