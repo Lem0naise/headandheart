@@ -4,6 +4,7 @@ import { getAuthUserId } from "@convex-dev/auth/server";
 import { ratingSystemValidator } from "./users";
 import { validateRatings } from "./ratingHelpers";
 import { mediaTypeValidator, normalizeTags, relogValidator } from "./listHelpers";
+import { MAX_IMPORT_ROWS_PER_BATCH, validateMediaFields } from "./validation";
 
 const commonFields = {
   title: v.string(),
@@ -74,6 +75,10 @@ export const importMediaRows = mutation({
   handler: async (ctx, args) => {
     const userId = await getAuthUserId(ctx);
     if (!userId) throw new Error("Not authenticated");
+    if (args.rows.length > MAX_IMPORT_ROWS_PER_BATCH) {
+      throw new Error(`At most ${MAX_IMPORT_ROWS_PER_BATCH} rows can be imported at once`);
+    }
+    for (const row of args.rows) validateMediaFields(row);
 
     const strategy = args.duplicateStrategy ?? (args.mode === "replace" ? "allow" : "skip");
 
@@ -464,6 +469,7 @@ export const patchImportedMetadata = mutation({
 
     const poster = args.posterUrl?.trim() || undefined;
     const creator = args.creator?.trim() || undefined;
+    validateMediaFields({ posterUrl: poster, creator });
     if (!poster && !creator) return false;
 
     if (args.target.status === "library") {

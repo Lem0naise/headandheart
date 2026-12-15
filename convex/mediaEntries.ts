@@ -1,12 +1,12 @@
 import { v } from "convex/values";
 import { query, mutation } from "./_generated/server";
 import { getAuthUserId } from "@convex-dev/auth/server";
-import { ratingSystemValidator, DEFAULT_PROFILE_VISIBILITY } from "./users";
+import { ratingSystemValidator } from "./users";
 import {
     normalizeMediaEntryRating,
-    normalizeSettingsRatingSystem,
     validateRatings,
 } from "./ratingHelpers";
+import { validateMediaFields } from "./validation";
 import {
     itemStatusValidator,
     mediaTypeValidator,
@@ -15,24 +15,21 @@ import {
     removeListItemsForItem,
 } from "./listHelpers";
 
-// Single-roundtrip workspace query: all three collections + user settings
+// Single-roundtrip workspace query for journal entries.
+// Settings and avatar URLs live in users.getUserSettings so theme/profile edits
+// don't invalidate and recompute all journal tables.
 export const getWorkspaceData = query({
     args: {},
     handler: async (ctx) => {
         const userId = await getAuthUserId(ctx);
         if (!userId) return null;
 
-        const [library, currently, wishlist, dnf, settingsDoc] = await Promise.all([
+        const [library, currently, wishlist, dnf] = await Promise.all([
             ctx.db.query("mediaEntries").withIndex("by_user", (q) => q.eq("userId", userId)).collect(),
             ctx.db.query("currentlyItems").withIndex("by_user", (q) => q.eq("userId", userId)).collect(),
             ctx.db.query("wishlistItems").withIndex("by_user", (q) => q.eq("userId", userId)).collect(),
             ctx.db.query("dnfItems").withIndex("by_user", (q) => q.eq("userId", userId)).collect(),
-            ctx.db.query("userSettings").withIndex("by_user", (q) => q.eq("userId", userId)).first(),
         ]);
-
-        const avatarUrl = settingsDoc?.avatarStorageId
-            ? (await ctx.storage.getUrl(settingsDoc.avatarStorageId)) ?? undefined
-            : undefined;
 
         return {
             userId,
@@ -40,20 +37,6 @@ export const getWorkspaceData = query({
             currently,
             wishlist,
             dnf,
-            settings: {
-                ratingSystem: normalizeSettingsRatingSystem(settingsDoc?.ratingSystem),
-                colorTheme: settingsDoc?.colorTheme ?? "rose",
-                displayName: settingsDoc?.displayName,
-                username: settingsDoc?.username,
-                profilePrivacy: settingsDoc?.profilePrivacy ?? ("friends" as const),
-                discoverable: settingsDoc?.discoverable ?? false,
-                shareNotes: settingsDoc?.shareNotes ?? false,
-                bio: settingsDoc?.bio,
-                avatarUrl,
-                profileShowcase: settingsDoc?.profileShowcase ?? ("all" as const),
-                profileVisibility: settingsDoc?.profileVisibility ?? DEFAULT_PROFILE_VISIBILITY,
-                yearlyGoals: settingsDoc?.yearlyGoals ?? [],
-            },
         };
     },
 });
@@ -81,6 +64,7 @@ export const addMediaEntry = mutation({
         }
 
         validateRatings(args);
+        validateMediaFields(args);
 
         const id = await ctx.db.insert("mediaEntries", {
             userId,
@@ -188,6 +172,7 @@ export const updateMediaEntry = mutation({
         }
 
         validateRatings(args);
+        validateMediaFields(args);
 
         const updates: Record<string, unknown> = {};
         if (args.title !== undefined) updates.title = args.title;
@@ -409,6 +394,7 @@ export const moveItemStatus = mutation({
         const userId = await getAuthUserId(ctx);
         if (!userId) throw new Error("Not authenticated");
         if (args.fromStatus === args.toStatus) throw new Error("Source and destination status must differ");
+        validateMediaFields(args);
 
         // Verify ownership, capture lifecycle timestamps, and delete source record
         let preservedWishlistedAt: number | undefined;

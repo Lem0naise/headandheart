@@ -1,0 +1,199 @@
+import type {
+  AppMode,
+  MediaType,
+  RoutePath,
+  SortOption,
+  StatusFilter,
+} from "./types";
+
+export type AppView = "home" | "stats" | "wrapped" | "lists" | "profile" | "friends";
+
+export type AppRoute =
+  | { kind: "home" }
+  | { kind: "about" }
+  | { kind: "import" }
+  | { kind: "profile"; username: string };
+
+export interface InspectingKey {
+  id: string;
+  status: AppMode;
+}
+
+export interface HomeUiState {
+  view: AppView;
+  statusFilter: StatusFilter;
+  typeFilter: MediaType | "all";
+  tagFilter: string | null;
+  searchQuery: string;
+  sortOption: SortOption;
+  headWeight: number;
+  inspectingKey: InspectingKey | null;
+  wrappedYear?: number;
+}
+
+export const DEFAULT_HOME_UI_STATE: HomeUiState = {
+  view: "home",
+  statusFilter: "all",
+  typeFilter: "all",
+  tagFilter: null,
+  searchQuery: "",
+  sortOption: "dateNewest",
+  headWeight: 50,
+  inspectingKey: null,
+};
+
+const APP_VIEWS: readonly AppView[] = ["home", "stats", "wrapped", "lists", "profile", "friends"];
+const STATUS_FILTERS: readonly StatusFilter[] = ["all", "library", "currently", "wishlist", "dnf"];
+const MEDIA_TYPES: readonly MediaType[] = ["movie", "book", "tvshow", "videogame", "boardgame"];
+const SORT_OPTIONS: readonly SortOption[] = [
+  "dateNewest",
+  "dateOldest",
+  "alphaAZ",
+  "alphaZA",
+  "rating",
+  "ratingAscending",
+];
+const ITEM_STATUSES: readonly AppMode[] = ["library", "currently", "wishlist", "dnf"];
+
+const MAX_QUERY_LENGTH = 200;
+const MAX_TAG_LENGTH = 64;
+const MAX_ITEM_ID_LENGTH = 80;
+
+export function parseRoutePath(pathname: string): AppRoute {
+  const trimmed = pathname.replace(/\/+$/, "") || "/";
+  if (trimmed === "/about") return { kind: "about" };
+  if (trimmed === "/import") return { kind: "import" };
+  const profileMatch = /^\/u\/([^/]+)$/.exec(trimmed);
+  if (profileMatch) {
+    let decoded = profileMatch[1];
+    try {
+      decoded = decodeURIComponent(decoded);
+    } catch {
+      /* keep raw segment if malformed percent-encoding */
+    }
+    const handle = decoded.trim().replace(/^@+/, "");
+    if (handle) {
+      return { kind: "profile", username: handle };
+    }
+  }
+  return { kind: "home" };
+}
+
+function parseInspectingKey(raw: string | null): InspectingKey | null {
+  if (!raw) return null;
+  const separator = raw.indexOf(":");
+  if (separator <= 0) return null;
+  const status = raw.slice(0, separator);
+  const id = raw.slice(separator + 1);
+  if (!ITEM_STATUSES.includes(status as AppMode)) return null;
+  if (!id || id.length > MAX_ITEM_ID_LENGTH) return null;
+  if (!/^[A-Za-z0-9_-]+$/.test(id)) return null;
+  return { id, status: status as AppMode };
+}
+
+export function parseHomeState(search: string): HomeUiState {
+  let params: URLSearchParams;
+  try {
+    params = new URLSearchParams(search);
+  } catch {
+    return { ...DEFAULT_HOME_UI_STATE };
+  }
+
+  const viewRaw = params.get("view");
+  const view = viewRaw && APP_VIEWS.includes(viewRaw as AppView) ? (viewRaw as AppView) : "home";
+
+  const statusRaw = params.get("status");
+  const statusFilter =
+    statusRaw && STATUS_FILTERS.includes(statusRaw as StatusFilter)
+      ? (statusRaw as StatusFilter)
+      : "all";
+
+  const typeRaw = params.get("type");
+  const typeFilter =
+    typeRaw && MEDIA_TYPES.includes(typeRaw as MediaType) ? (typeRaw as MediaType) : "all";
+
+  const tagRaw = params.get("tag")?.trim().replace(/^#+/, "").slice(0, MAX_TAG_LENGTH) ?? "";
+  const tagFilter = tagRaw || null;
+
+  const searchQuery = (params.get("q") ?? "").slice(0, MAX_QUERY_LENGTH);
+
+  const sortRaw = params.get("sort");
+  const sortOption =
+    sortRaw && SORT_OPTIONS.includes(sortRaw as SortOption)
+      ? (sortRaw as SortOption)
+      : "dateNewest";
+
+  const weightRaw = params.get("weight");
+  let headWeight = 50;
+  if (weightRaw !== null) {
+    const parsed = Number.parseInt(weightRaw, 10);
+    if (Number.isFinite(parsed) && parsed >= 0 && parsed <= 100) {
+      headWeight = parsed;
+    }
+  }
+
+  const inspectingKey = parseInspectingKey(params.get("item"));
+
+  const yearRaw = params.get("year");
+  let wrappedYear: number | undefined;
+  if (yearRaw) {
+    const parsed = Number.parseInt(yearRaw, 10);
+    if (Number.isInteger(parsed) && parsed >= 1900 && parsed <= 2200) {
+      wrappedYear = parsed;
+    }
+  }
+
+  return {
+    view,
+    statusFilter,
+    typeFilter,
+    tagFilter,
+    searchQuery,
+    sortOption,
+    headWeight,
+    inspectingKey,
+    wrappedYear,
+  };
+}
+
+export function isDefaultHomeState(state: HomeUiState): boolean {
+  return (
+    state.view === DEFAULT_HOME_UI_STATE.view &&
+    state.statusFilter === DEFAULT_HOME_UI_STATE.statusFilter &&
+    state.typeFilter === DEFAULT_HOME_UI_STATE.typeFilter &&
+    state.tagFilter === null &&
+    state.searchQuery === "" &&
+    state.sortOption === DEFAULT_HOME_UI_STATE.sortOption &&
+    state.headWeight === DEFAULT_HOME_UI_STATE.headWeight &&
+    state.inspectingKey === null &&
+    state.wrappedYear === undefined
+  );
+}
+
+/** Serializes UI state into a clean, shareable home URL, omitting defaults. */
+export function serializeHomeState(state: HomeUiState, hash?: string): string {
+  const params = new URLSearchParams();
+  if (state.statusFilter !== "all") params.set("status", state.statusFilter);
+  if (state.typeFilter !== "all") params.set("type", state.typeFilter);
+  if (state.tagFilter) params.set("tag", state.tagFilter);
+  if (state.searchQuery) params.set("q", state.searchQuery);
+  if (state.sortOption !== "dateNewest") params.set("sort", state.sortOption);
+  if (state.headWeight !== 50) params.set("weight", String(state.headWeight));
+  if (state.inspectingKey) {
+    params.set("item", `${state.inspectingKey.status}:${state.inspectingKey.id}`);
+  }
+  if (state.view !== "home") params.set("view", state.view);
+  if (state.wrappedYear !== undefined) params.set("year", String(state.wrappedYear));
+
+  const query = params.toString();
+  const base = query ? `/?${query}` : "/";
+  const cleanHash = hash ? `#${hash.replace(/^#/, "")}` : "";
+  return `${base}${cleanHash}`;
+}
+
+export function routeToPath(route: AppRoute): RoutePath {
+  if (route.kind === "about") return "/about";
+  if (route.kind === "import") return "/import";
+  if (route.kind === "profile") return `/u/${encodeURIComponent(route.username)}`;
+  return "/";
+}

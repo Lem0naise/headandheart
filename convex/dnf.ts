@@ -1,6 +1,7 @@
 import { v } from "convex/values";
 import { query, mutation } from "./_generated/server";
 import { getAuthUserId } from "@convex-dev/auth/server";
+import { validateMediaFields } from "./validation";
 import {
   mediaTypeValidator,
   migrateListItems,
@@ -50,6 +51,7 @@ export const addDnfItem = mutation({
   handler: async (ctx, args) => {
     const userId = await getAuthUserId(ctx);
     if (!userId) throw new Error("Not authenticated");
+    validateMediaFields(args);
     return await ctx.db.insert("dnfItems", {
       userId,
       title: args.title,
@@ -95,6 +97,7 @@ export const updateDnfItem = mutation({
     if (!item) throw new Error("Item not found");
     if (item.userId !== userId) throw new Error("Not authorized");
 
+    validateMediaFields(args);
     const updates: Record<string, unknown> = {};
     if (args.title !== undefined) updates.title = args.title;
     if (args.type !== undefined) updates.type = args.type;

@@ -1,6 +1,7 @@
 import { v } from "convex/values";
 import { query, mutation } from "./_generated/server";
 import { getAuthUserId } from "@convex-dev/auth/server";
+import { validateMediaFields } from "./validation";
 import {
   mediaTypeValidator,
   normalizeTags,
@@ -24,6 +25,7 @@ export const addWishlistItem = mutation({
       throw new Error("Not authenticated");
     }
 
+    validateMediaFields(args);
     return await ctx.db.insert("wishlistItems", {
       userId,
       title: args.title,
@@ -91,6 +93,7 @@ export const updateWishlistItem = mutation({
       throw new Error("Not authorized to update this item");
     }
 
+    validateMediaFields(args);
     const updates: Partial<typeof item> = {};
     if (args.title !== undefined) updates.title = args.title;
     if (args.type !== undefined) updates.type = args.type;

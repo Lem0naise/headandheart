@@ -3,6 +3,7 @@ import { query, mutation } from "./_generated/server";
 import { getAuthUserId } from "@convex-dev/auth/server";
 import { ratingSystemValidator } from "./users";
 import { validateRatings } from "./ratingHelpers";
+import { validateMediaFields } from "./validation";
 import {
   mediaTypeValidator,
   migrateListItems,
@@ -28,6 +29,7 @@ export const addCurrentlyItem = mutation({
   handler: async (ctx, args) => {
     const userId = await getAuthUserId(ctx);
     if (!userId) throw new Error("Not authenticated");
+    validateMediaFields(args);
     return await ctx.db.insert("currentlyItems", {
       userId,
       title: args.title,
@@ -91,6 +93,7 @@ export const updateCurrentlyItem = mutation({
     const item = await ctx.db.get("currentlyItems", args.id);
     if (!item) throw new Error("Item not found");
     if (item.userId !== userId) throw new Error("Not authorized");
+    validateMediaFields(args);
     const updates: Record<string, unknown> = {};
     if (args.title !== undefined) updates.title = args.title;
     if (args.type !== undefined) updates.type = args.type;
