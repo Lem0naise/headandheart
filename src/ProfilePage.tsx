@@ -297,6 +297,10 @@ export default function ProfilePage({
   }, [cleanedUsername]);
 
   const savedUsername = settings.username ?? "";
+  const profileLists = useQuery(
+    api.lists.getProfileLists,
+    savedUsername ? { username: savedUsername } : "skip"
+  );
   const isUnchangedUsername = Boolean(cleanedUsername && cleanedUsername === savedUsername);
   const shouldCheckAvailability =
     isEditing && debouncedUsername.length > 0 && debouncedUsername !== savedUsername;
@@ -877,8 +881,8 @@ export default function ProfilePage({
                 </label>
               </div>
               <p className="text-xs opacity-60 mt-1.5">
-                People who can't see your journal only see your name, @username, bio and photo.
-                Anyone can still find you by your exact @username.
+                Anyone with your @username can see your name, bio and photo.
+                Each list has its own visibility setting, even when your journal is private.
               </p>
             </div>
 
@@ -902,6 +906,28 @@ export default function ProfilePage({
           </form>
         )}
       </section>
+
+      {profileLists && profileLists.length > 0 && (
+        <section className="page-sheet almanac-section">
+          <div className="flex items-baseline justify-between gap-3">
+            <h2 className="text-2xl">Lists</h2>
+            {!readOnly && <a className="see-all-activity-btn" href="/?view=lists">Manage lists →</a>}
+          </div>
+          {profileLists.map((list) => (
+            <a key={list._id} className="profile-list-link" href={`/lists/${list._id}`}>
+              <div className="min-w-0">
+                <h3 className="text-xl">{list.name}</h3>
+                {list.description && <p className="line-clamp-2 opacity-75">{list.description}</p>}
+                <p className="text-sm opacity-75 capitalize">
+                  {list.visibility === "friends" ? "Friends only" : list.visibility}
+                  {list.isRanked && " · Ranked"}
+                </p>
+              </div>
+              <span aria-hidden="true">→</span>
+            </a>
+          ))}
+        </section>
+      )}
 
       {locked && (
         <section className="page-sheet almanac-section">

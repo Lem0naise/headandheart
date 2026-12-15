@@ -24,6 +24,12 @@ const profilePrivacyValidator = v.union(
     v.literal("public")
 );
 
+const listVisibilityValidator = v.union(
+    v.literal("private"),
+    v.literal("friends"),
+    v.literal("public")
+);
+
 const colorThemeValidator = v.union(
     v.literal("rose"),
     v.literal("ocean"),
@@ -201,6 +207,7 @@ export default defineSchema({
         name: v.string(),
         description: v.optional(v.string()),
         isRanked: v.boolean(),
+        visibility: v.optional(listVisibilityValidator),
         createdAt: v.number(),
         updatedAt: v.number(),
     }).index("by_user", ["userId"]),

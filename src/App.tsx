@@ -661,6 +661,56 @@ class ViewErrorBoundary extends Component<{ children: ReactNode }, { failed: boo
   }
 }
 
+function SharedListPage({ listId }: { listId: string }) {
+  const list = useQuery(api.lists.getSharedList, { listId });
+  if (list === undefined) return <p className="collection-content" role="status">Loading list…</p>;
+  if (!list) {
+    return (
+      <section className="collection-content page-sheet empty-state">
+        <h1 className="text-3xl mb-2">List unavailable</h1>
+        <p className="margin-note mb-4">This list may have been removed or shared with a different audience.</p>
+        <a className="btn btn-ghost" href="/">Go to Head &amp; Heart</a>
+      </section>
+    );
+  }
+
+  return (
+    <section className="collection-content page-sheet shared-list">
+      {list.username && (
+        <a className="see-all-activity-btn" href={`/u/${encodeURIComponent(list.username)}`}>
+          @{list.username}
+        </a>
+      )}
+      <h1 className="text-3xl my-2">{list.name}</h1>
+      {list.description && <p className="whitespace-pre-line mb-2">{list.description}</p>}
+      <p className="margin-note">
+        {list.visibility === "friends" ? "Friends only" : list.visibility === "public" ? "Public" : "Private"}
+        {list.isRanked && " · Ranked"} · {list.items.length} {list.items.length === 1 ? "title" : "titles"}
+      </p>
+      {list.items.length === 0 && <p className="mt-4">No titles yet.</p>}
+      <ol>
+        {list.items.map((item, index) => {
+          const media = MEDIA_TYPE_MAP.get(item.type);
+          return (
+            <li key={index} className="shared-list-item">
+              {list.isRanked && <span className="text-xl tabular-nums shrink-0 whitespace-nowrap">#{index + 1}</span>}
+              {item.posterUrl ? (
+                <img src={item.posterUrl} alt="" loading="lazy" referrerPolicy="no-referrer" />
+              ) : (
+                <span className="shared-list-placeholder" aria-hidden="true">{media?.icon}</span>
+              )}
+              <div className="min-w-0">
+                <h2 className="text-xl">{item.title}</h2>
+                <p className="opacity-75">{media?.label}{item.creator && ` · ${item.creator}`}</p>
+              </div>
+            </li>
+          );
+        })}
+      </ol>
+    </section>
+  );
+}
+
 function UsernameProfileRoute({
   username,
   backLabel,
@@ -1055,6 +1105,9 @@ export default function App() {
       const handle = route.username.toLowerCase();
       title = `@${handle} — Head & Heart`;
       canonicalPath = `/u/${encodeURIComponent(handle)}`;
+    } else if (route.kind === "list") {
+      title = "List — Head & Heart";
+      canonicalPath = `/lists/${route.listId}`;
     } else if (route.kind === "compare") {
       const handle = route.username.toLowerCase();
       title = `Taste match with @${handle} — Head & Heart`;
@@ -1072,6 +1125,7 @@ export default function App() {
 
     let robots = document.querySelector<HTMLMetaElement>('meta[name="robots"]');
     const hasFilterState =
+      route.kind === "list" ||
       route.kind === "compare" ||
       (route.kind === "home" &&
       Boolean(
@@ -1418,6 +1472,10 @@ export default function App() {
               />
             </Suspense>
           </ViewErrorBoundary>
+        ) : route.kind === "list" ? (
+          <ViewErrorBoundary>
+            <SharedListPage listId={route.listId} />
+          </ViewErrorBoundary>
         ) : route.kind === "compare" ? (
           <ViewErrorBoundary>
             <Suspense fallback={<div className="collection-content"><StatsLoadingSkeleton /></div>}>
@@ -1608,7 +1666,7 @@ export default function App() {
       </main>
 
       {/* Mobile bottom bar sits outside sticky <header> to prevent fixed-positioning glitches */}
-      {hasWorkspaceShell && (route.kind === "home" || route.kind === "profile" || route.kind === "compare") && (
+      {hasWorkspaceShell && (route.kind === "home" || route.kind === "profile" || route.kind === "list" || route.kind === "compare") && (
         <nav className="mobile-bottom-nav md:hidden" aria-label="Primary navigation">
           <button
             className={route.kind === "home" && view === "home" ? "active" : ""}
@@ -3535,6 +3593,7 @@ function MediaDetailModal({
                               {l.name}
                               {l.isRanked && <span className="text-xs opacity-55 ml-1.5">Ranked</span>}
                             </span>
+                            <span className="ml-auto text-xs capitalize">{l.visibility}</span>
                             <input
                               type="checkbox"
                               checked={checked}
@@ -3552,7 +3611,7 @@ function MediaDetailModal({
                     <input
                       type="text"
                       className="input text-xs min-w-0 flex-1 !py-1.5"
-                      placeholder="New list name…"
+                      placeholder="New private list…"
                       value={quickListName}
                       onChange={(e) => setQuickListName(e.target.value)}
                     />

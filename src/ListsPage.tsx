@@ -8,6 +8,7 @@ import {
   type AppMode,
   type HydratedList,
   type HydratedListItem,
+  type ListVisibility,
   type MediaType,
 } from "./types";
 
@@ -227,6 +228,57 @@ function StatusTag({ status }: { status: AppMode }) {
   return <span className={`status-tag status-tag-${status}`}>{statusLabel(status)}</span>;
 }
 
+const LIST_VISIBILITY_LABELS = {
+  private: "Private",
+  friends: "Friends",
+  public: "Public",
+};
+
+function VisibilityBadge({ visibility = "private" }: { visibility?: ListVisibility }) {
+  return (
+    <span className={`list-visibility-badge list-visibility-badge-${visibility}`}>
+      {LIST_VISIBILITY_LABELS[visibility]}
+    </span>
+  );
+}
+
+function VisibilityField({
+  value,
+  onChange,
+}: {
+  value: ListVisibility;
+  onChange: (value: ListVisibility) => void;
+}) {
+  return (
+    <div>
+      <label htmlFor="list-visibility" className="block text-sm mb-1">Visibility</label>
+      <select
+        id="list-visibility"
+        aria-describedby="list-visibility-note"
+        className="select w-full"
+        value={value}
+        onChange={(e) => onChange(e.target.value as ListVisibility)}
+      >
+        {Object.entries(LIST_VISIBILITY_LABELS).map(([key, label]) => (
+          <option key={key} value={key}>{label}</option>
+        ))}
+      </select>
+      <p id="list-visibility-note" className="list-visibility-note">
+        {value === "private"
+          ? "Only you can see this list."
+          : value === "friends"
+            ? "Your friends can see this list on your profile, even if your journal is private."
+            : "Anyone can see this list on your profile or via its link, even without an account."}
+        {value !== "private" && " The list includes its description and titles. Notes and ratings stay private here."}
+      </p>
+    </div>
+  );
+}
+
+function shareLinkUrl(listId: string): string {
+  return `${window.location.origin}/lists/${listId}`;
+}
+
 export default function ListsPage({
   onBack,
   onToast,
@@ -252,6 +304,7 @@ export default function ListsPage({
   const [newName, setNewName] = useState("");
   const [newDescription, setNewDescription] = useState("");
   const [newIsRanked, setNewIsRanked] = useState(false);
+  const [newVisibility, setNewVisibility] = useState<ListVisibility>("private");
   const [createError, setCreateError] = useState<string | null>(null);
   const [savingCreate, setSavingCreate] = useState(false);
 
@@ -260,6 +313,7 @@ export default function ListsPage({
   const [editName, setEditName] = useState("");
   const [editDescription, setEditDescription] = useState("");
   const [editIsRanked, setEditIsRanked] = useState(false);
+  const [editVisibility, setEditVisibility] = useState<ListVisibility>("private");
   const [editError, setEditError] = useState<string | null>(null);
   const [savingEdit, setSavingEdit] = useState(false);
   const [confirmingDelete, setConfirmingDelete] = useState(false);
@@ -271,6 +325,10 @@ export default function ListsPage({
   const [savingNote, setSavingNote] = useState(false);
   const [reordering, setReordering] = useState(false);
   const [removingItemId, setRemovingItemId] = useState<string | null>(null);
+  const [copyFeedback, setCopyFeedback] = useState<{
+    id: string;
+    state: "copying" | "copied" | "error";
+  } | null>(null);
 
   const selectedList = useMemo(
     () => (selectedListId ? lists.find((l) => l._id === selectedListId) ?? null : null),
@@ -298,6 +356,7 @@ export default function ListsPage({
     setNewName("");
     setNewDescription("");
     setNewIsRanked(false);
+    setNewVisibility("private");
     setCreateError(null);
     setCreating(true);
   };
@@ -316,11 +375,13 @@ export default function ListsPage({
         name: trimmed,
         description: newDescription.trim() || undefined,
         isRanked: newIsRanked,
+        visibility: newVisibility,
       });
       setCreating(false);
       setNewName("");
       setNewDescription("");
       setNewIsRanked(false);
+      setNewVisibility("private");
       onToast(`Created "${trimmed}".`);
     } catch (err) {
       console.error("Failed to create list:", err);
@@ -340,6 +401,7 @@ export default function ListsPage({
     setEditName(list.name);
     setEditDescription(list.description ?? "");
     setEditIsRanked(list.isRanked);
+    setEditVisibility(list.visibility ?? "private");
     setEditError(null);
     setConfirmingDelete(false);
     setEditingList(true);
@@ -360,6 +422,7 @@ export default function ListsPage({
         name: trimmed,
         description: editDescription.trim(),
         isRanked: editIsRanked,
+        visibility: editVisibility,
       });
       setEditingList(false);
       setConfirmingDelete(false);
@@ -384,6 +447,23 @@ export default function ListsPage({
       setEditError(errorMessage(err, "Could not delete list."));
     } finally {
       setDeletingList(false);
+    }
+  };
+
+  const copyShareLink = async (list: HydratedList) => {
+    const url = shareLinkUrl(list._id);
+    setCopyFeedback({ id: list._id, state: "copying" });
+    try {
+      await navigator.clipboard.writeText(url);
+      setCopyFeedback({ id: list._id, state: "copied" });
+      onToast("Share link copied to clipboard.");
+      window.setTimeout(() => {
+        setCopyFeedback((cur) => (cur?.id === list._id ? null : cur));
+      }, 2000);
+    } catch (err) {
+      console.error("Failed to copy share link:", err);
+      setCopyFeedback({ id: list._id, state: "error" });
+      onToast("Select the link to copy it manually.");
     }
   };
 
@@ -464,18 +544,51 @@ export default function ListsPage({
             >
               ← All lists
             </button>
-            <button
-              type="button"
-              onClick={() => toggleEditList(selectedList)}
-              className={`btn btn-sm ${editingList ? "btn-primary" : "btn-ghost"}`}
-            >
-              {editingList ? "Close edit" : "Edit list"}
-            </button>
+            <div className="flex items-center gap-2">
+              {selectedList.visibility === "public" && (
+                <button
+                  type="button"
+                  onClick={() => void copyShareLink(selectedList)}
+                  disabled={
+                    copyFeedback?.id === selectedList._id &&
+                    copyFeedback.state === "copying"
+                  }
+                  className="btn btn-ghost btn-sm"
+                  title={shareLinkUrl(selectedList._id)}
+                >
+                  {copyFeedback?.id === selectedList._id &&
+                  copyFeedback.state === "copied"
+                    ? "Copied!"
+                    : copyFeedback?.id === selectedList._id &&
+                        copyFeedback.state === "error"
+                      ? "Copy failed"
+                      : "Copy link"}
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={() => toggleEditList(selectedList)}
+                className={`btn btn-sm ${editingList ? "btn-primary" : "btn-ghost"}`}
+              >
+                {editingList ? "Close edit" : "Edit list"}
+              </button>
+            </div>
           </div>
 
+          {selectedList.visibility === "public" && copyFeedback?.id === selectedList._id &&
+            copyFeedback.state === "error" && (
+              <input
+                className="input mb-3"
+                aria-label="Public list URL"
+                readOnly
+                value={shareLinkUrl(selectedList._id)}
+                onFocus={(event) => event.currentTarget.select()}
+              />
+            )}
           <div className="flex flex-wrap items-center gap-2.5">
             <h1 className="text-3xl sm:text-4xl break-words">{selectedList.name}</h1>
             {selectedList.isRanked && <RankedBadge />}
+            <VisibilityBadge visibility={selectedList.visibility} />
           </div>
 
           <div className="flex flex-wrap items-center gap-2 mt-1.5 text-sm opacity-75">
@@ -551,6 +664,8 @@ export default function ListsPage({
                 />
                 <span>Ranked list (#1, #2, #3…)</span>
               </label>
+
+              <VisibilityField value={editVisibility} onChange={setEditVisibility} />
 
               {editError && <div className="error-banner">{editError}</div>}
 
@@ -638,7 +753,7 @@ export default function ListsPage({
                       border: "1px solid var(--app-border)",
                     }}
                   >
-                    <div className="flex items-start gap-3">
+                    <div className="flex flex-wrap items-start gap-3">
                       {selectedList.isRanked && (
                         <span
                           className="shrink-0 w-8 pt-1 text-center text-lg leading-none"
@@ -733,7 +848,7 @@ export default function ListsPage({
                         </div>
                       </button>
 
-                      <div className="flex items-center gap-1 shrink-0">
+                      <div className="flex items-center gap-1 shrink-0 max-sm:w-full max-sm:justify-end">
                         <button
                           type="button"
                           className="btn btn-ghost btn-sm"
@@ -877,10 +992,6 @@ export default function ListsPage({
           </div>
         </div>
 
-        <p className="margin-note mt-2">
-          Group movies, books, shows, and games into curated collections or ranked shelves.
-        </p>
-
         {creating && (
           <form
             onSubmit={(e) => void handleCreateList(e)}
@@ -927,6 +1038,8 @@ export default function ListsPage({
               />
               <span>Ranked list (#1, #2, #3…)</span>
             </label>
+
+            <VisibilityField value={newVisibility} onChange={setNewVisibility} />
 
             {createError && <div className="error-banner">{createError}</div>}
 
@@ -996,7 +1109,10 @@ export default function ListsPage({
                 <div className="flex flex-col gap-1 min-w-0 w-full">
                   <div className="flex items-center justify-between gap-2">
                     <h2 className="text-2xl truncate">{list.name}</h2>
-                    {list.isRanked && <RankedBadge />}
+                    <div className="flex items-center gap-1.5 shrink-0">
+                      {list.isRanked && <RankedBadge />}
+                      <VisibilityBadge visibility={list.visibility} />
+                    </div>
                   </div>
 
                   <div className="text-sm opacity-75">

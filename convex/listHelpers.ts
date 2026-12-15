@@ -18,6 +18,14 @@ export const itemStatusValidator = v.union(
   v.literal("dnf")
 );
 
+export const listVisibilityValidator = v.union(
+  v.literal("private"),
+  v.literal("friends"),
+  v.literal("public")
+);
+
+export type ListVisibility = "private" | "friends" | "public";
+
 export const relogValidator = v.object({
   id: v.string(),
   date: v.number(),
@@ -29,6 +37,25 @@ export const relogValidator = v.object({
 });
 
 export type ItemStatus = "library" | "currently" | "wishlist" | "dnf";
+
+/**
+ * Pure visibility gate for a custom list. `undefined` (legacy lists) is treated
+ * as the most restrictive `"private"` default.
+ * - The owner always sees the list.
+ * - `"public"` is visible to everyone (including signed-out visitors).
+ * - `"friends"` is visible only to accepted friends.
+ * - `"private"` (or absent) is visible only to the owner.
+ */
+export function canViewList(
+  visibility: ListVisibility | undefined,
+  isOwner: boolean,
+  isFriend: boolean
+): boolean {
+  if (isOwner) return true;
+  if (visibility === "public") return true;
+  if (visibility === "friends") return isFriend;
+  return false;
+}
 
 /** Normalizes, deduplicates, and caps tags (max 10, max 32 chars each). */
 export function normalizeTags(raw?: string[]): string[] | undefined {

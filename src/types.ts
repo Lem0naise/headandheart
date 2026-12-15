@@ -2,7 +2,7 @@ import type { Id } from "../convex/_generated/dataModel";
 
 export type MediaType = "movie" | "book" | "tvshow" | "videogame" | "boardgame";
 
-export type RoutePath = "/" | "/about" | "/import" | `/u/${string}` | `/compare/${string}`;
+export type RoutePath = "/" | "/about" | "/import" | `/u/${string}` | `/compare/${string}` | `/lists/${string}`;
 
 export type RatingSystem = "head_heart" | "stars_5" | "thumbs" | "none";
 
@@ -215,7 +215,10 @@ export interface HydratedListItem {
   ratingSystem?: RatingSystem;
 }
 
+export type ListVisibility = "private" | "friends" | "public";
+
 export interface HydratedList {
+  visibility?: ListVisibility;
   _id: Id<"lists">;
   name: string;
   description?: string;
