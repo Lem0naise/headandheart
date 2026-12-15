@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useAction, useMutation } from "convex/react";
 import { ConvexError } from "convex/values";
 import { api } from "../convex/_generated/api";
@@ -723,6 +723,29 @@ export function ContributionGraph({ entries, year }: { entries: MediaEntry[]; ye
         return 4;
     };
 
+    const graphRef = useRef<HTMLDivElement | null>(null);
+    const [hoveredCell, setHoveredCell] = useState<{
+        dateLabel: string;
+        count: number;
+        left: number;
+        top: number;
+    } | null>(null);
+
+    const showTooltip = (
+        el: HTMLSpanElement,
+        dateLabel: string,
+        count: number
+    ) => {
+        const graphEl = graphRef.current;
+        if (!graphEl) return;
+        const graphRect = graphEl.getBoundingClientRect();
+        const cellRect = el.getBoundingClientRect();
+        const rawLeft = cellRect.left - graphRect.left + cellRect.width / 2;
+        const clampedLeft = Math.max(72, Math.min(graphRect.width - 72, rawLeft));
+        const top = cellRect.top - graphRect.top - 8;
+        setHoveredCell({ dateLabel, count, left: clampedLeft, top });
+    };
+
     const summaryText =
         year !== undefined
             ? `${totalInYear} logged in ${year}`
@@ -742,9 +765,25 @@ export function ContributionGraph({ entries, year }: { entries: MediaEntry[]; ye
             </div>
 
             <div className="contrib-scroll">
-                <div className="contrib-graph">
+                <div
+                    className="contrib-graph"
+                    ref={graphRef}
+                    onMouseLeave={() => setHoveredCell(null)}
+                >
+                    {hoveredCell && (
+                        <div
+                            className="contrib-tooltip"
+                            role="tooltip"
+                            style={{ left: `${hoveredCell.left}px`, top: `${hoveredCell.top}px` }}
+                        >
+                            <strong>
+                                {hoveredCell.count} {hoveredCell.count === 1 ? "item" : "items"} logged
+                            </strong>
+                            <span className="contrib-tooltip-date">{hoveredCell.dateLabel}</span>
+                        </div>
+                    )}
+
                     <div className="contrib-months" aria-hidden="true">
-                        <span className="contrib-day-spacer" />
                         <div className="contrib-months-track" style={{ gridTemplateColumns: `repeat(${weeks.length}, minmax(0, 1fr))` }}>
                             {weeks.map((_, colIdx) => {
                                 const m = monthLabels.find((item) => item.colIndex === colIdx);
@@ -758,15 +797,6 @@ export function ContributionGraph({ entries, year }: { entries: MediaEntry[]; ye
                     </div>
 
                     <div className="contrib-body">
-                        <div className="contrib-days" aria-hidden="true">
-                            <span></span>
-                            <span>Mon</span>
-                            <span></span>
-                            <span>Wed</span>
-                            <span></span>
-                            <span>Fri</span>
-                            <span></span>
-                        </div>
                         <div className="contrib-grid" style={{ gridTemplateColumns: `repeat(${weeks.length}, minmax(0, 1fr))` }}>
                             {weeks.map((col, wIdx) => (
                                 <div className="contrib-col" key={wIdx}>
@@ -777,15 +807,26 @@ export function ContributionGraph({ entries, year }: { entries: MediaEntry[]; ye
                                             day: "numeric",
                                             year: "numeric",
                                         });
-                                        const title = cell.isFuture
-                                            ? ""
-                                            : `${cell.count === 0 ? "No entries" : `${cell.count} ${cell.count === 1 ? "entry" : "entries"}`} on ${dateLabel}`;
+                                        const ariaLabel = cell.isFuture
+                                            ? undefined
+                                            : `${cell.count} ${cell.count === 1 ? "item" : "items"} logged on ${dateLabel}`;
                                         return (
                                             <span
                                                 key={cell.key}
                                                 className={`contrib-cell ${level === -1 ? "contrib-future" : `contrib-level-${level}`}`}
-                                                title={title}
-                                                aria-label={title}
+                                                aria-label={ariaLabel}
+                                                tabIndex={cell.isFuture ? undefined : 0}
+                                                onMouseEnter={
+                                                    cell.isFuture
+                                                        ? undefined
+                                                        : (e) => showTooltip(e.currentTarget, dateLabel, cell.count)
+                                                }
+                                                onFocus={
+                                                    cell.isFuture
+                                                        ? undefined
+                                                        : (e) => showTooltip(e.currentTarget, dateLabel, cell.count)
+                                                }
+                                                onBlur={cell.isFuture ? undefined : () => setHoveredCell(null)}
                                             />
                                         );
                                     })}
