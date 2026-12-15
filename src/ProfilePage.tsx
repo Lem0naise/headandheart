@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { useMutation, useQuery } from "convex/react";
 import { ConvexError } from "convex/values";
 import { useModalDialog } from "./modalA11y";
+import { mediaPageUrl } from "./urlState";
 import { api } from "../convex/_generated/api";
 import { handleTabListKeyDown } from "./filterNav";
 import type { Id } from "../convex/_generated/dataModel";
@@ -228,7 +229,7 @@ function ProfileEntryModal({
                 {actions}
                 {entry.catalogId && (
                   <a
-                    href={`/media/${entry.catalogId}`}
+                    href={mediaPageUrl(entry.catalogId)}
                     className="text-sm font-medium"
                     style={{ color: "var(--color-accent)" }}
                   >

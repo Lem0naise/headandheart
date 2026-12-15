@@ -61,6 +61,7 @@ import type {
   ParseResult,
 } from "./importers";
 import {
+  mediaPageUrl,
   parseHomeState,
   parseRoutePath,
   serializeHomeState,
@@ -705,7 +706,7 @@ function FindTitlePage({ item }: { item: Recommendation }) {
     const id = result.catalogId ?? (result.providerId
       ? await resolve({ type: result.type, providerId: result.providerId }).catch(() => null)
       : null);
-    if (id) window.location.assign(`/media/${id}`);
+    if (id) window.location.assign(mediaPageUrl(id));
     else { setFailed(true); setBusy(false); }
   };
   if (busy) return <span role="status">Opening title…</span>;
@@ -936,6 +937,32 @@ function MediaPage({ id, workspace, onToast }: {
     }
   };
   const source = providerName(page.type);
+  const fromParam = new URLSearchParams(window.location.search).get("from");
+  const safeFrom = fromParam && fromParam.startsWith("/") && !fromParam.startsWith("//") && !fromParam.startsWith("/media/")
+    ? fromParam
+    : null;
+  const backLabel = safeFrom?.startsWith("/lists/")
+    ? "← Back to list"
+    : safeFrom?.startsWith("/u/") || safeFrom?.startsWith("/compare/")
+    ? "← Back to profile"
+    : safeFrom?.startsWith("/?view=lists")
+    ? "← Back to lists"
+    : "← Back";
+  const goBack = () => {
+    if (safeFrom) {
+      window.location.assign(safeFrom);
+      return;
+    }
+    try {
+      if (document.referrer && new URL(document.referrer).origin === window.location.origin && window.history.length > 1) {
+        window.history.back();
+        return;
+      }
+    } catch {
+      /* fall through to home */
+    }
+    window.location.assign("/");
+  };
   const sourceUrl = page.type === "book" ? `https://openlibrary.org/works/${page.providerId}`
     : page.type === "movie" || page.type === "tvshow"
       ? `https://www.themoviedb.org/${page.type === "movie" ? "movie" : "tv"}/${page.providerId}`
@@ -943,8 +970,8 @@ function MediaPage({ id, workspace, onToast }: {
   const media = MEDIA_TYPE_MAP.get(page.type);
   return (
     <article className="collection-content page-sheet catalog-page">
-      <button type="button" className="btn btn-ghost btn-sm catalog-back-btn" onClick={() => window.history.back()}>
-        ← Back
+      <button type="button" className="btn btn-ghost btn-sm catalog-back-btn" onClick={goBack}>
+        {backLabel}
       </button>
       <div className="catalog-hero">
         {page.posterUrl ? <img src={page.posterUrl} alt="" referrerPolicy="no-referrer" />
@@ -1238,7 +1265,7 @@ function SharedListPage({ listId, workspace, onToast }: {
               {list.isRanked && <span className="text-xl tabular-nums shrink-0 whitespace-nowrap">#{index + 1}</span>}
               <div className="shared-pick">
                 {item.catalogId ? (
-                  <a className="shared-title" href={`/media/${item.catalogId}`}>{content}</a>
+                  <a className="shared-title" href={mediaPageUrl(item.catalogId)}>{content}</a>
                 ) : (
                   <button className="shared-title" type="button" aria-expanded={preview === item.membershipId}
                     onClick={() => setPreview(preview === item.membershipId ? null : item.membershipId)}>
@@ -4321,12 +4348,12 @@ function MediaDetailModal({
           )}
 
           {item.catalogId && (
-            <a className="catalog-link" href={`/media/${item.catalogId}`}>View title page →</a>
+            <a className="catalog-link" href={mediaPageUrl(item.catalogId)}>View title page →</a>
           )}
           {normalizedScore !== null && (loadingGlobal || globalRating?.rating != null) && (
             <div className="entry-expanded-meta">
               {globalRating?.rating != null ? (
-                <a className="world-compare" href={item.catalogId ? `/media/${item.catalogId}` : undefined}>
+                <a className="world-compare" href={item.catalogId ? mediaPageUrl(item.catalogId) : undefined}>
                   <span className="opacity-65">{globalRating.source}:</span>
                   <strong>{globalRating.rating}/5</strong>
                   {globalRating.votes != null && (
@@ -4959,10 +4986,8 @@ function MediaSearchAutocomplete({
                 {result.catalogId && (
                   <a
                     className="catalog-link p-2"
-                    target="_blank"
-                    rel="noreferrer"
-                    aria-label={`Open ${result.title} in a new tab`}
-                    href={`/media/${result.catalogId}`}
+                    aria-label={`Open ${result.title} title page`}
+                    href={mediaPageUrl(result.catalogId)}
                     onClick={() => setOpen(false)}
                   >
                     View ↗
@@ -5763,7 +5788,7 @@ function MediaModal({
             {loadingCreator && <span role="status">Fetching title details… <button type="button" className="btn btn-ghost btn-sm" onClick={clearPick}>Cancel</button></span>}
             {catalogId && (
               <div className="flex gap-3 items-center">
-                <a className="catalog-link" href={`/media/${catalogId}`} target="_blank" rel="noreferrer">View title page ↗</a>
+                <a className="catalog-link" href={mediaPageUrl(catalogId)}>View title page →</a>
                 <button type="button" className="btn btn-ghost btn-sm" onClick={clearPick}>Unlink</button>
               </div>
             )}

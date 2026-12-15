@@ -240,3 +240,15 @@ export function serializeCompareUrl(username: string, slide = 0): string {
   const base = `/compare/${encodeURIComponent(username)}`;
   return slide > 0 ? `${base}?slide=${slide}` : base;
 }
+
+
+/** Builds a same-tab title-page URL that remembers the current app location for Back. */
+export function mediaPageUrl(id: string, from?: string): string {
+  const source =
+    from ??
+    (typeof window !== "undefined"
+      ? `${window.location.pathname}${window.location.search}${window.location.hash}`
+      : "");
+  if (!source || source.startsWith("/media/")) return `/media/${id}`;
+  return `/media/${id}?from=${encodeURIComponent(source)}`;
+}
