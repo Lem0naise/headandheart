@@ -46,3 +46,9 @@ Keep this PR independent of infrastructure changes. Measure provider calls versu
 ## Before opening the PR
 
 Run npm test, npm run lint and npm run build. Attach matching before/after phone screenshots for the seven references plus Settings, and a short recording of a cold Friends switch. Check keyboard navigation, visible focus, 200% text, touch targets and horizontal overflow outside intended scrolling rows. Verify journal mutations, profile permissions and settings persistence with test data.
+
+## Review captures
+
+[Compare the mobile layouts](mobile-review/comparison.webp). Each pair shows the previous layout on the left and this branch on the right. The rows cover Journal and details, both profile views, then Wrapped and Settings.
+
+[Watch the Friends switch](mobile-review/friends.gif) with a simulated 550 ms delay loading the Friends module. The animation uses selected frames from the Chromium recording. All captures use synthetic journal data, placeholder artwork and mocked Convex responses.
