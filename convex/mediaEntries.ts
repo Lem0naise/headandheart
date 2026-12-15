@@ -1,5 +1,6 @@
 import { v } from "convex/values";
 import { query, mutation } from "./_generated/server";
+import type { Id } from "./_generated/dataModel";
 import { getAuthUserId } from "@convex-dev/auth/server";
 import { ratingSystemValidator } from "./users";
 import {
@@ -8,11 +9,14 @@ import {
 } from "./ratingHelpers";
 import { validateMediaFields } from "./validation";
 import {
+    catalogIdValidator,
     itemStatusValidator,
     mediaTypeValidator,
     migrateListItems,
     normalizeTags,
+    nullableCatalogIdValidator,
     removeListItemsForItem,
+    validateCatalogRef,
 } from "./listHelpers";
 
 // Single-roundtrip workspace query for journal entries.
@@ -56,6 +60,7 @@ export const addMediaEntry = mutation({
         posterUrl: v.optional(v.string()),
         isFavorite: v.optional(v.boolean()),
         tags: v.optional(v.array(v.string())),
+        catalogId: v.optional(catalogIdValidator),
     },
     handler: async (ctx, args) => {
         const userId = await getAuthUserId(ctx);
@@ -65,6 +70,8 @@ export const addMediaEntry = mutation({
 
         validateRatings(args);
         validateMediaFields(args);
+
+        const catalogId = await validateCatalogRef(ctx, args.catalogId, args.type);
 
         const id = await ctx.db.insert("mediaEntries", {
             userId,
@@ -80,6 +87,7 @@ export const addMediaEntry = mutation({
             posterUrl: args.posterUrl,
             isFavorite: args.isFavorite === true ? true : undefined,
             tags: normalizeTags(args.tags),
+            catalogId,
         });
 
         return id;
@@ -156,6 +164,7 @@ export const updateMediaEntry = mutation({
         posterUrl: v.optional(v.string()),
         isFavorite: v.optional(v.boolean()),
         tags: v.optional(v.array(v.string())),
+        catalogId: nullableCatalogIdValidator,
     },
     handler: async (ctx, args) => {
         const userId = await getAuthUserId(ctx);
@@ -204,6 +213,16 @@ export const updateMediaEntry = mutation({
         if (args.posterUrl !== undefined) updates.posterUrl = args.posterUrl;
         if (args.isFavorite !== undefined) updates.isFavorite = args.isFavorite ? true : undefined;
         if (args.tags !== undefined) updates.tags = normalizeTags(args.tags);
+
+        if (args.catalogId !== undefined) {
+            // Explicit set (id) or clear (null), validated against the effective type.
+            const effectiveType = args.type ?? entry.type;
+            updates.catalogId = await validateCatalogRef(ctx, args.catalogId, effectiveType);
+        } else if (args.type !== undefined && args.type !== entry.type) {
+            // Media type changed without an explicit catalog reference: the old
+            // link is now stale, so clear it.
+            updates.catalogId = undefined;
+        }
 
         await ctx.db.patch("mediaEntries", args.id, updates);
     },
@@ -389,6 +408,7 @@ export const moveItemStatus = mutation({
         currentSeason: v.optional(v.number()),
         currentEpisode: v.optional(v.number()),
         tags: v.optional(v.array(v.string())),
+        catalogId: nullableCatalogIdValidator,
     },
     handler: async (ctx, args) => {
         const userId = await getAuthUserId(ctx);
@@ -396,10 +416,18 @@ export const moveItemStatus = mutation({
         if (args.fromStatus === args.toStatus) throw new Error("Source and destination status must differ");
         validateMediaFields(args);
 
+        // Resolve an explicit catalog reference before mutating anything, so a
+        // bad id never deletes the source item first.
+        const explicitCatalogId =
+            args.catalogId !== undefined
+                ? await validateCatalogRef(ctx, args.catalogId, args.type)
+                : undefined;
+
         // Verify ownership, capture lifecycle timestamps, and delete source record
         let preservedWishlistedAt: number | undefined;
         let preservedStartedAt: number | undefined;
         let preservedTags: string[] | undefined;
+        let preservedCatalogId: Id<"catalog"> | undefined;
         let oldItemId: string;
 
         if (args.fromStatus === "library") {
@@ -409,6 +437,7 @@ export const moveItemStatus = mutation({
             preservedWishlistedAt = existing.wishlistedAt;
             preservedStartedAt = existing.startedAt;
             preservedTags = existing.tags;
+            preservedCatalogId = existing.type === args.type ? existing.catalogId : undefined;
             oldItemId = args.libraryId;
             await ctx.db.delete("mediaEntries", args.libraryId);
         } else if (args.fromStatus === "currently") {
@@ -418,6 +447,7 @@ export const moveItemStatus = mutation({
             preservedWishlistedAt = existing.wishlistedAt;
             preservedStartedAt = existing.dateStarted;
             preservedTags = existing.tags;
+            preservedCatalogId = existing.type === args.type ? existing.catalogId : undefined;
             oldItemId = args.currentlyId;
             await ctx.db.delete("currentlyItems", args.currentlyId);
         } else if (args.fromStatus === "wishlist") {
@@ -427,6 +457,7 @@ export const moveItemStatus = mutation({
             preservedWishlistedAt = existing.dateAdded;
             preservedStartedAt = existing.startedAt;
             preservedTags = existing.tags;
+            preservedCatalogId = existing.type === args.type ? existing.catalogId : undefined;
             oldItemId = args.wishlistId;
             await ctx.db.delete("wishlistItems", args.wishlistId);
         } else {
@@ -436,11 +467,13 @@ export const moveItemStatus = mutation({
             preservedWishlistedAt = existing.wishlistedAt;
             preservedStartedAt = existing.startedAt;
             preservedTags = existing.tags;
+            preservedCatalogId = existing.type === args.type ? existing.catalogId : undefined;
             oldItemId = args.dnfId;
             await ctx.db.delete("dnfItems", args.dnfId);
         }
 
         const nextTags = args.tags !== undefined ? normalizeTags(args.tags) : preservedTags;
+        const nextCatalogId = args.catalogId !== undefined ? explicitCatalogId : preservedCatalogId;
         let newItemId: string;
 
         // Insert destination record
@@ -462,6 +495,7 @@ export const moveItemStatus = mutation({
                 ratingSystem: args.ratingSystem,
                 isFavorite: args.isFavorite === true ? true : undefined,
                 tags: nextTags,
+                catalogId: nextCatalogId,
             });
         } else if (args.toStatus === "currently") {
             newItemId = await ctx.db.insert("currentlyItems", {
@@ -479,6 +513,7 @@ export const moveItemStatus = mutation({
                 currentSeason: args.currentSeason,
                 currentEpisode: args.currentEpisode,
                 tags: nextTags,
+                catalogId: nextCatalogId,
             });
         } else if (args.toStatus === "wishlist") {
             newItemId = await ctx.db.insert("wishlistItems", {
@@ -491,6 +526,7 @@ export const moveItemStatus = mutation({
                 notes: args.notes,
                 posterUrl: args.posterUrl,
                 tags: nextTags,
+                catalogId: nextCatalogId,
             });
         } else {
             newItemId = await ctx.db.insert("dnfItems", {
@@ -510,6 +546,7 @@ export const moveItemStatus = mutation({
                 reason: args.reason?.trim() || undefined,
                 posterUrl: args.posterUrl,
                 tags: nextTags,
+                catalogId: nextCatalogId,
             });
         }
 

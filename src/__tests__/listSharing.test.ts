@@ -92,8 +92,10 @@ void test("shared rankings include only the owner's display metadata across all 
     }
   });
   const result = await t.query(api.lists.getSharedList, { listId });
+  assert.ok(result);
+  assert.equal(new Set(result.items.map(row => row.membershipId)).size, 4);
   assert.deepEqual(result, {
     _id: listId, name: "Ranked", username: "alex", visibility: "public", isRanked: true,
-    items: ["D", "C", "B", "A"].map(title => ({ title, type: "book" })),
+    items: ["D", "C", "B", "A"].map((title, i) => ({ title, type: "book", membershipId: result.items[i].membershipId })),
   });
 });

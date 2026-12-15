@@ -1,4 +1,5 @@
 import { strFromU8, unzipSync } from "fflate";
+import type { Id } from "../convex/_generated/dataModel";
 import { normalizeTag, type MediaType, type RatingSystem, type RelogEntry } from "./types";
 
 export type ImportSourceId =
@@ -14,6 +15,7 @@ export type ImportSourceId =
 export type ImportedRow =
   | {
       status: "library";
+      catalogId?: Id<"catalog">;
       title: string;
       type: MediaType;
       date: number;
@@ -32,6 +34,7 @@ export type ImportedRow =
     }
   | {
       status: "wishlist";
+      catalogId?: Id<"catalog">;
       title: string;
       type: MediaType;
       date: number;
@@ -43,6 +46,7 @@ export type ImportedRow =
     }
   | {
       status: "currently";
+      catalogId?: Id<"catalog">;
       title: string;
       type: MediaType;
       date: number;
@@ -59,6 +63,7 @@ export type ImportedRow =
     }
   | {
       status: "dnf";
+      catalogId?: Id<"catalog">;
       title: string;
       type: MediaType;
       date: number;
@@ -419,6 +424,7 @@ function parseCanonicalTable(table: CsvTable): ParseResult {
     const date = parseFlexibleDate(table.col(row, "date")) ?? Date.now();
     const wishlistedAt = parseFlexibleDate(table.col(row, "wishlistedAt"));
     const startedAt = parseFlexibleDate(table.col(row, "startedAt"));
+    const catalogId = table.col(row, "catalogId") || undefined;
     const common = {
       title,
       type,
@@ -427,6 +433,7 @@ function parseCanonicalTable(table: CsvTable): ParseResult {
       notes: table.col(row, "notes") || undefined,
       posterUrl: table.col(row, "posterUrl") || undefined,
       tags: parseTagList(table.col(row, "tags")),
+      catalogId: catalogId as Id<"catalog"> | undefined,
     };
 
     if (status === "library") {

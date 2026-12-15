@@ -2,6 +2,7 @@
 
 import {
   useConvexAuth,
+  useConvex,
   useMutation,
   useQuery,
   useAction,
@@ -661,8 +662,204 @@ class ViewErrorBoundary extends Component<{ children: ReactNode }, { failed: boo
   }
 }
 
-function SharedListPage({ listId }: { listId: string }) {
+type Recommendation = {
+  title: string;
+  type: MediaType;
+  creator?: string;
+  posterUrl?: string;
+  catalogId?: Id<"catalog">;
+  membershipId?: string;
+};
+
+function journalUrl(status: AppMode, id: string) {
+  return `/?item=${status}:${encodeURIComponent(id)}${status === "dnf" ? "&status=dnf" : ""}`;
+}
+
+function FindTitlePage({ item }: { item: Recommendation }) {
+  const { isAuthenticated } = useConvexAuth();
+  const resolve = useAction(api.lookup.resolveCatalog);
+  const [query, setQuery] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [failed, setFailed] = useState(false);
+  if (!isAuthenticated) return null;
+  if (query === null) return (
+    <button type="button" className="btn btn-secondary btn-sm" onClick={() => setQuery(item.title)}>
+      Find title page
+    </button>
+  );
+  const openTitle = async (result: SearchPickResult) => {
+    setBusy(true);
+    const id = result.catalogId ?? (result.providerId
+      ? await resolve({ type: result.type, providerId: result.providerId }).catch(() => null)
+      : null);
+    if (id) window.location.assign(`/media/${id}`);
+    else { setFailed(true); setBusy(false); }
+  };
+  if (busy) return <span role="status">Opening title…</span>;
+  return (
+    <>
+      <MediaSearchAutocomplete value={query} type={item.type} onChange={setQuery}
+        onPick={result => void openTitle(result)}
+      />
+      {failed && <p role="status">Couldn’t open that title. Try another match.</p>}
+    </>
+  );
+}
+
+function WishlistAction({ item, listId, workspace }: {
+  item: Recommendation;
+  listId?: string;
+  workspace?: WorkspaceData | null;
+}) {
+  const { isAuthenticated, isLoading } = useConvexAuth();
+  const save = useMutation(api.lists.saveRecommendation);
+  const [busy, setBusy] = useState(false);
+  const [message, setMessage] = useState("");
+  const [possible, setPossible] = useState(false);
+  const [saved, setSaved] = useState<{status: AppMode; id: string} | null>(null);
+  const match = findExistingMediaMatch(workspace, item.title, item.type, "wishlist", item.catalogId);
+  const exact = match && item.catalogId && match.catalogId === item.catalogId ? match : null;
+  const current = exact ? { status: exact.status, id: exact._id } : saved;
+  if (isLoading) return <span role="status">Loading…</span>;
+  if (!isAuthenticated) {
+    const path = window.location.pathname + (item.membershipId ? `#pick-${item.membershipId}` : "");
+    return <a className="btn btn-ghost btn-sm" href={`/?returnTo=${encodeURIComponent(path)}#auth-card`}>Sign in to save</a>;
+  }
+  if (current) {
+    return (
+      <a href={journalUrl(current.status, current.id)} className="btn btn-ghost btn-sm">
+        {current.status === "wishlist" ? "In Wishlist ✓" : `View · ${statusLabel(current.status)}`}
+      </a>
+    );
+  }
+  const add = async (allowSeparate = false) => {
+    if (busy) return;
+    setBusy(true);
+    setMessage("");
+    try {
+      const result = await save(listId
+        ? { listId, membershipId: item.membershipId, expectedTitle: item.title, allowSeparate }
+        : { catalogId: item.catalogId, allowSeparate });
+      if (result.status === "ambiguous") {
+        setPossible(true);
+      } else {
+        setSaved({ status: result.status === "added" ? "wishlist" : result.status, id: result.id });
+      }
+    } catch {
+      setMessage("Couldn’t save this title. Check your connection or reopen the list.");
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <div className="recommendation-actions">
+      {possible && (
+        <p className="text-sm">
+          Possible match in your journal.{" "}
+          {match && <a className="underline" href={journalUrl(match.status, match._id)}>View entry</a>}
+        </p>
+      )}
+      <button type="button" className="btn btn-primary btn-sm" disabled={busy}
+        aria-label={possible ? `Save ${item.title} separately` : `Add ${item.title} to Wishlist`}
+        onClick={() => void add(possible)}>
+        {busy ? "Saving…" : possible ? "Save separately" : "+ Wishlist"}
+      </button>
+      {message && <p role="alert" className="text-sm">{message}</p>}
+    </div>
+  );
+}
+
+function useCatalogPage(id?: string) {
+  const page = useQuery(api.catalog.get, id ? { id } : "skip");
+  const resolve = useAction(api.lookup.resolveCatalog);
+  const refreshed = useRef<string | null>(null);
+  useEffect(() => {
+    if (!page?.needsRefresh || refreshed.current === page._id) return;
+    refreshed.current = page._id;
+    void resolve({ type: page.type, providerId: page.providerId }).catch(() => {
+      // The previous snapshot stays visible during a provider outage.
+    });
+  }, [page, resolve]);
+  return page;
+}
+
+function providerName(type: MediaType) {
+  return type === "book" ? "Open Library" : type === "movie" || type === "tvshow" ? "TMDB" : "Wikipedia";
+}
+
+function MediaPage({ id, workspace, onToast }: {
+  id: string;
+  workspace?: WorkspaceData | null;
+  onToast: (message: string) => void;
+}) {
+  const page = useCatalogPage(id);
+  const [logging, setLogging] = useState(false);
+  useEffect(() => {
+    if (page) document.title = `${page.title} — Head & Heart`;
+  }, [page]);
+  if (page === undefined) return <p className="collection-content" role="status">Loading title…</p>;
+  if (!page) return <section className="collection-content page-sheet"><h1 className="text-3xl">Title unavailable</h1><a href="/">Back to Head &amp; Heart</a></section>;
+  const item = { ...page, catalogId: page._id };
+  const candidate = findExistingMediaMatch(workspace, page.title, page.type, "library", page._id);
+  const own = candidate?.catalogId === page._id ? candidate : null;
+  const score = own?.status === "library" ? getNormalizedScore(own) : null;
+  const source = providerName(page.type);
+  const sourceUrl = page.type === "book" ? `https://openlibrary.org/works/${page.providerId}`
+    : page.type === "movie" || page.type === "tvshow"
+      ? `https://www.themoviedb.org/${page.type === "movie" ? "movie" : "tv"}/${page.providerId}`
+      : `https://en.wikipedia.org/?curid=${page.providerId}`;
+  const media = MEDIA_TYPE_MAP.get(page.type);
+  return (
+    <article className="collection-content page-sheet catalog-page">
+      <div className="catalog-hero">
+        {page.posterUrl ? <img src={page.posterUrl} alt="" referrerPolicy="no-referrer" />
+          : <span className="catalog-placeholder" aria-hidden="true">{media?.icon}</span>}
+        <div>
+          <p className={`type-${page.type} catalog-kind`}>{media?.label}{page.year && ` · ${page.year}`}{page.runtimeMinutes ? ` · ${page.runtimeMinutes} min` : ""}</p>
+          <h1>{page.title}</h1>
+          {page.creator && <p className="text-lg">{page.creator}</p>}
+          {page.genres?.length ? <p className="margin-note">{page.genres.join(" · ")}</p> : null}
+        </div>
+      </div>
+      {!own && <div className="flex flex-wrap items-center gap-3">
+        <WishlistAction item={item} workspace={workspace} />
+        {workspace && <button className="btn btn-ghost btn-sm" onClick={() => setLogging(true)}>Log this title</button>}
+      </div>}
+      {page.globalRating != null && (
+        <div className="world-compare">
+          <span>{source}</span><strong>{page.globalRating}/5</strong>
+          {page.globalVotes != null && <span>({page.globalVotes.toLocaleString()})</span>}
+          {score !== null && <span className="ml-auto">{score > page.globalRating ? "+" : ""}{(score - page.globalRating).toFixed(1)} vs world</span>}
+        </div>
+      )}
+      {page.description && <p className="leading-relaxed whitespace-pre-line">{page.description}</p>}
+      <a href={sourceUrl} target="_blank" rel="noopener noreferrer" className="underline text-sm">
+        {source === "Wikipedia" ? "Wikipedia contributors · source and licence" : `View on ${source}`} ↗
+      </a>
+      {own && (
+        <section className="catalog-journal">
+          <h2 className="text-2xl">Your journal</h2>
+          <p>{statusLabel(own.status)} · {new Date(own.activityDate).toLocaleDateString()}{score !== null && ` · ${score}/5`}</p>
+          {own.notes && <p className="whitespace-pre-wrap mt-2">{own.notes}</p>}
+          {own.status === "library" && !!own.relogs?.length && <p>{own.relogs.length} earlier logs</p>}
+          <a className="underline" href={journalUrl(own.status, own._id)}>Open entry →</a>
+        </section>
+      )}
+      {logging && workspace && <MediaModal initialPick={item} workspace={workspace}
+        ratingSystem={workspace.settings.ratingSystem} onClose={() => setLogging(false)} onSuccess={onToast}
+        onEditExisting={entry => { window.location.href = journalUrl(entry.status, entry._id); }} />}
+    </article>
+  );
+}
+
+function SharedListPage({ listId, workspace }: { listId: string; workspace?: WorkspaceData | null }) {
+  const [preview, setPreview] = useState<string | null>(null);
   const list = useQuery(api.lists.getSharedList, { listId });
+  useEffect(() => {
+    if (list && window.location.hash.startsWith("#pick-")) {
+      document.getElementById(window.location.hash.slice(1))?.scrollIntoView({ block: "center" });
+    }
+  }, [list]);
   if (list === undefined) return <p className="collection-content" role="status">Loading list…</p>;
   if (!list) {
     return (
@@ -691,17 +888,37 @@ function SharedListPage({ listId }: { listId: string }) {
       <ol>
         {list.items.map((item, index) => {
           const media = MEDIA_TYPE_MAP.get(item.type);
+          const content = (
+            <>
+              {item.posterUrl ? <img src={item.posterUrl} alt="" loading="lazy" referrerPolicy="no-referrer" />
+                : <span className="shared-list-placeholder" aria-hidden="true">{media?.icon}</span>}
+              <span className="min-w-0">
+                <span className="block text-xl">{item.title}</span>
+                <span className="opacity-75">{media?.label}{item.creator && ` · ${item.creator}`}</span>
+              </span>
+            </>
+          );
           return (
-            <li key={index} className="shared-list-item">
+            <li key={JSON.stringify([item.membershipId, item.title, item.catalogId])} id={`pick-${item.membershipId}`} className="shared-list-item">
               {list.isRanked && <span className="text-xl tabular-nums shrink-0 whitespace-nowrap">#{index + 1}</span>}
-              {item.posterUrl ? (
-                <img src={item.posterUrl} alt="" loading="lazy" referrerPolicy="no-referrer" />
-              ) : (
-                <span className="shared-list-placeholder" aria-hidden="true">{media?.icon}</span>
-              )}
-              <div className="min-w-0">
-                <h2 className="text-xl">{item.title}</h2>
-                <p className="opacity-75">{media?.label}{item.creator && ` · ${item.creator}`}</p>
+              <div className="shared-pick">
+                {item.catalogId ? (
+                  <a className="shared-title" href={`/media/${item.catalogId}`}>{content}</a>
+                ) : (
+                  <button className="shared-title" type="button" aria-expanded={preview === item.membershipId}
+                    onClick={() => setPreview(preview === item.membershipId ? null : item.membershipId)}>
+                    {content}
+                  </button>
+                )}
+                <WishlistAction item={item} listId={listId} workspace={workspace} />
+                {preview === item.membershipId && (
+                  <div className="shared-preview">
+                    {item.posterUrl && <img src={item.posterUrl} alt="" referrerPolicy="no-referrer" />}
+                    <p>{item.title}{item.creator && ` · ${item.creator}`}</p>
+                    <p className="margin-note">This title hasn’t been matched to the catalogue yet.</p>
+                    <FindTitlePage item={item} />
+                  </div>
+                )}
               </div>
             </li>
           );
@@ -1056,6 +1273,14 @@ export default function App() {
     []
   );
 
+  useEffect(() => {
+    if (!isAuthenticated || route.kind !== "home") return;
+    const destination = new URLSearchParams(window.location.search).get("returnTo");
+    if (destination && /^\/(lists|media)\/[a-zA-Z0-9_-]{1,80}(#pick-[a-zA-Z0-9_-]{1,80})?$/.test(destination)) {
+      window.location.replace(destination);
+    }
+  }, [isAuthenticated, route.kind]);
+
   const navigateToSignIn = useCallback(() => {
     navigate("/", "auth-card");
   }, [navigate]);
@@ -1105,6 +1330,9 @@ export default function App() {
       const handle = route.username.toLowerCase();
       title = `@${handle} — Head & Heart`;
       canonicalPath = `/u/${encodeURIComponent(handle)}`;
+    } else if (route.kind === "media") {
+      title = "Media — Head & Heart";
+      canonicalPath = `/media/${route.id}`;
     } else if (route.kind === "list") {
       title = "List — Head & Heart";
       canonicalPath = `/lists/${route.listId}`;
@@ -1474,7 +1702,11 @@ export default function App() {
           </ViewErrorBoundary>
         ) : route.kind === "list" ? (
           <ViewErrorBoundary>
-            <SharedListPage listId={route.listId} />
+            <SharedListPage listId={route.listId} workspace={liveWorkspace} />
+          </ViewErrorBoundary>
+        ) : route.kind === "media" ? (
+          <ViewErrorBoundary>
+            <MediaPage key={route.id} id={route.id} workspace={liveWorkspace} onToast={setToast} />
           </ViewErrorBoundary>
         ) : route.kind === "compare" ? (
           <ViewErrorBoundary>
@@ -1666,7 +1898,7 @@ export default function App() {
       </main>
 
       {/* Mobile bottom bar sits outside sticky <header> to prevent fixed-positioning glitches */}
-      {hasWorkspaceShell && (route.kind === "home" || route.kind === "profile" || route.kind === "list" || route.kind === "compare") && (
+      {hasWorkspaceShell && (route.kind === "home" || route.kind === "profile" || route.kind === "list" || route.kind === "media" || route.kind === "compare") && (
         <nav className="mobile-bottom-nav md:hidden" aria-label="Primary navigation">
           <button
             className={route.kind === "home" && view === "home" ? "active" : ""}
@@ -3156,7 +3388,7 @@ function MediaDetailModal({
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [listsExpanded, setListsExpanded] = useState(false);
   const [quickListName, setQuickListName] = useState("");
-  const [globalRating, setGlobalRating] = useState<{
+  const [legacyRating, setGlobalRating] = useState<{
     rating: number | null;
     votes: number | null;
     source: string;
@@ -3199,7 +3431,11 @@ function MediaDetailModal({
     return () => dialog.close();
   }, []);
 
-  const lookupTitle = entry?.title;
+  const catalog = useCatalogPage(item.catalogId);
+  const globalRating = item.catalogId ? (catalog ? {
+    rating: catalog.globalRating, votes: catalog.globalVotes, source: providerName(catalog.type),
+  } : null) : legacyRating;
+  const lookupTitle = item.catalogId ? undefined : entry?.title;
   const lookupType = entry?.type;
   const canCompare = normalizedScore !== null;
   useEffect(() => {
@@ -3514,10 +3750,13 @@ function MediaDetailModal({
             </div>
           )}
 
+          {item.catalogId && (
+            <a className="catalog-link" href={`/media/${item.catalogId}`}>View title page →</a>
+          )}
           {normalizedScore !== null && (loadingGlobal || globalRating?.rating != null) && (
             <div className="entry-expanded-meta">
               {globalRating?.rating != null ? (
-                <div className="world-compare">
+                <a className="world-compare" href={item.catalogId ? `/media/${item.catalogId}` : undefined}>
                   <span className="opacity-65">{globalRating.source}:</span>
                   <strong>{globalRating.rating}/5</strong>
                   {globalRating.votes != null && (
@@ -3529,7 +3768,7 @@ function MediaDetailModal({
                     {normalizedScore - globalRating.rating > 0 ? "+" : ""}
                     {(normalizedScore - globalRating.rating).toFixed(1)} vs world
                   </span>
-                </div>
+                </a>
               ) : loadingGlobal ? (
                 <div className="text-xs opacity-50">Checking global rating…</div>
               ) : null}
@@ -3952,6 +4191,8 @@ function ReexperienceModal({
 }
 
 type SearchPickResult = {
+  catalogId?: Id<"catalog">;
+  providerId?: string;
   title: string;
   year?: string;
   poster?: string;
@@ -3974,114 +4215,79 @@ function MediaSearchAutocomplete({
   autoFocus?: boolean;
 }) {
   const searchMedia = useAction(api.lookup.searchMedia);
-  const [results, setResults] = useState<SearchPickResult[]>([]);
   const [open, setOpen] = useState(false);
-  const [loading, setLoading] = useState(false);
-  const [searched, setSearched] = useState(false);
-  const debounceRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const wrapperRef = useRef<HTMLDivElement | null>(null);
-  const previousTypeRef = useRef(type);
+  const [external, setExternal] = useState<{ key: string; results: SearchPickResult[] } | null>(null);
+  const [more, setMore] = useState(false);
+  const text = value.trim();
+  const key = `${type}:${text}`;
+  const active = open && text.length >= 2 && text.length <= 80;
+  const local = useQuery(api.catalog.search, active ? { type, text } : "skip");
+  const needProvider = active && local !== undefined &&
+    (more || !local.some(result => result.title.toLowerCase() === text.toLowerCase()));
+  const remote = external?.key === key ? external.results : null;
+  const seen = new Set(local?.map(result => result.providerId));
+  const results: SearchPickResult[] = [
+    ...(local ?? []),
+    ...(remote ?? []).filter(result => !result.providerId || !seen.has(result.providerId)),
+  ];
 
   useEffect(() => {
-    function handleClick(e: MouseEvent) {
-      if (wrapperRef.current && !wrapperRef.current.contains(e.target as Node)) {
-        setOpen(false);
-      }
-    }
-    document.addEventListener("mousedown", handleClick);
-    return () => {
-      document.removeEventListener("mousedown", handleClick);
-      if (debounceRef.current) clearTimeout(debounceRef.current);
-    };
-  }, []);
-
-  const doSearch = useCallback(
-    (q: string, searchType = type) => {
-      if (q.length < 2) {
-        setResults([]);
-        setOpen(false);
-        setSearched(false);
-        return;
-      }
-      setLoading(true);
-      setSearched(false);
-      searchMedia({ query: q, type: searchType })
-        .then((r) => {
-          setResults(r);
-          setSearched(true);
-          setOpen(r.length > 0);
-        })
-        .catch(() => {
-          setResults([]);
-          setSearched(true);
-          setOpen(false);
-        })
-        .finally(() => setLoading(false));
-    },
-    [searchMedia, type]
-  );
-
-  useEffect(() => {
-    if (previousTypeRef.current === type) return;
-    previousTypeRef.current = type;
-    if (value.length < 2) return;
-    if (debounceRef.current) clearTimeout(debounceRef.current);
-    debounceRef.current = setTimeout(() => doSearch(value, type), 200);
-  }, [type, value, doSearch]);
-
-  const handleInputChange = (q: string) => {
-    onChange(q);
-    if (debounceRef.current) clearTimeout(debounceRef.current);
-    debounceRef.current = setTimeout(() => doSearch(q), 380);
-  };
+    if (!needProvider || remote) return;
+    let cancelled = false;
+    const timer = window.setTimeout(() => {
+      void searchMedia({ query: text, type })
+        .then(results => { if (!cancelled) setExternal({ key, results }); })
+        .catch(() => { if (!cancelled) setExternal({ key, results: [] }); });
+    }, more ? 0 : 350);
+    return () => { cancelled = true; window.clearTimeout(timer); };
+  }, [needProvider, key, remote, more, searchMedia, type, text]);
 
   return (
-    <div className="autocomplete-wrapper" ref={wrapperRef}>
+    <div className="autocomplete-wrapper" onBlur={e => {
+      if (!e.currentTarget.contains(e.relatedTarget)) setOpen(false);
+    }}>
       <input
         className="input w-full"
         type="text"
+        aria-label="Title"
         value={value}
-        onChange={(e) => handleInputChange(e.target.value)}
-        placeholder={`Title of ${MEDIA_TYPES.find((item) => item.value === type)?.label.toLowerCase() ?? "title"}…`}
+        onFocus={() => setOpen(true)}
+        onChange={e => {
+          onChange(e.target.value);
+          setOpen(true);
+          setMore(false);
+        }}
+        placeholder={`Title of ${MEDIA_TYPE_MAP.get(type)?.label.toLowerCase() ?? "title"}…`}
         autoFocus={autoFocus}
       />
-      {loading && <div className="text-xs opacity-50 mt-1">Searching…</div>}
-      {searched && !loading && results.length === 0 && value.length >= 2 && (
-        <div className="text-xs opacity-50 mt-1">No lookup matches — you can still save it as typed.</div>
-      )}
-      {open && results.length > 0 && (
+      {active && (
         <div className="autocomplete-dropdown">
-          {results.map((r, i) => (
-            <div
-              key={i}
-              className="autocomplete-item"
-              onClick={() => {
-                onChange(r.title);
-                onPick?.(r);
-                setOpen(false);
-                setSearched(false);
-              }}
-            >
-              <div className="flex items-center gap-2.5 min-w-0">
-                {r.poster && (
-                  <img
-                    src={r.poster}
-                    alt=""
-                    className="w-7 h-10 rounded object-cover shrink-0"
-                    style={{ background: "var(--tape)" }}
-                  />
-                )}
-                <div className="min-w-0">
-                  <div className="truncate font-medium">{r.title}</div>
-                  <div className="text-xs opacity-55 truncate">
-                    {r.creator ? `${r.creator} · ` : ""}
-                    {r.year ? `${r.year} · ` : ""}
-                    {MEDIA_TYPES.find((m) => m.value === r.type)?.label}
-                  </div>
-                </div>
-              </div>
+          {results.map((result, index) => (
+            <div className="flex items-center" key={result.providerId ?? index}>
+              <button type="button" className="autocomplete-item text-left flex items-center gap-2 flex-1 min-w-0"
+                onClick={() => {
+                  onChange(result.title);
+                  onPick?.(result);
+                  setOpen(false);
+                  setMore(false);
+                }}>
+                {result.poster && <img src={result.poster} alt="" className="w-7 h-10 rounded object-cover shrink-0" />}
+                <span className="min-w-0">
+                  <span className="block font-medium">{result.title}</span>
+                  <span className="block text-xs opacity-75">
+                    {[result.creator, result.year, MEDIA_TYPE_MAP.get(result.type)?.label].filter(Boolean).join(" · ")}
+                  </span>
+                </span>
+              </button>
+              {result.catalogId && <a className="catalog-link p-2" target="_blank" rel="noreferrer"
+                aria-label={`Open ${result.title} in a new tab`} href={`/media/${result.catalogId}`}>View ↗</a>}
             </div>
           ))}
+          {!local || (needProvider && !remote) ? <p className="p-2 text-sm" role="status">Searching…</p>
+            : !remote ? <button type="button" className="autocomplete-item w-full text-left" onClick={() => setMore(true)}>
+              Search more on {providerName(type)} →
+            </button>
+            : !results.length && <p className="p-2 text-sm">No matches. You can still save this title manually.</p>}
         </div>
       )}
     </div>
@@ -4090,6 +4296,7 @@ function MediaSearchAutocomplete({
 
 /** Unified Add / Edit modal supporting all statuses and any rating system (optional). */
 function MediaModal({
+  initialPick,
   existing,
   initialStatus = "library",
   initialType,
@@ -4101,6 +4308,7 @@ function MediaModal({
   onClose,
   onSuccess,
 }: {
+  initialPick?: Recommendation;
   existing?: UnifiedMedia;
   initialStatus?: AppMode;
   initialType?: MediaType;
@@ -4123,7 +4331,17 @@ function MediaModal({
   const addDnf = useMutation(api.dnf.addDnfItem);
   const updateDnf = useMutation(api.dnf.updateDnfItem);
   const moveItemStatus = useMutation(api.mediaEntries.moveItemStatus);
-  const getMediaCreator = useAction(api.lookup.getMediaCreator);
+  const convex = useConvex();
+  const resolveCatalog = useAction(api.lookup.resolveCatalog);
+  const [catalogId, setCatalogId] = useState(existing?.catalogId ?? initialPick?.catalogId);
+  const [matchFailed, setMatchFailed] = useState(false);
+  const selectionVersion = useRef(0);
+  const clearPick = () => {
+    selectionVersion.current++;
+    setCatalogId(undefined);
+    setLoadingCreator(false);
+    setMatchFailed(false);
+  };
 
   const isEditing = Boolean(existing);
   const existingEntry = existing?.status === "library" ? existing : undefined;
@@ -4132,6 +4350,7 @@ function MediaModal({
 
   const [status, setStatus] = useState<AppMode>(() => {
     if (existing) return existing.status;
+    if (initialPick) return initialStatus;
     try {
       const remembered = localStorage.getItem("headandheart_last_status") as AppMode | null;
       if (remembered && ["library", "currently", "wishlist", "dnf"].includes(remembered)) return remembered;
@@ -4140,11 +4359,12 @@ function MediaModal({
     }
     return initialStatus;
   });
-  const [title, setTitle] = useState(existing?.title ?? "");
-  const [creator, setCreator] = useState(existing?.creator ?? "");
+  const [title, setTitle] = useState(initialPick?.title ?? existing?.title ?? "");
+  const [creator, setCreator] = useState(initialPick?.creator ?? existing?.creator ?? "");
   const [loadingCreator, setLoadingCreator] = useState(false);
   const [type, setType] = useState<MediaType>(() => {
     if (existing) return existing.type;
+    if (initialPick) return initialPick.type;
     try {
       const remembered = localStorage.getItem("headandheart_last_media_type") as MediaType | null;
       if (remembered && MEDIA_TYPES.some((m) => m.value === remembered)) return remembered;
@@ -4156,7 +4376,7 @@ function MediaModal({
   const [dateStr, setDateStr] = useState(() => toLocalDateInput(existing?.activityDate ?? Date.now()));
   const [notes, setNotes] = useState(existing?.notes ?? "");
   const [reason, setReason] = useState(existingDnf?.reason ?? "");
-  const [posterUrl, setPosterUrl] = useState(existing?.posterUrl);
+  const [posterUrl, setPosterUrl] = useState(initialPick?.posterUrl ?? existing?.posterUrl);
   const [isFavorite, setIsFavorite] = useState<boolean>(existingEntry?.isFavorite ?? false);
   const [tags, setTags] = useState<string[]>(existing?.tags ?? []);
   const [tagInput, setTagInput] = useState("");
@@ -4238,19 +4458,20 @@ function MediaModal({
   const [bulkMode, setBulkMode] = useState(false);
   const [bulkText, setBulkText] = useState("");
   const [loading, setLoading] = useState(false);
-  const [declinedMoveKey, setDeclinedMoveKey] = useState<string | null>(null);
+  const [moveChoice, setMoveChoice] = useState<{ key: string; move: boolean } | null>(null);
 
   const existingMatch = useMemo(
-    () => (isEditing ? null : findExistingMediaMatch(workspace, title, type, status)),
-    [isEditing, workspace, title, type, status]
+    () => (isEditing ? null : findExistingMediaMatch(workspace, title, type, status, catalogId)),
+    [isEditing, workspace, title, type, status, catalogId]
   );
 
   const canMoveExistingMatch = Boolean(
     existingMatch && existingMatch.status !== "library" && existingMatch.status !== status
   );
-  const matchKey = existingMatch ? `${existingMatch.status}:${existingMatch._id}` : null;
+  const matchKey = existingMatch ? `${existingMatch.status}:${existingMatch._id}:${catalogId ?? ""}` : null;
   const shouldMoveExisting =
-    canMoveExistingMatch && matchKey !== null && declinedMoveKey !== matchKey;
+    canMoveExistingMatch && matchKey !== null &&
+    (moveChoice?.key === matchKey ? moveChoice.move : Boolean(catalogId && catalogId === existingMatch?.catalogId));
 
   // Escape to close
   useEffect(() => {
@@ -4292,7 +4513,7 @@ function MediaModal({
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     const trimmedTitle = title.trim();
-    if (!trimmedTitle || loading) return;
+    if (!trimmedTitle || loading || loadingCreator) return;
     setLoading(true);
     const timestamp = parseLocalDateInput(dateStr);
     const trimmedCreator = creator.trim() || undefined;
@@ -4315,6 +4536,7 @@ function MediaModal({
             currentlyId: existing.status === "currently" ? existing._id : undefined,
             wishlistId: existing.status === "wishlist" ? existing._id : undefined,
             dnfId: existing.status === "dnf" ? existing._id : undefined,
+            catalogId: catalogId ?? null,
             title: trimmedTitle,
             type,
             date: timestamp,
@@ -4339,6 +4561,7 @@ function MediaModal({
           const r = buildRatingPayload();
           await updateEntry({
             id: existing._id,
+            catalogId: catalogId ?? null,
             title: trimmedTitle,
             type,
             dateWatched: timestamp,
@@ -4357,6 +4580,7 @@ function MediaModal({
         } else if (existing.status === "currently") {
           await updateCurrently({
             id: existing._id,
+            catalogId: catalogId ?? null,
             title: trimmedTitle,
             type,
             dateStarted: timestamp,
@@ -4374,6 +4598,7 @@ function MediaModal({
         } else if (existing.status === "dnf") {
           await updateDnf({
             id: existing._id,
+            catalogId: catalogId ?? null,
             title: trimmedTitle,
             type,
             dateDropped: timestamp,
@@ -4392,6 +4617,7 @@ function MediaModal({
         } else {
           await updateWishlist({
             id: existing._id,
+            catalogId: catalogId ?? null,
             title: trimmedTitle,
             type,
             dateAdded: timestamp,
@@ -4467,6 +4693,7 @@ function MediaModal({
           currentlyId: existingMatch.status === "currently" ? existingMatch._id : undefined,
           wishlistId: existingMatch.status === "wishlist" ? existingMatch._id : undefined,
           dnfId: existingMatch.status === "dnf" ? existingMatch._id : undefined,
+          catalogId,
           title: trimmedTitle,
           type,
           date: timestamp,
@@ -4491,6 +4718,7 @@ function MediaModal({
         if (status === "library") {
           const r = buildRatingPayload();
           await addEntry({
+            catalogId,
             title: trimmedTitle,
             type,
             dateWatched: timestamp,
@@ -4506,6 +4734,7 @@ function MediaModal({
           });
         } else if (status === "currently") {
           await addCurrently({
+            catalogId,
             title: trimmedTitle,
             type,
             dateStarted: timestamp,
@@ -4521,6 +4750,7 @@ function MediaModal({
           });
         } else if (status === "dnf") {
           await addDnf({
+            catalogId,
             title: trimmedTitle,
             type,
             dateDropped: timestamp,
@@ -4537,6 +4767,7 @@ function MediaModal({
           });
         } else {
           await addWishlist({
+            catalogId,
             title: trimmedTitle,
             type,
             dateAdded: timestamp,
@@ -4658,7 +4889,7 @@ function MediaModal({
                   key={t.value}
                   type="button"
                   className={`type-chip ${type === t.value ? "active" : ""}`}
-                  onClick={() => setType(t.value)}
+                  onClick={() => { if (type !== t.value) clearPick(); setType(t.value); }}
                 >
                   {t.icon}
                   <span>{t.label}</span>
@@ -4696,7 +4927,7 @@ function MediaModal({
                   role="radio"
                   aria-checked={type === t.value}
                   className={`type-chip ${type === t.value ? "active" : ""}`}
-                  onClick={() => setType(t.value)}
+                  onClick={() => { if (type !== t.value) clearPick(); setType(t.value); }}
                 >
                   {t.icon}
                   <span>{t.label}</span>
@@ -4708,24 +4939,38 @@ function MediaModal({
             <MediaSearchAutocomplete
               value={title}
               type={type}
-              autoFocus={!isEditing}
-              onChange={setTitle}
+              autoFocus={!isEditing && !initialPick}
+              onChange={(value) => { clearPick(); setTitle(value); }}
               onPick={(result) => {
                 setPosterUrl(result.poster);
                 setType(result.type);
-                if (result.creator) {
-                  setCreator(result.creator);
-                } else if (result.tmdbId && (result.type === "movie" || result.type === "tvshow")) {
-                  setLoadingCreator(true);
-                  void getMediaCreator({ type: result.type, tmdbId: result.tmdbId })
-                    .then((found) => {
-                      if (found) setCreator(found);
-                    })
-                    .catch(() => {})
-                    .finally(() => setLoadingCreator(false));
-                }
+                setCreator(result.creator ?? "");
+                setCatalogId(result.catalogId);
+                if (!result.providerId || result.catalogId) return;
+                const version = ++selectionVersion.current;
+                setLoadingCreator(true);
+                void resolveCatalog({ type: result.type, providerId: result.providerId })
+                  .then(async (id) => {
+                    if (selectionVersion.current !== version) return;
+                    if (!id) { setMatchFailed(true); return; }
+                    setCatalogId(id);
+                    const doc = await convex.query(api.catalog.get, { id });
+                    if (selectionVersion.current === version && doc?.creator) {
+                      setCreator(old => old || doc.creator || "");
+                    }
+                  })
+                  .catch(() => { if (selectionVersion.current === version) setMatchFailed(true); })
+                  .finally(() => { if (selectionVersion.current === version) setLoadingCreator(false); });
               }}
             />
+            {loadingCreator && <span role="status">Matching title… <button type="button" className="btn btn-ghost btn-sm" onClick={clearPick}>Continue without matching</button></span>}
+            {catalogId && (
+              <div className="flex gap-3 items-center">
+                <a className="catalog-link" href={`/media/${catalogId}`} target="_blank" rel="noreferrer">View title page ↗</a>
+                <button type="button" className="btn btn-ghost btn-sm" onClick={clearPick}>Unlink</button>
+              </div>
+            )}
+            {matchFailed && <p role="status">Couldn’t confirm this match. You can still save it manually.</p>}
 
             {/* Live existing-item match banner when creating a new entry */}
             {!isEditing && existingMatch && (
@@ -4741,7 +4986,7 @@ function MediaModal({
                       <input
                         type="checkbox"
                         checked={shouldMoveExisting}
-                        onChange={(e) => setDeclinedMoveKey(e.target.checked ? null : matchKey)}
+                        onChange={(e) => setMoveChoice({ key: matchKey!, move: e.target.checked })}
                       />
                       <span>Move existing item (keeps tags &amp; list memberships)</span>
                     </label>
@@ -4973,7 +5218,7 @@ function MediaModal({
               <button
                 type="submit"
                 className="btn btn-primary btn-sm"
-                disabled={loading || !title.trim()}
+                disabled={loading || loadingCreator || !title.trim()}
               >
                 {loading
                   ? "…"
@@ -5731,10 +5976,10 @@ function ImportModal({
   const existingKeys = useMemo(() => {
     const set = new Set<string>();
     if (!workspace) return set;
-    workspace.library.forEach((i) => set.add(`library|${i.type}|${normalizeTitleKey(i.title)}`));
-    workspace.currently.forEach((i) => set.add(`currently|${i.type}|${normalizeTitleKey(i.title)}`));
-    workspace.wishlist.forEach((i) => set.add(`wishlist|${i.type}|${normalizeTitleKey(i.title)}`));
-    (workspace.dnf ?? []).forEach((i) => set.add(`dnf|${i.type}|${normalizeTitleKey(i.title)}`));
+    workspace.library.forEach((i) => set.add(`library|${i.type}|${i.catalogId ?? normalizeTitleKey(i.title)}`));
+    workspace.currently.forEach((i) => set.add(`currently|${i.type}|${i.catalogId ?? normalizeTitleKey(i.title)}`));
+    workspace.wishlist.forEach((i) => set.add(`wishlist|${i.type}|${i.catalogId ?? normalizeTitleKey(i.title)}`));
+    (workspace.dnf ?? []).forEach((i) => set.add(`dnf|${i.type}|${i.catalogId ?? normalizeTitleKey(i.title)}`));
     return set;
   }, [workspace]);
 
@@ -5818,7 +6063,7 @@ function ImportModal({
     let intraDupes = 0;
 
     for (const row of activeRows) {
-      const k = `${row.status}|${row.type}|${normalizeTitleKey(row.title)}`;
+      const k = `${row.status}|${row.type}|${row.catalogId ?? normalizeTitleKey(row.title)}`;
       if (seen.has(k)) {
         intraDupes++;
         continue;

@@ -19,7 +19,7 @@ type ExportSource = "all" | "library" | "wishlist" | "currently" | "dnf";
 
 function buildCsv(items: readonly UnifiedMedia[]): string {
   const header =
-    "status,title,type,headRating,heartRating,date,notes,posterUrl,progress,totalPages,totalEpisodes,currentSeason,currentEpisode,rating,ratingSystem,creator,wishlistedAt,startedAt,isFavorite,tags,reason,relogs";
+    "status,title,type,headRating,heartRating,date,notes,posterUrl,progress,totalPages,totalEpisodes,currentSeason,currentEpisode,rating,ratingSystem,creator,wishlistedAt,startedAt,isFavorite,tags,reason,relogs,catalogId";
   const rows = items.map((item) => {
     const library = item.status === "library" ? (item as MediaEntry) : null;
     const current = item.status === "currently" ? (item as CurrentlyItem) : null;
@@ -53,6 +53,7 @@ function buildCsv(items: readonly UnifiedMedia[]): string {
       tagsStr ? escapeCsv(tagsStr) : "",
       dnf?.reason ? escapeCsv(dnf.reason) : "",
       relogsStr ? escapeCsv(relogsStr) : "",
+      item.catalogId ?? "",
     ].join(",");
   });
   return [header, ...rows].join("\n");

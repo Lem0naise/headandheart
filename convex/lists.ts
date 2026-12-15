@@ -1,5 +1,5 @@
 import { ConvexError, v } from "convex/values";
-import { query, mutation, type QueryCtx } from "./_generated/server";
+import { query, mutation, type QueryCtx, type MutationCtx } from "./_generated/server";
 import type { Id } from "./_generated/dataModel";
 import { getAuthUserId } from "@convex-dev/auth/server";
 import {
@@ -412,6 +412,7 @@ type SharedListItem = {
   type: "movie" | "book" | "tvshow" | "videogame" | "boardgame";
   creator?: string;
   posterUrl?: string;
+  catalogId?: Id<"catalog">;
 };
 
 /**
@@ -430,6 +431,7 @@ async function resolveSharedListItem(
     type: SharedListItem["type"];
     creator?: string;
     posterUrl?: string;
+    catalogId?: Id<"catalog">;
     userId: Id<"users">;
   } | null = null;
 
@@ -453,6 +455,7 @@ async function resolveSharedListItem(
     type: doc.type,
     creator: doc.creator,
     posterUrl: doc.posterUrl,
+    catalogId: doc.catalogId,
   };
 }
 
@@ -536,10 +539,20 @@ export const getSharedList = query({
     const ordered = rows
       .filter((row) => row.userId === list.userId)
       .sort((a, b) => a.position - b.position || a.addedAt - b.addedAt);
-    const resolved = await Promise.all(ordered.map((row) =>
-      resolveSharedListItem(ctx, list.userId, row.itemStatus, row.itemId)
-    ));
-    const items = resolved.filter((item): item is SharedListItem => item !== null);
+    const items = (
+      await Promise.all(
+        ordered.map(async (row) => {
+          const item = await resolveSharedListItem(
+            ctx,
+            list.userId,
+            row.itemStatus,
+            row.itemId
+          );
+          if (!item) return null;
+          return { membershipId: row._id, ...item };
+        })
+      )
+    ).filter((x): x is NonNullable<typeof x> => x !== null);
 
     return {
       _id: list._id,
@@ -550,5 +563,215 @@ export const getSharedList = query({
       username: settings?.username,
       items,
     };
+  },
+});
+
+function normalizeTitle(title: string): string {
+  return title.trim().toLowerCase().replace(/\s+/g, " ");
+}
+
+/**
+ * Resolves a shared-list save source, rechecking that the caller may still see
+ * the list, that the membership row belongs to the list owner, and that the
+ * referenced item still exists and belongs to the owner. Only public display
+ * metadata (plus the optional verified catalog reference) is returned — never
+ * the owner's journal IDs, notes, ratings, or tags.
+ */
+async function resolveListSource(
+  ctx: MutationCtx,
+  viewerId: Id<"users">,
+  listIdArg: string,
+  membershipIdArg: string,
+  expectedTitle?: string
+): Promise<SharedListItem> {
+  const listId = ctx.db.normalizeId("lists", listIdArg);
+  if (!listId) throw new ConvexError("List not found.");
+  const list = await ctx.db.get("lists", listId);
+  if (!list) throw new ConvexError("List not found.");
+
+  const isOwner = viewerId === list.userId;
+  const isFriend = Boolean(
+    list.visibility === "friends" &&
+      !isOwner &&
+      (await areFriends(ctx, viewerId, list.userId))
+  );
+  if (!canViewList(list.visibility, isOwner, isFriend)) {
+    throw new Error("Not authorized");
+  }
+
+  const membershipId = ctx.db.normalizeId("listItems", membershipIdArg);
+  if (!membershipId) throw new ConvexError("List item not found.");
+  const row = await ctx.db.get("listItems", membershipId);
+  if (!row || row.listId !== listId || row.userId !== list.userId) {
+    throw new ConvexError("List item not found.");
+  }
+
+  const item = await resolveSharedListItem(ctx, list.userId, row.itemStatus, row.itemId);
+  if (!item) throw new ConvexError("List item not found.");
+
+  if (expectedTitle !== undefined && item.title !== expectedTitle) {
+    throw new ConvexError("This item changed.");
+  }
+
+  return item;
+}
+
+/** Resolves a catalog-only save source from a verified catalog document. */
+async function resolveCatalogSource(
+  ctx: MutationCtx,
+  catalogIdArg: string
+): Promise<SharedListItem> {
+  const catalogId = ctx.db.normalizeId("catalog", catalogIdArg);
+  if (!catalogId) throw new ConvexError("Catalog entry not found.");
+  const doc = await ctx.db.get("catalog", catalogId);
+  if (!doc) throw new ConvexError("Catalog entry not found.");
+  return {
+    title: doc.title,
+    type: doc.type,
+    creator: doc.creator,
+    posterUrl: doc.posterUrl,
+    catalogId: doc._id,
+  };
+}
+
+type ViewerItem = {
+  _id: string;
+  title: string;
+  catalogId?: Id<"catalog">;
+};
+
+type ViewerDuplicate =
+  | { kind: "match"; status: ItemStatus; id: string }
+  | { kind: "ambiguous"; id: string };
+
+/**
+ * Searches the viewer's four status collections for an item already matching
+ * `source`. A matching verified catalog reference is authoritative; otherwise a
+ * same normalized title + type is reported as an `ambiguous` candidate (unless
+ * the existing item is verified to be a different work via a conflicting
+ * catalog reference).
+ */
+async function findViewerDuplicate(
+  ctx: MutationCtx,
+  viewerId: Id<"users">,
+  source: SharedListItem,
+  membershipId?: string
+): Promise<ViewerDuplicate | null> {
+  const [wishlist, currently, dnf, library] = await Promise.all([
+    ctx.db
+      .query("wishlistItems")
+      .withIndex("by_user_and_type", (q) => q.eq("userId", viewerId).eq("type", source.type))
+      .collect(),
+    ctx.db
+      .query("currentlyItems")
+      .withIndex("by_user_and_type", (q) => q.eq("userId", viewerId).eq("type", source.type))
+      .collect(),
+    ctx.db
+      .query("dnfItems")
+      .withIndex("by_user_and_type", (q) => q.eq("userId", viewerId).eq("type", source.type))
+      .collect(),
+    ctx.db
+      .query("mediaEntries")
+      .withIndex("by_user_and_type", (q) => q.eq("userId", viewerId).eq("type", source.type))
+      .collect(),
+  ]);
+
+  // A repeat click on the same manual recommendation is safe even after
+  // the viewer explicitly chose to keep a separate same-title work.
+  if (membershipId && !source.catalogId) {
+    const saved = wishlist.find(row => row.savedFromMembership === membershipId &&
+      !row.catalogId && row.title === source.title && row.creator === source.creator);
+    if (saved) return { kind: "match", status: "wishlist", id: saved._id };
+  }
+
+  const byStatus: Record<ItemStatus, ViewerItem[]> = {
+    wishlist,
+    currently,
+    dnf,
+    library,
+  };
+  const order: ItemStatus[] = ["wishlist", "currently", "dnf", "library"];
+
+  // A shared verified catalog reference is proof of the same work.
+  if (source.catalogId) {
+    for (const status of order) {
+      const match = byStatus[status].find((i) => i.catalogId === source.catalogId);
+      if (match) return { kind: "match", status, id: match._id };
+    }
+  }
+
+  // Otherwise a same normalized title + type is only a candidate.
+  const title = normalizeTitle(source.title);
+  for (const status of order) {
+    for (const item of byStatus[status]) {
+      if (normalizeTitle(item.title) !== title) continue;
+      if (source.catalogId && item.catalogId && item.catalogId !== source.catalogId) {
+        continue; // verified to be a different work
+      }
+      return { kind: "ambiguous", id: item._id };
+    }
+  }
+
+  return null;
+}
+
+/**
+ * Saves a shared list item or a verified catalog entry into the signed-in
+ * viewer's wishlist. Rechecks the source's visibility, ownership and current
+ * title for list sources, then transactionally prevents duplicates across the
+ * viewer's four status collections. Returns the viewer's item (new or
+ * existing) plus its status; `ambiguous` flags a same-title, unlinked
+ * collision that `allowSeparate` may override.
+ */
+export const saveRecommendation = mutation({
+  args: {
+    listId: v.optional(v.string()),
+    membershipId: v.optional(v.string()),
+    catalogId: v.optional(v.string()),
+    expectedTitle: v.optional(v.string()),
+    allowSeparate: v.optional(v.boolean()),
+  },
+  handler: async (ctx, args) => {
+    const viewerId = await getAuthUserId(ctx);
+    if (!viewerId) throw new Error("Not authenticated");
+
+    let source: SharedListItem;
+    if (args.listId !== undefined && args.membershipId !== undefined) {
+      source = await resolveListSource(
+        ctx,
+        viewerId,
+        args.listId,
+        args.membershipId,
+        args.expectedTitle
+      );
+    } else if (args.catalogId !== undefined) {
+      source = await resolveCatalogSource(ctx, args.catalogId);
+    } else {
+      throw new ConvexError("Nothing to save.");
+    }
+
+    const existing = await findViewerDuplicate(ctx, viewerId, source, args.membershipId);
+    if (existing) {
+      if (existing.kind === "match") {
+        return { status: existing.status, id: existing.id };
+      }
+      if (!args.allowSeparate) {
+        return { status: "ambiguous" as const, id: existing.id };
+      }
+      // allowSeparate → fall through and save a distinct work.
+    }
+
+    const id = await ctx.db.insert("wishlistItems", {
+      userId: viewerId,
+      title: source.title,
+      type: source.type,
+      dateAdded: Date.now(),
+      creator: source.creator,
+      posterUrl: source.posterUrl,
+      catalogId: source.catalogId,
+      savedFromMembership: !source.catalogId && args.membershipId
+        ? ctx.db.normalizeId("listItems", args.membershipId) ?? undefined : undefined,
+    });
+    return { status: "added" as const, id };
   },
 });

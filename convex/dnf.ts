@@ -3,10 +3,13 @@ import { query, mutation } from "./_generated/server";
 import { getAuthUserId } from "@convex-dev/auth/server";
 import { validateMediaFields } from "./validation";
 import {
+  catalogIdValidator,
   mediaTypeValidator,
   migrateListItems,
   normalizeTags,
+  nullableCatalogIdValidator,
   removeListItemsForItem,
+  validateCatalogRef,
 } from "./listHelpers";
 
 export const getDnfItems = query({
@@ -47,11 +50,13 @@ export const addDnfItem = mutation({
     reason: v.optional(v.string()),
     posterUrl: v.optional(v.string()),
     tags: v.optional(v.array(v.string())),
+    catalogId: v.optional(catalogIdValidator),
   },
   handler: async (ctx, args) => {
     const userId = await getAuthUserId(ctx);
     if (!userId) throw new Error("Not authenticated");
     validateMediaFields(args);
+    const catalogId = await validateCatalogRef(ctx, args.catalogId, args.type);
     return await ctx.db.insert("dnfItems", {
       userId,
       title: args.title,
@@ -69,6 +74,7 @@ export const addDnfItem = mutation({
       reason: args.reason?.trim() || undefined,
       posterUrl: args.posterUrl,
       tags: normalizeTags(args.tags),
+      catalogId,
     });
   },
 });
@@ -89,6 +95,7 @@ export const updateDnfItem = mutation({
     reason: v.optional(v.string()),
     posterUrl: v.optional(v.string()),
     tags: v.optional(v.array(v.string())),
+    catalogId: nullableCatalogIdValidator,
   },
   handler: async (ctx, args) => {
     const userId = await getAuthUserId(ctx);
@@ -112,6 +119,12 @@ export const updateDnfItem = mutation({
     if (args.reason !== undefined) updates.reason = args.reason.trim() || undefined;
     if (args.posterUrl !== undefined) updates.posterUrl = args.posterUrl;
     if (args.tags !== undefined) updates.tags = normalizeTags(args.tags);
+    if (args.catalogId !== undefined) {
+      const effectiveType = args.type ?? item.type;
+      updates.catalogId = await validateCatalogRef(ctx, args.catalogId, effectiveType);
+    } else if (args.type !== undefined && args.type !== item.type) {
+      updates.catalogId = undefined;
+    }
 
     await ctx.db.patch("dnfItems", args.id, updates);
   },
@@ -161,6 +174,7 @@ export const dropCurrently = mutation({
       reason: args.reason?.trim() || undefined,
       posterUrl: currentlyItem.posterUrl,
       tags: currentlyItem.tags,
+      catalogId: currentlyItem.catalogId,
     });
     await migrateListItems(ctx, userId, args.currentlyItemId, "dnf", newId);
     await ctx.db.delete("currentlyItems", args.currentlyItemId);
@@ -193,6 +207,7 @@ export const resumeDnf = mutation({
       notes: dnfItem.notes,
       posterUrl: dnfItem.posterUrl,
       tags: dnfItem.tags,
+      catalogId: dnfItem.catalogId,
     });
     await migrateListItems(ctx, userId, args.dnfItemId, "currently", newId);
     await ctx.db.delete("dnfItems", args.dnfItemId);
@@ -220,6 +235,7 @@ export const moveDnfToWishlist = mutation({
       notes: dnfItem.notes,
       posterUrl: dnfItem.posterUrl,
       tags: dnfItem.tags,
+      catalogId: dnfItem.catalogId,
     });
     await migrateListItems(ctx, userId, args.dnfItemId, "wishlist", newId);
     await ctx.db.delete("dnfItems", args.dnfItemId);

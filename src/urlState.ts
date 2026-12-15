@@ -13,6 +13,7 @@ export type AppRoute =
   | { kind: "about" }
   | { kind: "import" }
   | { kind: "profile"; username: string }
+  | { kind: "media"; id: string }
   | { kind: "list"; listId: string }
   | { kind: "compare"; username: string };
 
@@ -65,6 +66,8 @@ export function parseRoutePath(pathname: string): AppRoute {
   const trimmed = pathname.replace(/\/+$/, "") || "/";
   if (trimmed === "/about") return { kind: "about" };
   if (trimmed === "/import") return { kind: "import" };
+  const media = /^\/media\/([a-zA-Z0-9_-]{1,80})$/.exec(trimmed);
+  if (media) return { kind: "media", id: media[1] };
   const listMatch = /^\/lists\/([a-zA-Z0-9_-]{1,80})$/.exec(trimmed);
   if (listMatch) return { kind: "list", listId: listMatch[1] };
   const profileMatch = /^\/u\/([^/]+)$/.exec(trimmed) ?? /^\/compare\/([^/]+)$/.exec(trimmed);
@@ -201,6 +204,7 @@ export function routeToPath(route: AppRoute): RoutePath {
   if (route.kind === "about") return "/about";
   if (route.kind === "import") return "/import";
   if (route.kind === "profile") return `/u/${encodeURIComponent(route.username)}`;
+  if (route.kind === "media") return `/media/${route.id}`;
   if (route.kind === "list") return `/lists/${route.listId}`;
   if (route.kind === "compare") return `/compare/${encodeURIComponent(route.username)}`;
   return "/";

@@ -11,6 +11,19 @@ export const mediaTypeValidator = v.union(
   v.literal("boardgame")
 );
 
+export type MediaType = "movie" | "book" | "tvshow" | "videogame" | "boardgame";
+
+/** Shared catalog reference (one Convex document per provider, media type and provider id). */
+export const catalogIdValidator = v.id("catalog");
+
+/**
+ * Optional catalog reference on update/move that also accepts an explicit
+ * `null` to clear the link, while `undefined` (omitted) leaves it unchanged.
+ */
+export const nullableCatalogIdValidator = v.optional(
+  v.union(catalogIdValidator, v.null())
+);
+
 export const itemStatusValidator = v.union(
   v.literal("library"),
   v.literal("currently"),
@@ -76,6 +89,28 @@ export function normalizeTags(raw?: string[]): string[] | undefined {
     if (out.length >= 10) break;
   }
   return out.length > 0 ? out : undefined;
+}
+
+/**
+ * Validates a catalog reference before persisting it on an item: the referenced
+ * catalog document must exist and its `type` must match the item's media type.
+ * Returns the validated id, or `undefined` for a null/absent reference (so the
+ * item is left unlinked / the link is cleared).
+ */
+export async function validateCatalogRef(
+  ctx: MutationCtx,
+  catalogId: Id<"catalog"> | null | undefined,
+  type: MediaType
+): Promise<Id<"catalog"> | undefined> {
+  if (catalogId === null || catalogId === undefined) return undefined;
+  const catalog = await ctx.db.get("catalog", catalogId);
+  if (!catalog) {
+    throw new Error("Referenced catalog entry does not exist");
+  }
+  if (catalog.type !== type) {
+    throw new Error("Catalog entry media type does not match this item");
+  }
+  return catalogId;
 }
 
 /** Updates any custom list memberships when an item moves to a new status table. */

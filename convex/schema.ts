@@ -122,8 +122,27 @@ export default defineSchema({
         .index("by_addressee_and_status", ["addresseeId", "status"])
         .index("by_pair", ["requesterId", "addresseeId"]),
 
+    // Only provider-sourced metadata belongs here. No user or journal references.
+    catalog: defineTable({
+        type: mediaTypeValidator,
+        providerId: v.string(),
+        title: v.string(),
+        year: v.optional(v.string()),
+        creator: v.optional(v.string()),
+        posterUrl: v.optional(v.string()),
+        description: v.optional(v.string()),
+        genres: v.optional(v.array(v.string())),
+        runtimeMinutes: v.optional(v.number()),
+        globalRating: v.optional(v.number()),
+        globalVotes: v.optional(v.number()),
+        fetchedAt: v.number(),
+    })
+        .index("by_provider", ["type", "providerId"])
+        .searchIndex("by_title", { searchField: "title", filterFields: ["type"] }),
+
     // Media entries for finished movies, books, TV shows, video games, board games
     mediaEntries: defineTable({
+        catalogId: v.optional(v.id("catalog")),
         userId: v.id("users"),
         title: v.string(),
         type: mediaTypeValidator,
@@ -146,6 +165,8 @@ export default defineSchema({
 
     // Wishlist items (no ratings yet)
     wishlistItems: defineTable({
+        savedFromMembership: v.optional(v.id("listItems")),
+        catalogId: v.optional(v.id("catalog")),
         userId: v.id("users"),
         title: v.string(),
         type: mediaTypeValidator,
@@ -161,6 +182,7 @@ export default defineSchema({
 
     // Currently reading/watching/playing items
     currentlyItems: defineTable({
+        catalogId: v.optional(v.id("catalog")),
         userId: v.id("users"),
         title: v.string(),
         type: mediaTypeValidator,
@@ -181,6 +203,7 @@ export default defineSchema({
 
     // Did Not Finish (dropped) items — kept separate from Finished so stats stay clean
     dnfItems: defineTable({
+        catalogId: v.optional(v.id("catalog")),
         userId: v.id("users"),
         title: v.string(),
         type: mediaTypeValidator,
