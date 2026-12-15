@@ -8,6 +8,7 @@ import {
   useAction,
 } from "convex/react";
 import { ConvexError } from "convex/values";
+import { useModalDialog } from "./modalA11y";
 import { api } from "../convex/_generated/api";
 import type { Id } from "../convex/_generated/dataModel";
 import { useAuthActions } from "@convex-dev/auth/react";
@@ -4976,14 +4977,7 @@ function MediaModal({
     canMoveExistingMatch && matchKey !== null &&
     (moveChoice?.key === matchKey ? moveChoice.move : Boolean(catalogId && catalogId === existingMatch?.catalogId));
 
-  // Escape to close
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") onClose();
-    };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [onClose]);
+  const dialogRef = useModalDialog(onClose);
 
   const buildRatingPayload = () => {
     if (!hasRating || activeRatingSystem === "none") {
@@ -5395,8 +5389,18 @@ function MediaModal({
   const canBulk = !isEditing && (status === "wishlist" || status === "currently");
 
   return (
-    <div className="modal-overlay" onClick={onClose}>
-      <div className="modal-content" onClick={(e) => e.stopPropagation()}>
+    <div className="modal-overlay" onClick={(e) => {
+      if (e.target === e.currentTarget && !isEditing && !title.trim()) onClose();
+    }}>
+      <div
+        className="modal-content media-modal-content"
+        ref={dialogRef}
+        role="dialog"
+        aria-modal="true"
+        aria-label={isEditing ? "Edit entry" : "Log media"}
+        tabIndex={-1}
+        onClick={(e) => e.stopPropagation()}
+      >
         <div className="modal-header">
           <h2>{isEditing ? "Edit entry" : "Log media"}</h2>
           <div className="flex items-center gap-2">
@@ -5666,6 +5670,7 @@ function MediaModal({
               value={creator}
               onChange={(e) => setCreator(e.target.value)}
               placeholder={creatorPlaceholder(type)}
+              aria-label="Creator / director / author"
             />
 
             {/* Date + quick shortcuts */}
@@ -5673,6 +5678,7 @@ function MediaModal({
               <input
                 className="input flex-1 min-w-[140px]"
                 type="date"
+                aria-label="Date finished"
                 value={dateStr}
                 onChange={(e) => setDateStr(e.target.value)}
               />
@@ -5755,6 +5761,7 @@ function MediaModal({
             <textarea
               className="input input-note w-full resize-none"
               rows={3}
+              aria-label={status === "library" ? "Review or notes" : "Notes"}
               value={notes}
               onChange={(e) => setNotes(e.target.value)}
               placeholder={status === "library" ? "Jot a short review or thought (optional)…" : "Notes (optional)…"}
@@ -5782,6 +5789,7 @@ function MediaModal({
                 <input
                   className="input text-xs flex-1 !py-1.5"
                   type="text"
+                  aria-label="Add tag"
                   value={tagInput}
                   disabled={tags.length >= 10}
                   onChange={(e) => {
@@ -5829,7 +5837,7 @@ function MediaModal({
               )}
             </div>
 
-            <div className="flex gap-2 justify-end pt-1">
+            <div className="flex gap-2 justify-end pt-1 modal-sticky-actions">
               <button type="button" className="btn btn-ghost btn-sm" onClick={onClose}>
                 Cancel
               </button>
@@ -6423,15 +6431,33 @@ function RatingGrid({
       const heart = col;
       const head = 5 - row;
       const isSelected = headRating !== null && heartRating !== null && head === headRating && heart === heartRating;
+      const index = row * 6 + col;
+      const isTabStop = isSelected || (headRating === null && heartRating === null && index === 0);
       cells.push(
-        <div
+        <button
           key={`${head}-${heart}`}
+          type="button"
           className={`rating-cell ${isSelected ? "selected" : ""}`}
           onClick={() => onSelect(head, heart)}
           title={`Head ${head}, Heart ${heart}`}
-          role="button"
           aria-label={`Head ${head}, Heart ${heart}`}
           aria-pressed={isSelected}
+          tabIndex={isTabStop ? 0 : -1}
+          onKeyDown={(event) => {
+            const grid = event.currentTarget.closest(".rating-grid");
+            if (!grid) return;
+            const buttons = Array.from(grid.querySelectorAll<HTMLButtonElement>(".rating-cell"));
+            let next = index;
+            if (event.key === "ArrowRight") next = row * 6 + Math.min(5, col + 1);
+            else if (event.key === "ArrowLeft") next = row * 6 + Math.max(0, col - 1);
+            else if (event.key === "ArrowDown") next = Math.min(35, index + 6);
+            else if (event.key === "ArrowUp") next = Math.max(0, index - 6);
+            else if (event.key === "Home") next = 0;
+            else if (event.key === "End") next = 35;
+            else return;
+            event.preventDefault();
+            buttons[next]?.focus();
+          }}
         />
       );
     }

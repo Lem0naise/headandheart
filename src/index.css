@@ -1500,6 +1500,8 @@ dialog.modal-overlay::backdrop { background: transparent; }
 }
 
 .rating-cell {
+  appearance: none;
+  padding: 0;
   border-radius: 4px;
   cursor: pointer;
   background: rgba(255, 252, 246, 0.34);
@@ -4872,4 +4874,38 @@ div.home-sidebar-avatar {
   align-items: center;
   gap: 0.5rem;
   margin-top: 0.45rem;
+}
+
+
+.modal-sticky-actions {
+  position: sticky;
+  bottom: -1.25rem;
+  z-index: 2;
+  margin: 0 -1.35rem -1.25rem;
+  padding: 0.75rem 1.35rem;
+  background: var(--paper-surface);
+  border-top: 1px solid var(--app-rule);
+  border-radius: 0 0 14px 14px;
+}
+
+@media (max-width: 640px) {
+  .modal-overlay:has(.media-modal-content) {
+    padding: 0;
+    align-items: stretch;
+  }
+
+  .modal-content.media-modal-content {
+    max-width: none;
+    width: 100%;
+    height: 100dvh;
+    max-height: 100dvh;
+    border-radius: 0;
+    padding: 1rem;
+  }
+
+  .modal-content.media-modal-content .modal-sticky-actions {
+    bottom: -1rem;
+    margin: 0 -1rem -1rem;
+    padding: 0.65rem 1rem calc(0.65rem + env(safe-area-inset-bottom));
+  }
 }

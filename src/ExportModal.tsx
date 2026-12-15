@@ -1,7 +1,8 @@
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import { useQuery } from "convex/react";
 import { api } from "../convex/_generated/api";
 import type { MediaType, MediaEntry, CurrentlyItem, DnfItem, UnifiedMedia } from "./types";
+import { useModalDialog } from "./modalA11y";
 
 const TYPE_LABELS: Record<string, string> = {
   movie: "Movies",
@@ -64,13 +65,7 @@ export default function ExportModal({ onClose }: { onClose: () => void }) {
   const [mediaFilter, setMediaFilter] = useState<MediaType | "all">("all");
   const allMedia = useQuery(api.mediaEntries.getAllMedia) as UnifiedMedia[] | undefined;
 
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") onClose();
-    };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [onClose]);
+  const dialogRef = useModalDialog(onClose);
 
   const filtered = (allMedia ?? []).filter(
     (item) =>
@@ -92,7 +87,7 @@ export default function ExportModal({ onClose }: { onClose: () => void }) {
 
   return (
     <div className="modal-overlay" onClick={onClose}>
-      <div className="modal-content" onClick={(e) => e.stopPropagation()}>
+      <div className="modal-content" ref={dialogRef} role="dialog" aria-modal="true" aria-label="Export CSV" tabIndex={-1} onClick={(e) => e.stopPropagation()}>
         <div className="modal-header">
           <h2>Export CSV</h2>
         </div>
