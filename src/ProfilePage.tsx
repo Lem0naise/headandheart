@@ -12,6 +12,7 @@ import {
   computeJournalStats,
   filterEntriesByMediaType,
   friendlyType,
+  getAvailableYears,
   getNormalizedScore,
   isHeadHeartEntry,
   reexperienceVerb,
@@ -47,6 +48,7 @@ interface ProfilePageProps {
   footerContent?: React.ReactNode;
   /** Invoked after saving when the user's handle changed or was cleared. */
   onUsernameChanged?: (nextUsername: string | undefined) => void;
+  onOpenWrapped?: (year: number) => void;
   /** Optional inline actions (Wishlist, Log, etc.) shown in the entry detail modal. */
   entryActions?: (entry: MediaEntry) => React.ReactNode;
 }
@@ -272,6 +274,7 @@ export default function ProfilePage({
   lockedAction,
   footerContent,
   onUsernameChanged,
+  onOpenWrapped,
   entryActions,
 }: ProfilePageProps) {
   const generateUploadUrl = useMutation(api.users.generateUploadUrl);
@@ -279,6 +282,7 @@ export default function ProfilePage({
   const updateUserSettings = useMutation(api.users.updateUserSettings);
 
   const savedShowcase: ProfileShowcaseMode = settings.profileShowcase ?? "all";
+  const latestWrappedYear = useMemo(() => getAvailableYears(entries)[0], [entries]);
 
   const [editing, setEditing] = useState(false);
   const isEditing = !readOnly && (editing || !settings.displayName);
@@ -697,7 +701,7 @@ export default function ProfilePage({
 
   return (
     <div className="flex flex-col gap-5 pb-12">
-      <section className="page-sheet profile-header-card">
+      <section className={`page-sheet profile-header-card${isEditing ? " is-editing" : ""}`}>
         <h1 className="sr-only">{readOnly ? (settings.displayName || "Profile") : "Profile"}</h1>
         {!isEditing ? (
           <div className="profile-header-top">
@@ -724,6 +728,15 @@ export default function ProfilePage({
               {!readOnly && (
                 <button type="button" onClick={startEdit} className="btn btn-primary btn-sm">
                   Edit profile
+                </button>
+              )}
+              {!readOnly && onOpenWrapped && latestWrappedYear !== undefined && (
+                <button
+                  type="button"
+                  className="btn btn-sm btn-wrapped"
+                  onClick={() => onOpenWrapped(latestWrappedYear)}
+                >
+                  ✨ {latestWrappedYear} Wrapped
                 </button>
               )}
               {settings.username && (

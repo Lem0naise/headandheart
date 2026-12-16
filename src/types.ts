@@ -63,6 +63,44 @@ export const DEFAULT_PROFILE_VISIBILITY: ProfileVisibility = {
   showHeatmapAndScatter: true,
 };
 
+export type StatsSectionId =
+  | "journalStats"
+  | "headHeart"
+  | "favourites"
+  | "logsOverTime"
+  | "goals"
+  | "headHeartBars"
+  | "starDistribution"
+  | "byType"
+  | "journey"
+  | "vsWorld";
+
+export interface StatsVisibility {
+  journalStats: boolean;
+  headHeart: boolean;
+  favourites: boolean;
+  logsOverTime: boolean;
+  goals: boolean;
+  headHeartBars: boolean;
+  starDistribution: boolean;
+  byType: boolean;
+  journey: boolean;
+  vsWorld: boolean;
+}
+
+export const DEFAULT_STATS_VISIBILITY: StatsVisibility = {
+  journalStats: true,
+  headHeart: true,
+  favourites: true,
+  logsOverTime: true,
+  goals: false,
+  headHeartBars: false,
+  starDistribution: false,
+  byType: false,
+  journey: false,
+  vsWorld: false,
+};
+
 export interface YearlyGoal {
   year: number;
   target: number;
@@ -91,6 +129,7 @@ export interface UserSettings {
   avatarUrl?: string;
   profileShowcase?: ProfileShowcaseMode;
   profileVisibility?: ProfileVisibility;
+  statsVisibility?: StatsVisibility;
   yearlyGoals?: YearlyGoal[];
 }
 
@@ -241,10 +280,15 @@ export type SortOption =
   | "alphaAZ"
   | "alphaZA"
   | "rating"
-  | "ratingAscending";
+  | "ratingAscending"
+  | "ratingHead"
+  | "ratingHeart"
+  | "ratingDiff";
 
 export type AppMode = "library" | "currently" | "wishlist" | "dnf";
 export type StatusFilter = "all" | AppMode;
+
+export type RatingTypeFilter = "all" | "head_heart" | "stars_5" | "thumbs" | "unrated";
 
 export type UnifiedMedia =
   | (MediaEntry & { status: "library"; activityDate: number })
@@ -453,6 +497,221 @@ export type HeadHeartEntry = MediaEntry & { headRating: number; heartRating: num
 
 export function isHeadHeartEntry(e: MediaEntry): e is HeadHeartEntry {
   return e.headRating != null && e.heartRating != null;
+}
+
+const RATING_TYPE_ORDER: readonly Exclude<RatingTypeFilter, "all">[] = [
+  "head_heart",
+  "stars_5",
+  "thumbs",
+  "unrated",
+];
+
+/** Classifies a media entry into a single rating-type bucket. */
+export function getEntryRatingCategory(
+  entry: MediaEntry
+): Exclude<RatingTypeFilter, "all"> {
+  if (isHeadHeartEntry(entry)) return "head_heart";
+  const ratingSystem = entry.ratingSystem as string | undefined;
+  if (
+    (ratingSystem === "stars_5" || ratingSystem === "score_10") &&
+    typeof entry.rating === "number"
+  ) {
+    return "stars_5";
+  }
+  if (ratingSystem === "thumbs" && (entry.rating === 0 || entry.rating === 1)) {
+    return "thumbs";
+  }
+  return "unrated";
+}
+
+/** Returns the rating-type buckets present in `entries`, in canonical order. */
+export function getAvailableRatingCategories(
+  entries: MediaEntry[]
+): Exclude<RatingTypeFilter, "all">[] {
+  const present = new Set<Exclude<RatingTypeFilter, "all">>();
+  for (const entry of entries) {
+    present.add(getEntryRatingCategory(entry));
+  }
+  return RATING_TYPE_ORDER.filter((category) => present.has(category));
+}
+
+const JOURNAL_TYPE_LABELS: Record<MediaType, string> = {
+  movie: "Movie",
+  book: "Book",
+  tvshow: "TV",
+  videogame: "Game",
+  boardgame: "Board",
+};
+
+function journalSearchHaystack(item: UnifiedMedia): string {
+  const tags = item.tags ?? [];
+  const dnfReason = item.status === "dnf" ? item.reason : undefined;
+  const typeLabel = JOURNAL_TYPE_LABELS[item.type] ?? "";
+  return [
+    item.title,
+    item.creator ?? "",
+    item.notes ?? "",
+    dnfReason ?? "",
+    tags.join(" "),
+    tags.map((t) => `#${t}`).join(" "),
+    typeLabel,
+  ]
+    .join("\n")
+    .toLowerCase();
+}
+
+export interface JournalFilterOptions {
+  statusFilter?: StatusFilter;
+  typeFilter?: MediaType | "all";
+  tagFilter?: string | null;
+  ratingTypeFilter?: RatingTypeFilter;
+  searchQuery?: string;
+  sortOption?: SortOption;
+}
+
+/** Returns a new array of journal items sorted by the requested sort option. */
+export function sortUnifiedItems(
+  items: readonly UnifiedMedia[],
+  sortOption: SortOption = "dateNewest"
+): UnifiedMedia[] {
+  const sorted = [...items];
+
+  if (sortOption === "rating" || sortOption === "ratingAscending") {
+    const dir = sortOption === "rating" ? -1 : 1;
+    const decorated = sorted.map((item) => ({
+      item,
+      score: item.status === "library" ? getNormalizedScore(item, 50) : null,
+      specificity:
+        item.status === "library" && item.ratingSystem !== "thumbs" ? 1 : 0,
+    }));
+    decorated.sort((a, b) => {
+      if (a.score === null && b.score === null) {
+        return b.item.activityDate - a.item.activityDate;
+      }
+      if (a.score === null) return 1;
+      if (b.score === null) return -1;
+      if (a.score !== b.score) return (a.score - b.score) * dir;
+      if (dir === -1 && a.specificity !== b.specificity) {
+        return b.specificity - a.specificity;
+      }
+      return b.item.activityDate - a.item.activityDate;
+    });
+    return decorated.map((entry) => entry.item);
+  }
+
+  if (
+    sortOption === "ratingHead" ||
+    sortOption === "ratingHeart" ||
+    sortOption === "ratingDiff"
+  ) {
+    const decorated = sorted.map((item) => {
+      if (item.status !== "library" || !isHeadHeartEntry(item)) {
+        return { item, values: null as number[] | null };
+      }
+      const head = item.headRating;
+      const heart = item.heartRating;
+      if (sortOption === "ratingHead") {
+        return { item, values: [head, heart] };
+      }
+      if (sortOption === "ratingHeart") {
+        return { item, values: [heart, head] };
+      }
+      return {
+        item,
+        values: [
+          Math.abs(head - heart),
+          Math.max(head, heart),
+          getNormalizedScore(item, 50) ?? 0,
+        ],
+      };
+    });
+    decorated.sort((a, b) => {
+      if (a.values === null && b.values === null) {
+        return b.item.activityDate - a.item.activityDate;
+      }
+      if (a.values === null) return 1;
+      if (b.values === null) return -1;
+      for (let i = 0; i < a.values.length; i++) {
+        if (a.values[i] !== b.values[i]) return b.values[i] - a.values[i];
+      }
+      return b.item.activityDate - a.item.activityDate;
+    });
+    return decorated.map((entry) => entry.item);
+  }
+
+  switch (sortOption) {
+    case "dateNewest":
+      sorted.sort((a, b) => {
+        const byActivity = b.activityDate - a.activityDate;
+        if (byActivity !== 0) return byActivity;
+        return (
+          ((b as { _creationTime?: number })._creationTime ?? 0) -
+          ((a as { _creationTime?: number })._creationTime ?? 0)
+        );
+      });
+      break;
+    case "dateOldest":
+      sorted.sort((a, b) => a.activityDate - b.activityDate);
+      break;
+    case "alphaAZ":
+      sorted.sort((a, b) => a.title.localeCompare(b.title));
+      break;
+    case "alphaZA":
+      sorted.sort((a, b) => b.title.localeCompare(a.title));
+      break;
+  }
+  return sorted;
+}
+
+/** Filters the unified journal list and returns it sorted by `sortOption`. */
+export function filterAndSortJournalItems(
+  items: readonly UnifiedMedia[],
+  options: JournalFilterOptions = {}
+): UnifiedMedia[] {
+  const statusFilter = options.statusFilter ?? "all";
+  const typeFilter = options.typeFilter ?? "all";
+  const tagFilter = options.tagFilter ?? null;
+  const ratingTypeFilter = options.ratingTypeFilter ?? "all";
+  const searchQuery = options.searchQuery ?? "";
+  const sortOption = options.sortOption ?? "dateNewest";
+
+  const q = searchQuery.trim().toLowerCase();
+  const qTag = q.replace(/^#+/, "");
+  const matchesQuery = (haystack: string) =>
+    haystack.includes(q) || (qTag !== q && haystack.includes(qTag));
+
+  let filtered = [...items];
+
+  if (statusFilter === "all") {
+    // Keep the default All feed uncluttered: DNF items appear under the DNF tab,
+    // or when searching / filtering by tag.
+    if (!q && !tagFilter) {
+      filtered = filtered.filter((item) => item.status !== "dnf");
+    }
+  } else {
+    filtered = filtered.filter((item) => item.status === statusFilter);
+  }
+
+  if (typeFilter !== "all") {
+    filtered = filtered.filter((item) => item.type === typeFilter);
+  }
+  if (tagFilter) {
+    filtered = filtered.filter((item) => item.tags?.includes(tagFilter));
+  }
+  if (ratingTypeFilter !== "all") {
+    filtered = filtered.filter(
+      (item) =>
+        item.status === "library" &&
+        getEntryRatingCategory(item) === ratingTypeFilter
+    );
+  }
+  if (q) {
+    filtered = filtered.filter((item) =>
+      matchesQuery(journalSearchHaystack(item))
+    );
+  }
+
+  return sortUnifiedItems(filtered, sortOption);
 }
 
 export function friendlyType(type: string) {

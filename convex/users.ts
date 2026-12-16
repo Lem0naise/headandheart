@@ -57,6 +57,32 @@ export const DEFAULT_PROFILE_VISIBILITY = {
   showHeatmapAndScatter: true,
 };
 
+export const statsVisibilityValidator = v.object({
+  journalStats: v.boolean(),
+  headHeart: v.boolean(),
+  favourites: v.boolean(),
+  logsOverTime: v.boolean(),
+  goals: v.boolean(),
+  headHeartBars: v.boolean(),
+  starDistribution: v.boolean(),
+  byType: v.boolean(),
+  journey: v.boolean(),
+  vsWorld: v.boolean(),
+});
+
+export const DEFAULT_STATS_VISIBILITY = {
+  journalStats: true,
+  headHeart: true,
+  favourites: true,
+  logsOverTime: true,
+  goals: false,
+  headHeartBars: false,
+  starDistribution: false,
+  byType: false,
+  journey: false,
+  vsWorld: false,
+};
+
 /** Returns the current authenticated user's ID, or null if not signed in. */
 export const getCurrentUserId = query({
   args: {},
@@ -87,6 +113,7 @@ export const getUserSettings = query({
         colorTheme: "rose",
         profileShowcase: "all" as const,
         profileVisibility: DEFAULT_PROFILE_VISIBILITY,
+        statsVisibility: { ...DEFAULT_STATS_VISIBILITY },
       };
     }
     const existing = await ctx.db
@@ -108,6 +135,10 @@ export const getUserSettings = query({
       avatarUrl,
       profileShowcase: existing?.profileShowcase ?? ("all" as const),
       profileVisibility: existing?.profileVisibility ?? DEFAULT_PROFILE_VISIBILITY,
+      statsVisibility: {
+        ...DEFAULT_STATS_VISIBILITY,
+        ...(existing?.statsVisibility ?? {}),
+      },
       yearlyGoals: existing?.yearlyGoals ?? [],
     };
   },
@@ -176,6 +207,7 @@ export const updateUserSettings = mutation({
     ratingSystem: v.optional(ratingSystemValidator),
     colorTheme: v.optional(colorThemeValidator),
     profileShowcase: v.optional(profileShowcaseValidator),
+    statsVisibility: v.optional(statsVisibilityValidator),
   },
   handler: async (ctx, args) => {
     const userId = await getAuthUserId(ctx);
@@ -189,10 +221,12 @@ export const updateUserSettings = mutation({
         ratingSystem?: typeof args.ratingSystem;
         colorTheme?: typeof args.colorTheme;
         profileShowcase?: typeof args.profileShowcase;
+        statsVisibility?: typeof args.statsVisibility;
       } = {};
       if (args.ratingSystem !== undefined) updates.ratingSystem = args.ratingSystem;
       if (args.colorTheme !== undefined) updates.colorTheme = args.colorTheme;
       if (args.profileShowcase !== undefined) updates.profileShowcase = args.profileShowcase;
+      if (args.statsVisibility !== undefined) updates.statsVisibility = args.statsVisibility;
       await ctx.db.patch("userSettings", existing._id, updates);
     } else {
       await ctx.db.insert("userSettings", {
@@ -200,6 +234,7 @@ export const updateUserSettings = mutation({
         ratingSystem: args.ratingSystem ?? "head_heart",
         colorTheme: args.colorTheme,
         profileShowcase: args.profileShowcase,
+        statsVisibility: args.statsVisibility,
       });
     }
   },

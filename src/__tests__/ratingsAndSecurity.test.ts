@@ -5,6 +5,9 @@ import "./listSharing.test";
 import "./friendActivity.test";
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
+import { convexTest } from "convex-test";
+import schema from "../../convex/schema";
+import { api } from "../../convex/_generated/api";
 import {
   convertLegacyScore10ToStars,
   normalizeMediaEntryRating,
@@ -24,12 +27,16 @@ import {
   type RawProfileSettings,
 } from "../../convex/users";
 import {
+  DEFAULT_STATS_VISIBILITY,
   computeJournalStats,
   computeWrappedStats,
   countEntriesByMediaType,
+  filterAndSortJournalItems,
   filterEntriesByMediaType,
   findExistingMediaMatch,
   findLegacyMediaMatch,
+  getAvailableRatingCategories,
+  getEntryRatingCategory,
   getNormalizedScore,
   isHeadHeartEntry,
   mergeTags,
@@ -39,6 +46,7 @@ import {
   type DnfItem,
   type MediaEntry,
   type RatingSystem,
+  type UnifiedMedia,
   type WishlistItem,
   type WorkspaceData,
 } from "../types";
@@ -1105,6 +1113,40 @@ describe("URL state syncing (src/urlState)", () => {
     assert.equal(serializeHomeState(roundTrip, "auth-card").endsWith("#auth-card"), true);
   });
 
+  it("maps legacy weight URLs to Head/Heart sorts and omits weight when serialized", () => {
+    const legacyHead = parseHomeState("?sort=rating&weight=100");
+    assert.equal(legacyHead.sortOption, "ratingHead");
+    assert.equal(legacyHead.headWeight, 100);
+    assert.equal(serializeHomeState(legacyHead).includes("weight"), false);
+
+    const legacyHeart = parseHomeState("?sort=rating&weight=0");
+    assert.equal(legacyHeart.sortOption, "ratingHeart");
+    assert.equal(legacyHeart.headWeight, 0);
+    assert.equal(serializeHomeState(legacyHeart).includes("weight"), false);
+  });
+
+  it("round-trips Head/Heart sorts and ratingType filters and omits defaults", () => {
+    for (const sortOption of ["ratingHead", "ratingHeart", "ratingDiff"] as const) {
+      const parsed = parseHomeState(`?sort=${sortOption}`);
+      assert.equal(parsed.sortOption, sortOption);
+      const url = serializeHomeState(parsed);
+      assert.equal(url, `/?sort=${sortOption}`);
+      assert.equal(parseHomeState(url.slice(1)).sortOption, sortOption);
+    }
+
+    const filtered = parseHomeState("?ratingType=stars_5&sort=ratingDiff");
+    assert.equal(filtered.ratingTypeFilter, "stars_5");
+    assert.equal(filtered.sortOption, "ratingDiff");
+    const serialized = serializeHomeState(filtered);
+    assert.ok(serialized.includes("ratingType=stars_5"));
+    assert.equal(parseHomeState(serialized.slice(1)).ratingTypeFilter, "stars_5");
+
+    const defaults = parseHomeState("");
+    assert.equal(defaults.ratingTypeFilter, "all");
+    assert.equal(serializeHomeState(defaults).includes("ratingType"), false);
+    assert.equal(parseHomeState("?ratingType=invalid").ratingTypeFilter, "all");
+  });
+
   it("parses public routes and safely handles malformed profile encoding", () => {
     assert.deepEqual(parseRoutePath("/about"), { kind: "about" });
     assert.deepEqual(parseRoutePath("/import/"), { kind: "import" });
@@ -1353,4 +1395,254 @@ describe("Heatmap media type filtering", () => {
     assert.equal(computeJournalStats(emptyFilter).hotZone, "N/A");
   });
 
+});
+
+describe("Journal rating categories and sorting (src/types)", () => {
+  const toLibrary = (title: string, overrides: Partial<MediaEntry> = {}): UnifiedMedia => {
+    const entry = makeEntry({ title, ...overrides });
+    return { ...entry, status: "library", activityDate: entry.dateWatched };
+  };
+
+  it("classifies entries into rating-type categories", () => {
+    assert.equal(
+      getEntryRatingCategory(makeEntry({ ratingSystem: "head_heart", headRating: 4, heartRating: 5 })),
+      "head_heart"
+    );
+    assert.equal(
+      getEntryRatingCategory(makeEntry({ headRating: 2, heartRating: 3 })),
+      "head_heart"
+    );
+    assert.equal(
+      getEntryRatingCategory(makeEntry({ ratingSystem: "stars_5", rating: 4.5 })),
+      "stars_5"
+    );
+    assert.equal(
+      getEntryRatingCategory(
+        makeEntry({ ratingSystem: "score_10" as unknown as RatingSystem, rating: 7 })
+      ),
+      "stars_5"
+    );
+    assert.equal(
+      getEntryRatingCategory(makeEntry({ ratingSystem: "thumbs", rating: 1 })),
+      "thumbs"
+    );
+    assert.equal(
+      getEntryRatingCategory(makeEntry({ ratingSystem: "thumbs", rating: 0 })),
+      "thumbs"
+    );
+    assert.equal(getEntryRatingCategory(makeEntry({ ratingSystem: "none" })), "unrated");
+    assert.equal(getEntryRatingCategory(makeEntry()), "unrated");
+  });
+
+  it("lists available rating categories once, in canonical order", () => {
+    const entries: MediaEntry[] = [
+      makeEntry({ ratingSystem: "stars_5", rating: 4 }),
+      makeEntry({ ratingSystem: "thumbs", rating: 1 }),
+      makeEntry({ headRating: 5, heartRating: 4 }),
+      makeEntry(),
+      makeEntry({ ratingSystem: "stars_5", rating: 3 }),
+    ];
+    assert.deepEqual(getAvailableRatingCategories(entries), [
+      "head_heart",
+      "stars_5",
+      "thumbs",
+      "unrated",
+    ]);
+    assert.deepEqual(getAvailableRatingCategories([]), []);
+  });
+
+  it("ratingHead ranks Head 5 / Heart 1 above Head 4 / Heart 5 and sinks non-H&H entries", () => {
+    const a = toLibrary("A Head 5 Heart 1", {
+      dateWatched: 100,
+      headRating: 5,
+      heartRating: 1,
+    });
+    const b = toLibrary("B Head 4 Heart 5", {
+      dateWatched: 200,
+      headRating: 4,
+      heartRating: 5,
+    });
+    const c = toLibrary("C 5-Star", {
+      dateWatched: 300,
+      ratingSystem: "stars_5",
+      rating: 5,
+    });
+    const d = toLibrary("D Thumbs", {
+      dateWatched: 400,
+      ratingSystem: "thumbs",
+      rating: 1,
+    });
+    const sorted = filterAndSortJournalItems([c, b, d, a], { sortOption: "ratingHead" });
+    assert.deepEqual(
+      sorted.map((item) => item.title),
+      ["A Head 5 Heart 1", "B Head 4 Heart 5", "D Thumbs", "C 5-Star"]
+    );
+  });
+
+  it("ratingHeart ranks Head 1 / Heart 5 above Head 5 / Heart 3 and sinks non-H&H entries", () => {
+    const a = toLibrary("A Head 1 Heart 5", {
+      dateWatched: 100,
+      headRating: 1,
+      heartRating: 5,
+    });
+    const b = toLibrary("B Head 5 Heart 3", {
+      dateWatched: 200,
+      headRating: 5,
+      heartRating: 3,
+    });
+    const c = toLibrary("C 5-Star", {
+      dateWatched: 300,
+      ratingSystem: "stars_5",
+      rating: 5,
+    });
+    const sorted = filterAndSortJournalItems([c, b, a], { sortOption: "ratingHeart" });
+    assert.deepEqual(
+      sorted.map((item) => item.title),
+      ["A Head 1 Heart 5", "B Head 5 Heart 3", "C 5-Star"]
+    );
+  });
+
+  it("ratingDiff ranks by absolute Head/Heart gap and sinks non-H&H entries", () => {
+    const a = toLibrary("A Head 5 Heart 0", {
+      dateWatched: 100,
+      headRating: 5,
+      heartRating: 0,
+    });
+    const b = toLibrary("B Head 1 Heart 5", {
+      dateWatched: 200,
+      headRating: 1,
+      heartRating: 5,
+    });
+    const c = toLibrary("C Head 3 Heart 3", {
+      dateWatched: 300,
+      headRating: 3,
+      heartRating: 3,
+    });
+    const d = toLibrary("D 5-Star", {
+      dateWatched: 400,
+      ratingSystem: "stars_5",
+      rating: 5,
+    });
+    const sorted = filterAndSortJournalItems([d, c, b, a], { sortOption: "ratingDiff" });
+    assert.deepEqual(
+      sorted.map((item) => item.title),
+      ["A Head 5 Heart 0", "B Head 1 Heart 5", "C Head 3 Heart 3", "D 5-Star"]
+    );
+  });
+
+  it("Highest rated puts numeric 5.0 ahead of thumbs on ties and breaks ties by activityDate desc", () => {
+    const hh = toLibrary("Head Heart 5/5", {
+      dateWatched: 100,
+      ratingSystem: "head_heart",
+      headRating: 5,
+      heartRating: 5,
+    });
+    const stars = toLibrary("Stars 5", {
+      dateWatched: 200,
+      ratingSystem: "stars_5",
+      rating: 5,
+    });
+    const thumbs = toLibrary("Thumbs Up", {
+      dateWatched: 300,
+      ratingSystem: "thumbs",
+      rating: 1,
+    });
+    const sorted = filterAndSortJournalItems([thumbs, hh, stars], { sortOption: "rating" });
+    assert.deepEqual(
+      sorted.map((item) => item.title),
+      ["Stars 5", "Head Heart 5/5", "Thumbs Up"]
+    );
+  });
+
+  it("filters accurately by ratingTypeFilter", () => {
+    const items = [
+      toLibrary("Alpha Head Heart", {
+        dateWatched: 100,
+        ratingSystem: "head_heart",
+        headRating: 4,
+        heartRating: 5,
+      }),
+      toLibrary("Beta Stars", {
+        dateWatched: 200,
+        ratingSystem: "stars_5",
+        rating: 4.5,
+      }),
+      toLibrary("Gamma Legacy", {
+        dateWatched: 300,
+        ratingSystem: "score_10" as unknown as RatingSystem,
+        rating: 8,
+      }),
+      toLibrary("Delta Thumbs", {
+        dateWatched: 400,
+        ratingSystem: "thumbs",
+        rating: 1,
+      }),
+      toLibrary("Epsilon Unrated", { dateWatched: 500 }),
+    ];
+    const titlesFor = (ratingTypeFilter: "all" | "head_heart" | "stars_5" | "thumbs" | "unrated") =>
+      filterAndSortJournalItems(items, { ratingTypeFilter, sortOption: "alphaAZ" }).map(
+        (item) => item.title
+      );
+    assert.deepEqual(titlesFor("head_heart"), ["Alpha Head Heart"]);
+    assert.deepEqual(titlesFor("stars_5"), ["Beta Stars", "Gamma Legacy"]);
+    assert.deepEqual(titlesFor("thumbs"), ["Delta Thumbs"]);
+    assert.deepEqual(titlesFor("unrated"), ["Epsilon Unrated"]);
+    assert.deepEqual(titlesFor("all"), [
+      "Alpha Head Heart",
+      "Beta Stars",
+      "Delta Thumbs",
+      "Epsilon Unrated",
+      "Gamma Legacy",
+    ]);
+
+    const wishlist: UnifiedMedia = {
+      _id: "wish_1" as Id<"wishlistItems">,
+      title: "Zeta Wishlist",
+      type: "movie",
+      dateAdded: 600,
+      status: "wishlist",
+      activityDate: 600,
+    };
+    assert.deepEqual(
+      filterAndSortJournalItems([...items, wishlist], { ratingTypeFilter: "unrated" }).map(
+        (item) => item.title
+      ),
+      ["Epsilon Unrated"]
+    );
+  });
+});
+
+describe("Stats visibility settings (convex/users)", () => {
+  it("returns DEFAULT_STATS_VISIBILITY and persists custom statsVisibility cleanly", async () => {
+    const t = convexTest(schema, {
+      "./_generated/api.js": () => import("../../convex/_generated/api"),
+      "./users.ts": () => import("../../convex/users"),
+    });
+    const userId = await t.run((ctx) => ctx.db.insert("users", {}));
+    const authed = t.withIdentity({ subject: userId });
+
+    const defaults = await authed.query(api.users.getUserSettings, {});
+    assert.deepEqual(defaults.statsVisibility, DEFAULT_STATS_VISIBILITY);
+
+    const custom = {
+      journalStats: false,
+      headHeart: true,
+      favourites: false,
+      logsOverTime: true,
+      goals: true,
+      headHeartBars: true,
+      starDistribution: false,
+      byType: true,
+      journey: true,
+      vsWorld: true,
+    };
+    await authed.mutation(api.users.updateUserSettings, { statsVisibility: custom });
+    const updated = await authed.query(api.users.getUserSettings, {});
+    assert.deepEqual(updated.statsVisibility, custom);
+
+    await authed.mutation(api.users.updateUserSettings, { ratingSystem: "stars_5" });
+    const afterOtherUpdate = await authed.query(api.users.getUserSettings, {});
+    assert.deepEqual(afterOtherUpdate.statsVisibility, custom);
+    assert.equal(afterOtherUpdate.ratingSystem, "stars_5");
+  });
 });

@@ -34,7 +34,9 @@ import {
   COLOR_THEMES,
   PROFILE_PRIVACY_OPTIONS,
   findExistingMediaMatch,
+  filterAndSortJournalItems,
   findLegacyMediaMatch,
+  getAvailableRatingCategories,
   getNormalizedScore,
   mergeTags,
   normalizeTag,
@@ -45,6 +47,7 @@ import {
   type FriendRelation,
   type MediaEntry,
   type MediaType,
+  type RatingTypeFilter,
   type RoutePath,
   type CurrentlyItem,
   type SortOption,
@@ -1367,6 +1370,7 @@ function UsernameProfileRoute({
   onBack,
   onUsernameChanged,
   onOpenCompare,
+  onOpenWrapped,
   onSignIn,
   onToast,
   entryActions,
@@ -1376,6 +1380,7 @@ function UsernameProfileRoute({
   onBack: () => void;
   onUsernameChanged: (nextHandle: string | undefined) => void;
   onOpenCompare: (handle: string) => void;
+  onOpenWrapped?: (year: number) => void;
   onSignIn: () => void;
   onToast: (msg: string) => void;
   entryActions?: (entry: MediaEntry) => ReactNode;
@@ -1611,6 +1616,7 @@ function UsernameProfileRoute({
             onBack={onBack}
             onToast={onToast}
             onUsernameChanged={profile.isSelf ? onUsernameChanged : undefined}
+            onOpenWrapped={profile.isSelf ? onOpenWrapped : undefined}
             entryActions={entryActions}
           />
         </Suspense>
@@ -1642,7 +1648,7 @@ export default function App() {
     tagFilter,
     searchQuery,
     sortOption,
-    headWeight,
+    ratingTypeFilter,
     inspectingKey,
     wrappedYear,
     wrappedSlide,
@@ -1837,7 +1843,7 @@ export default function App() {
           tagFilter ||
           searchQuery ||
           sortOption !== "dateNewest" ||
-          headWeight !== 50 ||
+          ratingTypeFilter !== "all" ||
           inspectingKey ||
           view !== "home" ||
           wrappedYear !== undefined ||
@@ -1853,7 +1859,7 @@ export default function App() {
     } else if (robots) {
       robots.remove();
     }
-  }, [route, statusFilter, typeFilter, tagFilter, searchQuery, sortOption, headWeight, inspectingKey, view, wrappedYear, wrappedSlide]);
+  }, [route, statusFilter, typeFilter, tagFilter, searchQuery, sortOption, ratingTypeFilter, inspectingKey, view, wrappedYear, wrappedSlide]);
 
   const [cachedWorkspace, setCachedWorkspaceState] = useState<WorkspaceData | null>(() =>
     getCachedWorkspace()
@@ -2116,8 +2122,21 @@ export default function App() {
     (s: SortOption) => updateHome({ sortOption: s }, "push"),
     [updateHome]
   );
-  const handleHeadWeightChange = useCallback(
-    (w: number) => updateHome({ headWeight: w }, "replace"),
+  const handleRatingTypeFilterChange = useCallback(
+    (f: RatingTypeFilter) =>
+      updateHome((prev) => {
+        const isHeadHeartSort =
+          prev.sortOption === "ratingHead" ||
+          prev.sortOption === "ratingHeart" ||
+          prev.sortOption === "ratingDiff";
+        return {
+          ratingTypeFilter: f,
+          ...(isHeadHeartSort && f !== "all" && f !== "head_heart"
+            ? { sortOption: "rating" as const }
+            : {}),
+          inspectingKey: null,
+        };
+      }, "push"),
     [updateHome]
   );
   const handleInspectKeyChange = useCallback(
@@ -2250,6 +2269,9 @@ export default function App() {
             }}
             onUsernameChanged={replaceWithProfileUrl}
             onOpenCompare={(handle) => navigate(`/compare/${encodeURIComponent(handle)}`)}
+            onOpenWrapped={(yr) => {
+              updateHome({ view: "wrapped", wrappedYear: yr, wrappedSlide: 0 }, "push");
+            }}
             onSignIn={navigateToSignIn}
             onToast={(msg) => setToast(msg)}
             entryActions={renderProfileEntryActions}
@@ -2270,8 +2292,8 @@ export default function App() {
                       onTagFilterChange={handleTagFilterChange}
                       sortOption={sortOption}
                       onSortOptionChange={handleSortOptionChange}
-                      headWeight={headWeight}
-                      onHeadWeightChange={handleHeadWeightChange}
+                      ratingTypeFilter={ratingTypeFilter}
+                      onRatingTypeFilterChange={handleRatingTypeFilterChange}
                       searchQuery={deferredSearchQuery}
                       onSearchChange={handleSearchChange}
                       onFocusSearch={() => searchFocusRef.current?.()}
@@ -2321,11 +2343,9 @@ export default function App() {
                           entries={workspace.library}
                           ratingSystem={ratingSystem}
                           yearlyGoals={workspace.settings.yearlyGoals}
+                          statsVisibility={workspace.settings.statsVisibility}
                           readOnly={isReadOnly}
                           onBack={() => openHomeView("home")}
-                          onOpenWrapped={(yr) => {
-                            updateHome({ view: "wrapped", wrappedYear: yr, wrappedSlide: 0 }, "push");
-                          }}
                           onToast={(msg) => setToast(msg)}
                         />
                       ) : (
@@ -2345,7 +2365,7 @@ export default function App() {
                           initialSlide={wrappedSlide ?? 0}
                           displayName={workspace.settings.displayName}
                           onSlideChange={handleWrappedSlideChange}
-                          onBack={() => updateHome({ view: "stats" }, "push")}
+                          onBack={() => openHomeView("profile")}
                         />
                       ) : (
                         <StatsLoadingSkeleton />
@@ -2386,6 +2406,9 @@ export default function App() {
                           onBack={() => openHomeView("home")}
                           onToast={(msg) => setToast(msg)}
                           onUsernameChanged={replaceWithProfileUrl}
+                          onOpenWrapped={(yr) => {
+                            updateHome({ view: "wrapped", wrappedYear: yr, wrappedSlide: 0 }, "push");
+                          }}
                           entryActions={renderProfileEntryActions}
                         />
                       ) : (
@@ -2439,8 +2462,8 @@ export default function App() {
             <span>Journal</span>
           </button>
           <button
-            className={route.kind === "home" && (view === "stats" || view === "wrapped") ? "active" : ""}
-            aria-current={route.kind === "home" && (view === "stats" || view === "wrapped") ? "page" : undefined}
+            className={route.kind === "home" && view === "stats" ? "active" : ""}
+            aria-current={route.kind === "home" && view === "stats" ? "page" : undefined}
             onClick={() => openHomeView("stats")}
           >
             {Icons.chart}
@@ -2448,13 +2471,13 @@ export default function App() {
           </button>
           <button
             className={
-              (route.kind === "home" && (view === "profile" || view === "friends")) ||
+              (route.kind === "home" && (view === "profile" || view === "friends" || view === "wrapped")) ||
               route.kind === "compare" ||
               isViewingOwnUsernameRoute
                 ? "active"
                 : ""
             }
-            aria-current={(route.kind === "home" && (view === "profile" || view === "friends")) || isViewingOwnUsernameRoute ? "page" : undefined}
+            aria-current={(route.kind === "home" && (view === "profile" || view === "friends" || view === "wrapped")) || isViewingOwnUsernameRoute ? "page" : undefined}
             onClick={() => openHomeView("profile")}
           >
             {Icons.user}
@@ -2612,21 +2635,26 @@ function Header({
             {([
               ["home", "Journal"],
               ["stats", "Stats"],
-              ["wrapped", "Wrapped"],
               ["lists", "Lists"],
               ["friends", "Friends"],
               ["profile", "Profile"],
-            ] as const).map(([viewName, label]) => (
-              <button
-                key={viewName}
-                type="button"
-                className={`header-primary-link ${route.kind === "home" && currentView === viewName ? "active" : ""}`}
-                aria-current={route.kind === "home" && currentView === viewName ? "page" : undefined}
-                onClick={() => onViewChange(viewName)}
-              >
-                {label}
-              </button>
-            ))}
+            ] as const).map(([viewName, label]) => {
+              const isActive =
+                route.kind === "home" &&
+                (currentView === viewName ||
+                  (viewName === "profile" && currentView === "wrapped"));
+              return (
+                <button
+                  key={viewName}
+                  type="button"
+                  className={`header-primary-link ${isActive ? "active" : ""}`}
+                  aria-current={isActive ? "page" : undefined}
+                  onClick={() => onViewChange(viewName)}
+                >
+                  {label}
+                </button>
+              );
+            })}
           </nav>
         )}
 
@@ -3048,6 +3076,12 @@ function SignInForm() {
   );
 }
 
+function isHeadHeartSortOption(
+  sort: SortOption
+): sort is "ratingHead" | "ratingHeart" | "ratingDiff" {
+  return sort === "ratingHead" || sort === "ratingHeart" || sort === "ratingDiff";
+}
+
 function Content({
   workspace,
   statusFilter,
@@ -3058,8 +3092,8 @@ function Content({
   onTagFilterChange,
   sortOption,
   onSortOptionChange,
-  headWeight,
-  onHeadWeightChange,
+  ratingTypeFilter,
+  onRatingTypeFilterChange,
   searchQuery,
   onSearchChange,
   onFocusSearch,
@@ -3081,8 +3115,8 @@ function Content({
   onTagFilterChange: (t: string | null) => void;
   sortOption: SortOption;
   onSortOptionChange: (s: SortOption) => void;
-  headWeight: number;
-  onHeadWeightChange: (w: number) => void;
+  ratingTypeFilter: RatingTypeFilter;
+  onRatingTypeFilterChange: (f: RatingTypeFilter) => void;
   searchQuery: string;
   onSearchChange: (q: string) => void;
   onFocusSearch: () => void;
@@ -3170,26 +3204,6 @@ function Content({
     ];
   }, [workspace]);
 
-  const indexedItems = useMemo(() => {
-    return allUnified.map((item) => {
-      const typeLabel = MEDIA_TYPE_MAP.get(item.type)?.label ?? "";
-      const dnfReason = item.status === "dnf" ? item.reason : undefined;
-      const tags = item.tags ?? [];
-      const haystack = [
-        item.title,
-        item.creator ?? "",
-        item.notes ?? "",
-        dnfReason ?? "",
-        tags.join(" "),
-        tags.map((t) => `#${t}`).join(" "),
-        typeLabel,
-      ]
-        .join("\n")
-        .toLowerCase();
-      return { item, haystack };
-    });
-  }, [allUnified]);
-
   const availableTags = useMemo(() => {
     const countsMap = new Map<string, number>();
     for (const item of allUnified) {
@@ -3210,81 +3224,56 @@ function Content({
     [allUnified, inspectingKey]
   );
 
-  const hasHeadHeartEntries = useMemo(
-    () => (workspace?.library ?? []).some((e) => e.headRating != null && e.heartRating != null),
-    [workspace]
+  const libraryEntries = workspace?.library;
+  const availableRatingCategories = useMemo(
+    () => getAvailableRatingCategories(libraryEntries ?? []),
+    [libraryEntries]
   );
-
+  const hasAnyRatedEntries = availableRatingCategories.some((c) => c !== "unrated");
+  const hasHeadHeartEntries = availableRatingCategories.includes("head_heart");
   const showRatingSort =
-    (statusFilter === "all" || statusFilter === "library") && ratingSystem !== "none";
-  const effectiveSortOption: SortOption =
-    !showRatingSort && (sortOption === "rating" || sortOption === "ratingAscending")
+    (statusFilter === "all" || statusFilter === "library") && hasAnyRatedEntries;
+  const showRatingTypeFilter =
+    (statusFilter === "all" || statusFilter === "library") &&
+    availableRatingCategories.length >= 2;
+  const effectiveRatingTypeFilter: RatingTypeFilter =
+    showRatingTypeFilter &&
+    (ratingTypeFilter === "all" || availableRatingCategories.includes(ratingTypeFilter))
+      ? ratingTypeFilter
+      : "all";
+  const canUseHeadHeartSorts =
+    hasHeadHeartEntries &&
+    (effectiveRatingTypeFilter === "all" || effectiveRatingTypeFilter === "head_heart");
+  const effectiveSortOption: SortOption = !showRatingSort
+    ? sortOption === "rating" ||
+      sortOption === "ratingAscending" ||
+      isHeadHeartSortOption(sortOption)
       ? "dateNewest"
-      : sortOption;
-  const isSortingByRating =
-    showRatingSort && (effectiveSortOption === "rating" || effectiveSortOption === "ratingAscending");
+      : sortOption
+    : isHeadHeartSortOption(sortOption) && !canUseHeadHeartSorts
+    ? "rating"
+    : sortOption;
 
-  const filteredItems = useMemo(() => {
-    const q = searchQuery.trim().toLowerCase();
-    const qTag = q.replace(/^#+/, "");
-    const matchesQuery = (haystack: string) =>
-      haystack.includes(q) || (qTag !== q && haystack.includes(qTag));
-    let list = indexedItems;
-
-    if (statusFilter === "all") {
-      // Keep default All feed uncluttered: DNF items appear under the DNF tab, or when searching / filtering by tag
-      if (!q && !tagFilter) {
-        list = list.filter(({ item }) => item.status !== "dnf");
-      }
-    } else {
-      list = list.filter(({ item }) => item.status === statusFilter);
-    }
-    if (typeFilter !== "all") {
-      list = list.filter(({ item }) => item.type === typeFilter);
-    }
-    if (tagFilter) {
-      list = list.filter(({ item }) => item.tags?.includes(tagFilter));
-    }
-    if (q) {
-      list = list.filter(({ haystack }) => matchesQuery(haystack));
-    }
-
-    const items = list.map(({ item }) => item);
-    switch (effectiveSortOption) {
-      case "dateNewest":
-        items.sort((a, b) =>
-          b.activityDate - a.activityDate ||
-          ((b as { _creationTime?: number })._creationTime ?? 0) -
-            ((a as { _creationTime?: number })._creationTime ?? 0)
-        );
-        break;
-      case "dateOldest":
-        items.sort((a, b) => a.activityDate - b.activityDate);
-        break;
-      case "alphaAZ":
-        items.sort((a, b) => a.title.localeCompare(b.title));
-        break;
-      case "alphaZA":
-        items.sort((a, b) => b.title.localeCompare(a.title));
-        break;
-      case "rating":
-      case "ratingAscending": {
-        const dir = effectiveSortOption === "rating" ? -1 : 1;
-        const decorated = items.map((item) => ({
-          item,
-          score: item.status === "library" ? getNormalizedScore(item, headWeight) : null,
-        }));
-        decorated.sort((a, b) => {
-          if (a.score === null && b.score === null) return b.item.activityDate - a.item.activityDate;
-          if (a.score === null) return 1;
-          if (b.score === null) return -1;
-          return (a.score - b.score) * dir;
-        });
-        return decorated.map((entry) => entry.item);
-      }
-    }
-    return items;
-  }, [indexedItems, statusFilter, typeFilter, tagFilter, searchQuery, effectiveSortOption, headWeight]);
+  const filteredItems = useMemo(
+    () =>
+      filterAndSortJournalItems(allUnified, {
+        statusFilter,
+        typeFilter,
+        tagFilter,
+        ratingTypeFilter: effectiveRatingTypeFilter,
+        searchQuery,
+        sortOption: effectiveSortOption,
+      }),
+    [
+      allUnified,
+      statusFilter,
+      typeFilter,
+      tagFilter,
+      effectiveRatingTypeFilter,
+      searchQuery,
+      effectiveSortOption,
+    ]
+  );
 
   // Global keyboard shortcuts: '/' or 'f' focuses search, 'n' opens quick log
   useEffect(() => {
@@ -3379,6 +3368,29 @@ function Content({
             </select>
           )}
 
+          {showRatingTypeFilter && (
+            <select
+              className="select select-compact"
+              aria-label="Filter by rating type"
+              value={effectiveRatingTypeFilter}
+              onChange={(e) => onRatingTypeFilterChange(e.target.value as RatingTypeFilter)}
+            >
+              <option value="all">All ratings</option>
+              {availableRatingCategories.includes("head_heart") && (
+                <option value="head_heart">Head &amp; Heart</option>
+              )}
+              {availableRatingCategories.includes("stars_5") && (
+                <option value="stars_5">5-Star</option>
+              )}
+              {availableRatingCategories.includes("thumbs") && (
+                <option value="thumbs">Thumbs</option>
+              )}
+              {availableRatingCategories.includes("unrated") && (
+                <option value="unrated">Unrated</option>
+              )}
+            </select>
+          )}
+
           <select
             className="select select-compact"
             aria-label="Sort entries"
@@ -3387,10 +3399,19 @@ function Content({
           >
             <option value="dateNewest">Newest</option>
             <option value="dateOldest">Oldest</option>
-            <option value="alphaAZ">A–Z</option>
-            <option value="alphaZA">Z–A</option>
             {showRatingSort && <option value="rating">Highest rated</option>}
             {showRatingSort && <option value="ratingAscending">Lowest rated</option>}
+            {showRatingSort && canUseHeadHeartSorts && (
+              <option value="ratingHead">Highest Head</option>
+            )}
+            {showRatingSort && canUseHeadHeartSorts && (
+              <option value="ratingHeart">Highest Heart</option>
+            )}
+            {showRatingSort && canUseHeadHeartSorts && (
+              <option value="ratingDiff">Biggest difference</option>
+            )}
+            <option value="alphaAZ">A–Z</option>
+            <option value="alphaZA">Z–A</option>
           </select>
         </div>
 
@@ -3405,22 +3426,6 @@ function Content({
               <span>#{tagFilter}</span>
               <span aria-hidden="true">×</span>
             </button>
-          </div>
-        )}
-
-        {isSortingByRating && hasHeadHeartEntries && (
-          <div className="weight-slider w-full justify-center">
-            <span style={{ color: "var(--color-secondary)" }}>Head {headWeight}%</span>
-            <input
-              type="range"
-              min="0"
-              max="100"
-              value={headWeight}
-              onChange={(e) => onHeadWeightChange(Number(e.target.value))}
-              className="slider"
-              aria-label="Head versus heart weighting"
-            />
-            <span style={{ color: "var(--color-primary)" }}>{100 - headWeight}% Heart</span>
           </div>
         )}
       </div>
@@ -3598,7 +3603,16 @@ function Content({
                 All media
               </button>
             )}
-            {!readOnly && !searchQuery.trim() && !tagFilter && typeFilter === "all" && statusFilter !== "dnf" && (
+            {effectiveRatingTypeFilter !== "all" && (
+              <button
+                type="button"
+                className="btn btn-ghost btn-sm"
+                onClick={() => onRatingTypeFilterChange("all")}
+              >
+                All ratings
+              </button>
+            )}
+            {!readOnly && !searchQuery.trim() && !tagFilter && typeFilter === "all" && effectiveRatingTypeFilter === "all" && statusFilter !== "dnf" && (
               <button type="button" className="btn btn-primary btn-sm" onClick={onOpenAddModal}>
                 {Icons.plus} Log something
               </button>
@@ -3612,7 +3626,9 @@ function Content({
               key={`${item.status}-${item._id}`}
               item={item}
               showStatusBadge={statusFilter === "all"}
-              headWeight={isSortingByRating ? headWeight : 50}
+              activeRatingSort={
+                isHeadHeartSortOption(effectiveSortOption) ? effectiveSortOption : undefined
+              }
               onInspect={handleCardInspect}
               onComplete={item.status === "currently" ? handleCardComplete : undefined}
               onTagClick={handleCardTagClick}
@@ -3628,14 +3644,8 @@ function Content({
   );
 }
 
-function RatingBadge({
-  entry,
-  headWeight = 50,
-}: {
-  entry: MediaEntry;
-  headWeight?: number;
-}) {
-  const normalizedScore = getNormalizedScore(entry, headWeight);
+function RatingBadge({ entry }: { entry: MediaEntry }) {
+  const normalizedScore = getNormalizedScore(entry);
   if (normalizedScore === null) return null;
   const effectiveSystem =
     entry.ratingSystem ??
@@ -3717,7 +3727,7 @@ function getProgressDisplay(
 const MediaCard = memo(function MediaCard({
   item,
   showStatusBadge,
-  headWeight = 50,
+  activeRatingSort,
   onInspect,
   onComplete,
   onTagClick,
@@ -3728,7 +3738,7 @@ const MediaCard = memo(function MediaCard({
 }: {
   item: UnifiedMedia;
   showStatusBadge: boolean;
-  headWeight?: number;
+  activeRatingSort?: SortOption;
   onInspect: (id: string, status: AppMode) => void;
   onComplete?: (item: CurrentlyItem) => void;
   onTagClick?: (tag: string) => void;
@@ -3821,7 +3831,7 @@ const MediaCard = memo(function MediaCard({
             <h3 className="entry-title">
               <button type="button" ref={titleRef} aria-haspopup="dialog">{item.title}</button>
             </h3>
-            {entry && <RatingBadge entry={entry} headWeight={headWeight} />}
+            {entry && <RatingBadge entry={entry} />}
             {entry && relogCount > 0 && (
               <span
                 className="relog-pill"
@@ -3841,7 +3851,25 @@ const MediaCard = memo(function MediaCard({
               <>
                 <span className="meta-dot" aria-hidden="true">·</span>
                 <span className="meta-hh">
-                  Head {entry.headRating} · Heart {entry.heartRating}
+                  <span
+                    className={`meta-hh-axis${
+                      activeRatingSort === "ratingHead" || activeRatingSort === "ratingDiff"
+                        ? " is-active"
+                        : ""
+                    }`}
+                  >
+                    Head {entry.headRating}
+                  </span>
+                  {" · "}
+                  <span
+                    className={`meta-hh-axis${
+                      activeRatingSort === "ratingHeart" || activeRatingSort === "ratingDiff"
+                        ? " is-active"
+                        : ""
+                    }`}
+                  >
+                    Heart {entry.heartRating}
+                  </span>
                 </span>
               </>
             )}
@@ -4846,8 +4874,7 @@ function MediaSearchAutocomplete({
   const key = `${type}:${text}`;
   const active = open && text.length >= 2 && text.length <= 80;
   const local = useQuery(api.catalog.search, active ? { type, text } : "skip");
-  const needProvider = active && local !== undefined &&
-    (more || !local.some(result => result.title.toLowerCase() === text.toLowerCase()));
+  const needProvider = active && local !== undefined && (more || text.length >= 3);
   const remote = external?.key === key ? external.results : null;
   const seen = new Set(local?.map(result => result.providerId));
   const results: SearchPickResult[] = [
@@ -4951,7 +4978,6 @@ function MediaSearchAutocomplete({
         <div className="autocomplete-dropdown" ref={dropdownRef}>
           <div id={listId} role="listbox">
           {results.map((result, index) => {
-            const isLocalCatalogue = Boolean(result.catalogId);
             return (
               <div
                 className={`autocomplete-row flex items-center ${index === safeActiveIndex ? "is-active" : ""}`}
@@ -4977,8 +5003,8 @@ function MediaSearchAutocomplete({
                     <span className="autocomplete-meta block text-xs opacity-75">
                       {[result.creator, result.year, MEDIA_TYPE_MAP.get(result.type)?.label].filter(Boolean).join(" · ")}
                       <span aria-hidden="true">·</span>
-                      <span className={`autocomplete-source ${isLocalCatalogue ? "is-catalogue" : ""}`}>
-                        {isLocalCatalogue ? "Catalogue" : providerName(result.type)}
+                      <span className="autocomplete-source">
+                        {providerName(result.type)}
                       </span>
                     </span>
                   </span>
