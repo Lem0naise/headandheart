@@ -1,4 +1,5 @@
 import { useState, type ReactNode } from "react";
+import { HeadHeartDial } from "./HeadHeartDial";
 import type { RatingSystem, RoutePath } from "./types";
 
 interface LandingPageProps {
@@ -72,8 +73,7 @@ const DEMO_ENTRIES: DemoEntry[] = [
 function renderDemoRating(entry: DemoEntry, system: RatingSystem) {
   if (entry.status !== "Done" || system === "none") return null;
   if (system === "head_heart" && entry.head != null && entry.heart != null) {
-    const avg = ((entry.head + entry.heart) / 2).toFixed(1);
-    return <span className="card-rating" style={{ color: "var(--color-accent)" }}>{avg}</span>;
+    return <HeadHeartDial head={entry.head} heart={entry.heart} size={34} />;
   }
   if (system === "stars_5" && entry.stars != null) {
     const full = Math.floor(entry.stars);
@@ -223,14 +223,6 @@ export default function LandingPage({
                   <span className="meta-creator">{entry.creator}</span>
                   <span className="meta-dot">·</span>
                   <span className="meta-date">{entry.date}</span>
-                  {previewSystem === "head_heart" && entry.head != null && entry.heart != null && (
-                    <>
-                      <span className="meta-dot">·</span>
-                      <span className="meta-hh">
-                        Head {entry.head} · Heart {entry.heart}
-                      </span>
-                    </>
-                  )}
                 </div>
                 {entry.progress && (
                   <div className="entry-progress">

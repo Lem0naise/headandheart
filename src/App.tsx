@@ -10,7 +10,7 @@ import {
 import { ConvexError } from "convex/values";
 import { useModalDialog } from "./modalA11y";
 import { handleRadioGroupKeyDown, handleTabListKeyDown } from "./filterNav";
-import { HeadHeartDial } from "./HeadHeartDial";
+import { BrandEmblem, HeadHeartDial } from "./HeadHeartDial";
 import { api } from "../convex/_generated/api";
 import type { Id } from "../convex/_generated/dataModel";
 import { useAuthActions } from "@convex-dev/auth/react";
@@ -2628,7 +2628,7 @@ function Header({
           className="logo"
           onClick={() => onViewChange("home")}
         >
-          <span className="logo-icon">{Icons.heart}</span>
+          <span className="logo-icon"><BrandEmblem size={28} /></span>
           <span>Head &amp; Heart</span>
         </button>
 
@@ -3781,11 +3781,6 @@ const MediaCard = memo(function MediaCard({
   const dnf = item.status === "dnf" ? item : null;
   const typeInfo = MEDIA_TYPE_MAP.get(item.type);
 
-  const effectiveSystem = entry
-    ? entry.ratingSystem ??
-      (entry.headRating != null && entry.heartRating != null ? "head_heart" : undefined)
-    : undefined;
-
   const { hasProgress, isSeasonEpisodeTracked, progressPct, progressLabel } = getProgressDisplay(
     currently ?? dnf
   );
@@ -3871,32 +3866,6 @@ const MediaCard = memo(function MediaCard({
               {dnf ? `Dropped ${formatShortDate(item.activityDate)}` : formatShortDate(item.activityDate)}
             </span>
             <span className="meta-rel">({formatRelativeDate(item.activityDate)})</span>
-            {entry && effectiveSystem === "head_heart" && entry.headRating != null && entry.heartRating != null && (
-              <>
-                <span className="meta-dot" aria-hidden="true">·</span>
-                <span className="meta-hh">
-                  <span
-                    className={`meta-hh-axis${
-                      activeRatingSort === "ratingHead" || activeRatingSort === "ratingDiff"
-                        ? " is-active"
-                        : ""
-                    }`}
-                  >
-                    Head {entry.headRating}
-                  </span>
-                  {" · "}
-                  <span
-                    className={`meta-hh-axis${
-                      activeRatingSort === "ratingHeart" || activeRatingSort === "ratingDiff"
-                        ? " is-active"
-                        : ""
-                    }`}
-                  >
-                    Heart {entry.heartRating}
-                  </span>
-                </span>
-              </>
-            )}
           </div>
 
           {/* Progress bar for In Progress or saved progress on DNF */}
