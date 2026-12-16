@@ -4,6 +4,7 @@ import { ConvexError } from "convex/values";
 import { api } from "../convex/_generated/api";
 import { handleTabListKeyDown } from "./filterNav";
 import { useModalDialog } from "./modalA11y";
+import { HeadHeartDial } from "./HeadHeartDial";
 import type { Id } from "../convex/_generated/dataModel";
 import {
     DEFAULT_STATS_VISIBILITY,
@@ -15,6 +16,7 @@ import {
     getAvailableYears,
     getEntriesForYear,
     getNormalizedScore,
+    isHeadHeartEntry,
     type HeadHeartEntry,
     type MediaEntry,
     type MediaType,
@@ -636,7 +638,15 @@ export default function StatsView({
                                         <strong className="block truncate">{entry.title}</strong>
                                         <span className="text-xs opacity-65 capitalize">{friendlyType(entry.type)}</span>
                                     </span>
-                                    {score !== null && <span className="diary-score">{score.toFixed(1)}</span>}
+                                    {isHeadHeartEntry(entry) ? (
+                                        <HeadHeartDial
+                                            head={entry.headRating}
+                                            heart={entry.heartRating}
+                                            size={32}
+                                        />
+                                    ) : (
+                                        score !== null && <span className="diary-score">{score.toFixed(1)}</span>
+                                    )}
                                 </div>
                             ))}
                         </div>

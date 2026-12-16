@@ -10,6 +10,7 @@ import {
 import { ConvexError } from "convex/values";
 import { useModalDialog } from "./modalA11y";
 import { handleRadioGroupKeyDown, handleTabListKeyDown } from "./filterNav";
+import { HeadHeartDial } from "./HeadHeartDial";
 import { api } from "../convex/_generated/api";
 import type { Id } from "../convex/_generated/dataModel";
 import { useAuthActions } from "@convex-dev/auth/react";
@@ -38,6 +39,7 @@ import {
   findLegacyMediaMatch,
   getAvailableRatingCategories,
   getNormalizedScore,
+  isHeadHeartEntry,
   mergeTags,
   normalizeTag,
   reexperienceVerb,
@@ -3644,7 +3646,29 @@ function Content({
   );
 }
 
-function RatingBadge({ entry }: { entry: MediaEntry }) {
+function RatingBadge({
+  entry,
+  activeRatingSort,
+}: {
+  entry: MediaEntry;
+  activeRatingSort?: SortOption;
+}) {
+  if (isHeadHeartEntry(entry)) {
+    const highlightAxis =
+      activeRatingSort === "ratingHead"
+        ? "head"
+        : activeRatingSort === "ratingHeart"
+        ? "heart"
+        : "both";
+    return (
+      <HeadHeartDial
+        head={entry.headRating}
+        heart={entry.heartRating}
+        size={34}
+        highlightAxis={highlightAxis}
+      />
+    );
+  }
   const normalizedScore = getNormalizedScore(entry);
   if (normalizedScore === null) return null;
   const effectiveSystem =
@@ -3831,7 +3855,7 @@ const MediaCard = memo(function MediaCard({
             <h3 className="entry-title">
               <button type="button" ref={titleRef} aria-haspopup="dialog">{item.title}</button>
             </h3>
-            {entry && <RatingBadge entry={entry} />}
+            {entry && <RatingBadge entry={entry} activeRatingSort={activeRatingSort} />}
             {entry && relogCount > 0 && (
               <span
                 className="relog-pill"
@@ -4041,10 +4065,6 @@ function MediaDetailModal({
   const dnf = item.status === "dnf" ? item : null;
   const typeInfo = MEDIA_TYPES.find((t) => t.value === item.type);
   const normalizedScore = entry ? getNormalizedScore(entry) : null;
-  const effectiveSystem = entry
-    ? entry.ratingSystem ??
-      (entry.headRating != null && entry.heartRating != null ? "head_heart" : undefined)
-    : undefined;
   const { hasProgress, isSeasonEpisodeTracked, progressPct, progressLabel } = getProgressDisplay(
     currently ?? dnf
   );
@@ -4267,8 +4287,11 @@ function MediaDetailModal({
                     : "Added"}{" "}
                   {formatShortDate(item.activityDate)} ({formatRelativeDate(item.activityDate)})
                 </span>
-                {entry && effectiveSystem === "head_heart" && entry.headRating != null && entry.heartRating != null && (
-                  <span>Head {entry.headRating}/5 · Heart {entry.heartRating}/5</span>
+                {entry && isHeadHeartEntry(entry) && (
+                  <span className="detail-hh-rating">
+                    <HeadHeartDial head={entry.headRating} heart={entry.heartRating} size={44} />
+                    <span>Head {entry.headRating}/5 · Heart {entry.heartRating}/5</span>
+                  </span>
                 )}
               </div>
             </div>

@@ -3,6 +3,7 @@ import { useQuery } from "convex/react";
 import { api } from "../convex/_generated/api";
 import type { CompareMediaType, CompareTitle } from "../convex/compareLogic";
 import { parseCompareSlide, serializeCompareUrl } from "./urlState";
+import { HeadHeartDial } from "./HeadHeartDial";
 
 interface CompareViewProps {
   username: string;
@@ -111,14 +112,24 @@ function CompareTitleCard({
         <div className="compare-scores-row">
           <div className="compare-score-box viewer">
             <span className="compare-score-label">{viewerName}</span>
-            <strong>{formatScore(item.viewerScore)}</strong>
+            <span className="compare-score-main">
+              {item.viewerHead != null && item.viewerHeart != null && (
+                <HeadHeartDial head={item.viewerHead} heart={item.viewerHeart} size={30} />
+              )}
+              <strong>{formatScore(item.viewerScore)}</strong>
+            </span>
             <span className="compare-score-detail">
               {scoreDetail(item.viewerHead, item.viewerHeart, item.viewerScore)}
             </span>
           </div>
           <div className="compare-score-box friend">
             <span className="compare-score-label">{friendName}</span>
-            <strong>{formatScore(item.friendScore)}</strong>
+            <span className="compare-score-main">
+              {item.friendHead != null && item.friendHeart != null && (
+                <HeadHeartDial head={item.friendHead} heart={item.friendHeart} size={30} />
+              )}
+              <strong>{formatScore(item.friendScore)}</strong>
+            </span>
             <span className="compare-score-detail">
               {scoreDetail(item.friendHead, item.friendHeart, item.friendScore)}
             </span>

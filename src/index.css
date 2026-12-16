@@ -48,6 +48,11 @@
   --accent-videogame: var(--color-accent);
   --accent-boardgame: var(--color-peach);
   --score-lit: 70%;
+
+  /* Head Heart dial semantic tokens (kept fixed across color themes) */
+  --hh-head: #9ec8fa;
+  --hh-heart: #f8a4c9;
+  --hh-track: color-mix(in srgb, var(--app-text) 16%, transparent);
 }
 
 :root[data-theme="light"] {
@@ -71,6 +76,10 @@
   --accent-boardgame: #a05a28;
   --score-lit: 34%;
   color-scheme: light;
+
+  --hh-head: #2e67a0;
+  --hh-heart: #c1447b;
+  --hh-track: color-mix(in srgb, var(--app-text) 14%, transparent);
 }
 
 html {
@@ -671,7 +680,7 @@ textarea:focus-visible {
 .entry-title-row {
   grid-area: title;
   display: flex;
-  align-items: baseline;
+  align-items: center;
   justify-content: space-between;
   gap: 0.6rem;
   min-width: 0;
@@ -705,6 +714,12 @@ textarea:focus-visible {
 .entry-note { grid-area: note; }
 .entry-body > .entry-tags { grid-area: tags; }
 .entry-expanded-meta { grid-area: expanded; }
+
+.hh-dial {
+  display: inline-block;
+  vertical-align: middle;
+  flex-shrink: 0;
+}
 
 .card-rating {
   font-family: var(--font-hand);
@@ -939,10 +954,17 @@ dialog.modal-overlay::backdrop { background: transparent; }
 .detail-dates {
   display: flex;
   flex-wrap: wrap;
+  align-items: center;
   gap: 0.35rem 0.85rem;
   margin-top: 0.35rem;
   font-size: 0.88rem;
   color: var(--app-muted);
+}
+
+.detail-hh-rating {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.5rem;
 }
 
 .detail-note {
@@ -4113,6 +4135,12 @@ dialog.modal-overlay::backdrop { background: transparent; }
   font-size: 1.3rem;
   line-height: 1.1;
   color: var(--app-text);
+}
+
+.compare-score-main {
+  display: flex;
+  align-items: center;
+  gap: 0.4rem;
 }
 
 .compare-score-detail {
