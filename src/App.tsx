@@ -3812,6 +3812,12 @@ const MediaCard = memo(function MediaCard({
   };
 
   const relogCount = entry?.relogs?.length ?? 0;
+  const hasPoster = Boolean(item.posterUrl && failedPoster !== item.posterUrl);
+  const hasRating = Boolean(
+    entry && (isHeadHeartEntry(entry) || getNormalizedScore(entry) !== null)
+  );
+  const showInlineStatus =
+    showStatusBadge && (item.status !== "library" || !hasRating);
   const hasQuickTransition =
     !readOnly && (Boolean(wishlist) || Boolean(currently && onComplete) || Boolean(dnf));
 
@@ -3824,8 +3830,8 @@ const MediaCard = memo(function MediaCard({
       }}
     >
       <div className="entry-layout">
-        <div className="entry-cover">
-          {item.posterUrl && failedPoster !== item.posterUrl && (
+        {hasPoster && (
+          <div className="entry-cover">
             <img
               src={item.posterUrl}
               alt=""
@@ -3837,20 +3843,15 @@ const MediaCard = memo(function MediaCard({
               referrerPolicy="no-referrer"
               onError={() => setFailedPoster(item.posterUrl)}
             />
-          )}
-          <span className="meta-type">
-            {typeInfo?.icon}
-            <span>{typeInfo?.label}</span>
-          </span>
-        </div>
+          </div>
+        )}
 
         <div className="entry-summary">
-          {/* Row 1: Big Title (+ rating badge & relog badge if applicable) */}
+          {/* Row 1: Big Title (+ relog badge & rating badge if applicable) */}
           <div className="entry-title-row">
             <h3 className="entry-title">
               <button type="button" ref={titleRef} aria-haspopup="dialog">{item.title}</button>
             </h3>
-            {entry && <RatingBadge entry={entry} activeRatingSort={activeRatingSort} />}
             {entry && relogCount > 0 && (
               <span
                 className="relog-pill"
@@ -3859,9 +3860,25 @@ const MediaCard = memo(function MediaCard({
                 ↻ {1 + relogCount}×
               </span>
             )}
+            {entry && <RatingBadge entry={entry} activeRatingSort={activeRatingSort} />}
           </div>
 
           <div className="entry-meta">
+            <span className="meta-type-status">
+              <span className="meta-type">
+                {typeInfo?.icon}
+                <span>{typeInfo?.label}</span>
+              </span>
+              {showInlineStatus && (
+                <>
+                  <span className="meta-dot" aria-hidden="true">·</span>
+                  <span className={`meta-status meta-status-${item.status}`}>
+                    {statusLabel(item.status)}
+                  </span>
+                </>
+              )}
+            </span>
+            <span className="meta-dot" aria-hidden="true">·</span>
             <span className="meta-date" title={formatRelativeDate(item.activityDate)}>
               {dnf ? `Dropped ${formatShortDate(item.activityDate)}` : formatShortDate(item.activityDate)}
             </span>
@@ -3909,50 +3926,43 @@ const MediaCard = memo(function MediaCard({
           </div>
         )}
 
-        {/* Status tag & 1-click transition: top-right on desktop, below card content on mobile */}
-        {(showStatusBadge || hasQuickTransition) && (
+        {/* 1-click transition: top-right on desktop, below card content on mobile */}
+        {hasQuickTransition && (
           <div className="entry-controls" onClick={(e) => e.stopPropagation()}>
-            {showStatusBadge && (
-              <span className={`status-tag status-tag-${item.status}`}>
-                {statusLabel(item.status)}
-              </span>
-            )}
-            {hasQuickTransition && (
-              <div className="entry-actions-bar">
-                {wishlist && (
-                  <button
-                    type="button"
-                    className="action-btn action-btn-accent"
-                    onClick={() => void handleStart()}
-                    disabled={busy}
-                  >
-                    {Icons.play}
-                    <span>Start</span>
-                  </button>
-                )}
-                {currently && onComplete && (
-                  <button
-                    type="button"
-                    className="action-btn action-btn-accent"
-                    onClick={() => onComplete(currently)}
-                  >
-                    {Icons.check}
-                    <span>Finish</span>
-                  </button>
-                )}
-                {dnf && (
-                  <button
-                    type="button"
-                    className="action-btn"
-                    onClick={() => void handleResumeDnf()}
-                    disabled={busy}
-                  >
-                    {Icons.play}
-                    <span>Resume</span>
-                  </button>
-                )}
-              </div>
-            )}
+            <div className="entry-actions-bar">
+              {wishlist && (
+                <button
+                  type="button"
+                  className="action-btn action-btn-accent"
+                  onClick={() => void handleStart()}
+                  disabled={busy}
+                >
+                  {Icons.play}
+                  <span>Start</span>
+                </button>
+              )}
+              {currently && onComplete && (
+                <button
+                  type="button"
+                  className="action-btn action-btn-accent"
+                  onClick={() => onComplete(currently)}
+                >
+                  {Icons.check}
+                  <span>Finish</span>
+                </button>
+              )}
+              {dnf && (
+                <button
+                  type="button"
+                  className="action-btn"
+                  onClick={() => void handleResumeDnf()}
+                  disabled={busy}
+                >
+                  {Icons.play}
+                  <span>Resume</span>
+                </button>
+              )}
+            </div>
           </div>
         )}
       </div>

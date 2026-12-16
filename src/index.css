@@ -599,19 +599,36 @@ textarea:focus-visible {
 
 .entry-layout {
   display: grid;
-  grid-template-columns: 3rem minmax(0, 1fr);
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-areas:
+    "summary"
+    "note"
+    "tags"
+    "controls";
+  column-gap: 0.75rem;
+  align-items: start;
+}
+
+.entry-layout:has(.entry-cover) {
+  grid-template-columns: 2.75rem minmax(0, 1fr);
   grid-template-areas:
     "cover summary"
     "note note"
     "tags tags"
     "controls controls";
-  column-gap: 0.75rem;
-  align-items: start;
 }
 
 @media (min-width: 768px) {
   .entry-layout:has(.entry-controls) {
-    grid-template-columns: 3rem minmax(0, 1fr) auto;
+    grid-template-columns: minmax(0, 1fr) auto;
+    grid-template-areas:
+      "summary controls"
+      "note note"
+      "tags tags";
+  }
+
+  .entry-layout:has(.entry-cover):has(.entry-controls) {
+    grid-template-columns: 2.75rem minmax(0, 1fr) auto;
     grid-template-areas:
       "cover summary controls"
       "note note note"
@@ -621,29 +638,7 @@ textarea:focus-visible {
 
 .entry-cover {
   grid-area: cover;
-  display: grid;
-  justify-items: center;
-  gap: 0.25rem;
-}
-
-.entry-cover .meta-type {
-  font-size: 0.85rem;
-  line-height: 1.2;
-  gap: 0.15rem;
-}
-
-.entry-cover .meta-type:only-child {
-  width: 100%;
-  min-height: 3.9rem;
-  flex-direction: column;
-  justify-content: center;
-  border-radius: 6px;
-  background: color-mix(in srgb, var(--type-accent) 10%, transparent);
-}
-
-.entry-cover .meta-type:only-child svg {
-  width: 1.25rem;
-  height: 1.25rem;
+  display: block;
 }
 
 .entry-summary {
@@ -673,16 +668,16 @@ textarea:focus-visible {
   flex: 1;
   min-width: 0;
   display: grid;
-  grid-template-columns: minmax(0, 1fr) auto;
+  grid-template-columns: minmax(0, 1fr);
   grid-template-areas:
-    "title controls"
-    "meta meta"
-    "progress progress"
-    "reason reason"
-    "note note"
-    "tags tags"
-    "expanded expanded";
-  column-gap: 0.65rem;
+    "title"
+    "meta"
+    "progress"
+    "reason"
+    "note"
+    "tags"
+    "controls"
+    "expanded";
 }
 
 .entry-title-row {
@@ -834,6 +829,38 @@ textarea:focus-visible {
 .meta-type svg {
   width: 13px;
   height: 13px;
+}
+
+.meta-type-status {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.32rem;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.meta-status {
+  font-weight: 600;
+  letter-spacing: 0.005em;
+}
+
+.meta-status-currently {
+  color: var(--accent-videogame);
+}
+
+.meta-status-wishlist {
+  color: color-mix(in srgb, var(--accent-movie) 86%, var(--app-text));
+}
+
+.meta-status-dnf {
+  color: var(--app-muted);
+  font-style: italic;
+  font-weight: 500;
+}
+
+.meta-status-library {
+  color: var(--accent-tvshow);
+  font-weight: 500;
 }
 
 .meta-dot {
@@ -2131,7 +2158,12 @@ dialog.modal-overlay::backdrop { background: transparent; }
 
   .entry-controls {
     justify-self: start;
-    margin-top: 0.55rem;
+    margin-top: 0.5rem;
+  }
+
+  .entry-controls .action-btn {
+    padding: 0.3rem 0.65rem;
+    font-size: 0.96rem;
   }
 
   .entry-actions-bar {

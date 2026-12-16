@@ -208,17 +208,22 @@ export default function LandingPage({
                   <h3 className="entry-title">{entry.title}</h3>
                   {renderDemoRating(entry, previewSystem)}
                 </div>
-                <div className="entry-controls">
-                  <span
-                    className={`status-tag ${
-                      entry.status === "Done" ? "status-tag-library" : "status-tag-currently"
-                    }`}
-                  >
-                    {entry.status}
-                  </span>
-                </div>
                 <div className="entry-meta">
-                  <span className="meta-type">{entry.typeLabel}</span>
+                  <span className="meta-type-status">
+                    <span className="meta-type">{entry.typeLabel}</span>
+                    {(entry.status !== "Done" || previewSystem === "none") && (
+                      <>
+                        <span className="meta-dot" aria-hidden="true">·</span>
+                        <span
+                          className={`meta-status ${
+                            entry.status === "Done" ? "meta-status-library" : "meta-status-currently"
+                          }`}
+                        >
+                          {entry.status}
+                        </span>
+                      </>
+                    )}
+                  </span>
                   <span className="meta-dot">·</span>
                   <span className="meta-creator">{entry.creator}</span>
                   <span className="meta-dot">·</span>
