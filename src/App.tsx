@@ -50,13 +50,21 @@ import {
   findExistingMediaMatch,
   filterAndSortJournalItems,
   findLegacyMediaMatch,
+  completeHeadHeartRerateEntry,
+  createHeadHeartRerateState,
   getAvailableRatingCategories,
+  getHeadHeartConversionQueue,
   getNormalizedScore,
+  getOriginalRatingLabel,
+  getWishlistPickCandidates,
   isHeadHeartEntry,
   mergeTags,
   normalizeTag,
+  pickWishlistItem,
   reexperienceVerb,
   resolveMovedNotes,
+  reviewSkippedHeadHeartEntries,
+  skipHeadHeartRerateEntry,
   type ColorThemeId,
   type FriendRelation,
   type MediaEntry,
@@ -2727,6 +2735,7 @@ export default function App() {
                   <SettingsPage
                     ratingSystem={ratingSystem}
                     settings={workspace.settings}
+                    entries={workspace.library}
                     theme={theme}
                     onThemeToggle={toggleTheme}
                     colorTheme={colorTheme}
@@ -3894,6 +3903,32 @@ function Content({
     ]
   );
 
+  const wishlistPickCandidates = useMemo(
+    () =>
+      getWishlistPickCandidates(allUnified, {
+        typeFilter,
+        tagFilter,
+        ratingTypeFilter: effectiveRatingTypeFilter,
+        searchQuery,
+        sortOption: "dateNewest",
+      }),
+    [allUnified, typeFilter, tagFilter, effectiveRatingTypeFilter, searchQuery]
+  );
+  const lastWishlistPickRef = useRef<string | null>(null);
+  const showWishlistPick = statusFilter === "wishlist" && (workspace?.wishlist.length ?? 0) > 0;
+  const handlePickForMe = useCallback(() => {
+    const picked = pickWishlistItem(wishlistPickCandidates, {
+      excludeId: lastWishlistPickRef.current,
+    });
+    if (!picked) {
+      onToast("No wishlist items match these filters.");
+      return;
+    }
+    lastWishlistPickRef.current = picked._id;
+    onToast(`Picked “${picked.title}” for you.`);
+    onInspectKeyChange({ id: picked._id, status: "wishlist" });
+  }, [wishlistPickCandidates, onInspectKeyChange, onToast]);
+
   // Global keyboard shortcuts: '/' or 'f' focuses search, 'n' opens quick log
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
@@ -4033,6 +4068,23 @@ function Content({
             <option value="alphaZA">Z–A</option>
           </select>
         </div>
+
+        {showWishlistPick && (
+          <button
+            type="button"
+            className="btn btn-primary btn-sm wishlist-pick-btn"
+            onClick={handlePickForMe}
+            disabled={wishlistPickCandidates.length === 0}
+            title={
+              wishlistPickCandidates.length === 0
+                ? "No wishlist items match these filters"
+                : `Pick from ${wishlistPickCandidates.length} filtered wishlist ${wishlistPickCandidates.length === 1 ? "item" : "items"}`
+            }
+          >
+            {Icons.dice}
+            <span>Pick for me</span>
+          </button>
+        )}
 
         {tagFilter && (
           <div className="w-full flex items-center gap-2 text-xs">
@@ -7414,6 +7466,7 @@ function CompleteModal({
 function SettingsPage({
   ratingSystem,
   settings,
+  entries,
   theme,
   onThemeToggle,
   colorTheme,
@@ -7424,6 +7477,7 @@ function SettingsPage({
 }: {
   ratingSystem: RatingSystem;
   settings: UserSettings;
+  entries: MediaEntry[];
   theme: Theme;
   onThemeToggle: () => void;
   colorTheme: ColorThemeId;
@@ -7435,6 +7489,8 @@ function SettingsPage({
   const updateUserSettings = useMutation(api.users.updateUserSettings);
   const updateUserProfile = useMutation(api.users.updateUserProfile);
   const [saving, setSaving] = useState(false);
+  const [showRerateQueue, setShowRerateQueue] = useState(false);
+  const conversionQueue = useMemo(() => getHeadHeartConversionQueue(entries), [entries]);
   const [savingTheme, setSavingTheme] = useState(false);
   const [savingPrivacy, setSavingPrivacy] = useState(false);
   const [privacy, setPrivacy] = useState(settings.profilePrivacy ?? "friends");
@@ -7526,6 +7582,27 @@ function SettingsPage({
                 </span>
               </button>
             ))}
+          </div>
+        </div>
+        <div className="rerate-settings-section">
+          <h2 className="text-xl mb-1">Convert to Head &amp; Heart</h2>
+          <p className="text-sm opacity-75 mb-3">
+            Saving a Head &amp; Heart rating replaces the original score. Skip an entry to keep its current rating.
+          </p>
+          <div className="rerate-settings-card">
+            <span className="rerate-settings-count">
+              {conversionQueue.length > 0
+                ? `${conversionQueue.length} single-score ${conversionQueue.length === 1 ? "entry" : "entries"} ready to re-rate`
+                : "No single-score entries need converting."}
+            </span>
+            <button
+              type="button"
+              className="btn btn-primary btn-sm"
+              disabled={conversionQueue.length === 0}
+              onClick={() => setShowRerateQueue(true)}
+            >
+              Start re-rating queue
+            </button>
           </div>
         </div>
         <div className="settings-row">
@@ -7646,7 +7723,241 @@ function SettingsPage({
           </div>
         </div>
       </div>
+      {showRerateQueue && (
+        <HeadHeartRerateModal
+          entries={entries}
+          onClose={() => setShowRerateQueue(false)}
+          onToast={onToast}
+        />
+      )}
     </section>
+  );
+}
+
+/** One-at-a-time queue converting single-score entries to Head & Heart without touching other fields. */
+function HeadHeartRerateModal({
+  entries,
+  onClose,
+  onToast,
+}: {
+  entries: MediaEntry[];
+  onClose: () => void;
+  onToast: (msg: string) => void;
+}) {
+  const updateEntry = useMutation(api.mediaEntries.updateMediaEntry);
+  const dialogRef = useModalDialog(onClose);
+  const [state, setState] = useState(() => createHeadHeartRerateState(entries));
+  const [headRating, setHeadRating] = useState<number | null>(null);
+  const [heartRating, setHeartRating] = useState<number | null>(null);
+  const [saving, setSaving] = useState(false);
+
+  const { queue, index, skipped, convertedIds } = state;
+  const current = index < queue.length ? queue[index] : null;
+  const isLast = index >= queue.length - 1;
+
+  const advance = () => {
+    setHeadRating(null);
+    setHeartRating(null);
+  };
+
+  const handleSkip = () => {
+    if (!current || saving) return;
+    setState((prev) => skipHeadHeartRerateEntry(prev));
+    advance();
+  };
+
+  const handleConvert = async () => {
+    if (!current || saving || headRating === null || heartRating === null) return;
+    const entryId = current._id;
+    const title = current.title;
+    setSaving(true);
+    try {
+      await updateEntry({
+        id: current._id,
+        ratingSystem: "head_heart",
+        headRating,
+        heartRating,
+        clearRating: false,
+      });
+      setState((prev) => completeHeadHeartRerateEntry(prev, entryId));
+      onToast(`Converted “${title}” to Head & Heart.`);
+      advance();
+    } catch (error) {
+      console.error("Failed to convert entry rating:", error);
+      onToast("Could not convert that rating. Please try again.");
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const handleReviewSkipped = () => {
+    if (skipped.length === 0) return;
+    setState((prev) => reviewSkippedHeadHeartEntries(prev));
+    advance();
+  };
+
+  const progress = queue.length > 0 ? Math.min(100, Math.round((index / queue.length) * 100)) : 100;
+  const typeInfo = current ? MEDIA_TYPE_MAP.get(current.type) : undefined;
+
+  return (
+    <div
+      className="modal-overlay"
+      onClick={(e) => {
+        if (e.target === e.currentTarget) onClose();
+      }}
+    >
+      <div
+        className="modal-content rerate-modal-content"
+        ref={dialogRef}
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="rerate-modal-title"
+        tabIndex={-1}
+      >
+        <div className="modal-header">
+          <h2 id="rerate-modal-title">
+            {current ? "Convert to Head & Heart" : "Re-rating complete"}
+          </h2>
+          <button type="button" className="icon-close-btn" onClick={onClose} aria-label="Close">
+            {Icons.close}
+          </button>
+        </div>
+
+        {!current ? (
+          <div className="rerate-done">
+            <p className="rerate-done-summary">
+              Converted {convertedIds.length} {convertedIds.length === 1 ? "entry" : "entries"}
+              {skipped.length > 0 ? ` and skipped ${skipped.length}` : ""}.
+            </p>
+            <p className="rerate-preserve-note">
+              Skipped entries keep their original single-score ratings.
+            </p>
+            <div className="rerate-footer">
+              <button type="button" className="btn btn-ghost btn-sm" onClick={onClose}>
+                Close
+              </button>
+              {skipped.length > 0 && (
+                <button
+                  type="button"
+                  className="btn btn-primary btn-sm"
+                  onClick={handleReviewSkipped}
+                >
+                  Review skipped ({skipped.length})
+                </button>
+              )}
+            </div>
+          </div>
+        ) : (
+          <>
+            <div className="rerate-progress-row">
+              <span>
+                Entry {index + 1} of {queue.length}
+              </span>
+              <span>{progress}%</span>
+            </div>
+            <div className="progress-bar rerate-progress-bar" aria-hidden="true">
+              <div className="progress-fill" style={{ width: `${progress}%` }} />
+            </div>
+
+            <div className="rerate-entry">
+              {current.posterUrl && (
+                <img
+                  src={current.posterUrl}
+                  alt=""
+                  className="detail-poster"
+                  decoding="async"
+                  referrerPolicy="no-referrer"
+                />
+              )}
+              <div className="min-w-0 flex-1">
+                <h3 className="detail-title">{current.title}</h3>
+                <div className={`entry-meta type-${current.type}`}>
+                  <span className="meta-type">
+                    {typeInfo?.icon}
+                    <span>{typeInfo?.label}</span>
+                  </span>
+                  {current.creator && (
+                    <>
+                      <span className="meta-dot" aria-hidden="true">·</span>
+                      <span className="meta-creator">{current.creator}</span>
+                    </>
+                  )}
+                  <span className="meta-dot" aria-hidden="true">·</span>
+                  <span>{formatShortDate(current.dateWatched)}</span>
+                </div>
+              </div>
+            </div>
+
+            <div className="rerate-original">
+              <div>
+                <span className="rerate-original-label">Original score</span>
+                <div className="rerate-original-value">
+                  <RatingBadge entry={current} size={38} />
+                  <strong>{getOriginalRatingLabel(current)}</strong>
+                </div>
+              </div>
+              <span className="rerate-original-note">
+                For reference — saving replaces it with your new Head &amp; Heart rating.
+              </span>
+            </div>
+
+            {current.notes && (
+              <details key={current._id} className="rerate-entry-note">
+                <summary>Show journal notes (may contain spoilers)</summary>
+                <p>{current.notes}</p>
+              </details>
+            )}
+
+            <div className="rating-picker-box rerate-picker">
+              <div className="flex items-center justify-between gap-2 flex-wrap mb-2">
+                <span className="text-xs opacity-70">New Head &amp; Heart rating</span>
+                {headRating !== null && heartRating !== null && (
+                  <span className="text-xs opacity-70" aria-live="polite">
+                    Head {headRating} · Heart {heartRating}
+                  </span>
+                )}
+              </div>
+              <RatingGrid
+                headRating={headRating}
+                heartRating={heartRating}
+                onSelect={(head, heart) => {
+                  setHeadRating(head);
+                  setHeartRating(heart);
+                }}
+              />
+            </div>
+
+            <p className="rerate-preserve-note">
+              Your date, notes, tags, favourite, cover, creator, title links and list memberships stay untouched.
+            </p>
+
+            <div className="rerate-footer">
+              <button type="button" className="btn btn-ghost btn-sm" onClick={onClose}>
+                Close
+              </button>
+              <div className="rerate-footer-actions">
+                <button
+                  type="button"
+                  className="btn btn-ghost btn-sm"
+                  onClick={handleSkip}
+                  disabled={saving}
+                >
+                  Skip
+                </button>
+                <button
+                  type="button"
+                  className="btn btn-primary btn-sm"
+                  onClick={() => void handleConvert()}
+                  disabled={saving || headRating === null || heartRating === null}
+                >
+                  {saving ? "Saving…" : isLast ? "Convert rating" : "Convert & next"}
+                </button>
+              </div>
+            </div>
+          </>
+        )}
+      </div>
+    </div>
   );
 }
 

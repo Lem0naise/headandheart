@@ -560,6 +560,127 @@ export function getAvailableRatingCategories(
   return RATING_TYPE_ORDER.filter((category) => present.has(category));
 }
 
+/** True for finished entries holding a single-axis score (stars or thumbs) that can be converted to Head & Heart. */
+export function isHeadHeartConversionCandidate(entry: MediaEntry): boolean {
+  const category = getEntryRatingCategory(entry);
+  return category === "stars_5" || category === "thumbs";
+}
+
+/** Returns single-score library entries in a stable newest-first queue for Head & Heart re-rating. */
+export function getHeadHeartConversionQueue(entries: readonly MediaEntry[]): MediaEntry[] {
+  return entries
+    .filter(isHeadHeartConversionCandidate)
+    .sort(
+      (a, b) =>
+        b.dateWatched - a.dateWatched ||
+        a.title.localeCompare(b.title) ||
+        a._id.localeCompare(b._id)
+    );
+}
+
+export interface HeadHeartRerateState {
+  queue: MediaEntry[];
+  index: number;
+  skipped: MediaEntry[];
+  convertedIds: string[];
+}
+
+/** Initial state for the one-at-a-time Head & Heart re-rating queue. */
+export function createHeadHeartRerateState(entries: readonly MediaEntry[]): HeadHeartRerateState {
+  return {
+    queue: getHeadHeartConversionQueue(entries),
+    index: 0,
+    skipped: [],
+    convertedIds: [],
+  };
+}
+
+/** Skips the current entry without changing it, keeping it available to review later. */
+export function skipHeadHeartRerateEntry(state: HeadHeartRerateState): HeadHeartRerateState {
+  const current = state.queue[state.index];
+  if (!current) return state;
+  return {
+    ...state,
+    index: state.index + 1,
+    skipped: [...state.skipped, current],
+  };
+}
+
+/** Records the current entry as converted and moves to the next one. */
+export function completeHeadHeartRerateEntry(
+  state: HeadHeartRerateState,
+  entryId: string
+): HeadHeartRerateState {
+  const current = state.queue[state.index];
+  if (!current || current._id !== entryId) return state;
+  return {
+    ...state,
+    index: state.index + 1,
+    convertedIds: [...state.convertedIds, entryId],
+  };
+}
+
+/** Requeues entries skipped during this session so they can be revisited. */
+export function reviewSkippedHeadHeartEntries(state: HeadHeartRerateState): HeadHeartRerateState {
+  if (state.skipped.length === 0) return state;
+  return {
+    ...state,
+    queue: state.skipped,
+    index: 0,
+    skipped: [],
+  };
+}
+
+/** Human-readable label for an entry's original score, preserving legacy 1-10 scale context. */
+export function getOriginalRatingLabel(entry: MediaEntry): string {
+  const category = getEntryRatingCategory(entry);
+  if (category === "stars_5") {
+    const raw =
+      (entry.ratingSystem as string) === "score_10" && entry.rating != null
+        ? entry.rating / 2
+        : entry.rating;
+    if (raw == null || !Number.isFinite(raw)) return "Unrated";
+    const value = Number.isInteger(raw) ? String(raw) : raw.toFixed(1);
+    return `${value} / 5 stars`;
+  }
+  if (category === "thumbs") {
+    return entry.rating === 1 ? "Thumbs up" : "Thumbs down";
+  }
+  if (category === "head_heart") {
+    return `Head ${entry.headRating} / Heart ${entry.heartRating}`;
+  }
+  return "Unrated";
+}
+
+/** Returns wishlist candidates matching the active journal filters, ignoring the status tab itself. */
+export function getWishlistPickCandidates(
+  items: readonly UnifiedMedia[],
+  options: JournalFilterOptions = {}
+): WishlistItem[] {
+  return filterAndSortJournalItems(items, { ...options, statusFilter: "wishlist" })
+    .filter((item): item is UnifiedMedia & { status: "wishlist" } => item.status === "wishlist")
+    .map((item) => item);
+}
+
+/**
+ * Randomly picks one item, optionally avoiding the previous pick so repeated
+ * presses shuffle through choices instead of repeating the same one.
+ */
+export function pickWishlistItem<T extends { _id: string }>(
+  items: readonly T[],
+  options: { excludeId?: string | null; random?: () => number } = {}
+): T | null {
+  if (items.length === 0) return null;
+  let pool: readonly T[] = items;
+  if (options.excludeId) {
+    const withoutPrevious = items.filter((item) => item._id !== options.excludeId);
+    if (withoutPrevious.length > 0) pool = withoutPrevious;
+  }
+  const random = options.random ?? Math.random;
+  const index = Math.min(pool.length - 1, Math.max(0, Math.floor(random() * pool.length)));
+  return pool[index];
+}
+
 const JOURNAL_TYPE_LABELS: Record<MediaType, string> = {
   movie: "Movie",
   book: "Book",

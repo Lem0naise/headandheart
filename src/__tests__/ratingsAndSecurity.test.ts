@@ -36,20 +36,29 @@ import {
 } from "../../convex/users";
 import {
   DEFAULT_STATS_VISIBILITY,
+  completeHeadHeartRerateEntry,
   computeJournalStats,
   computeWrappedStats,
   countEntriesByMediaType,
+  createHeadHeartRerateState,
   filterAndSortJournalItems,
   filterEntriesByMediaType,
   findExistingMediaMatch,
   findLegacyMediaMatch,
   getAvailableRatingCategories,
   getEntryRatingCategory,
+  getHeadHeartConversionQueue,
   getNormalizedScore,
+  getOriginalRatingLabel,
+  getWishlistPickCandidates,
+  isHeadHeartConversionCandidate,
   isHeadHeartEntry,
   mergeTags,
   normalizeMediaTitle,
+  pickWishlistItem,
   resolveMovedNotes,
+  reviewSkippedHeadHeartEntries,
+  skipHeadHeartRerateEntry,
   type CurrentlyItem,
   type DnfItem,
   type MediaEntry,
@@ -1687,5 +1696,204 @@ describe("Stats visibility settings (convex/users)", () => {
     const afterOtherUpdate = await authed.query(api.users.getUserSettings, {});
     assert.deepEqual(afterOtherUpdate.statsVisibility, custom);
     assert.equal(afterOtherUpdate.ratingSystem, "stars_5");
+  });
+});
+
+describe("Wishlist Pick for me shuffle", () => {
+  const wish = (id: string, title: string, type: MediaEntry["type"], extra: Partial<WishlistItem> = {}): UnifiedMedia => ({
+    _id: id as Id<"wishlistItems">,
+    title,
+    type,
+    dateAdded: 100,
+    status: "wishlist",
+    activityDate: 100,
+    ...extra,
+  });
+  const lib = (id: string, title: string, type: MediaEntry["type"]): UnifiedMedia => ({
+    _id: id as Id<"mediaEntries">,
+    title,
+    type,
+    dateWatched: 100,
+    status: "library",
+    activityDate: 100,
+  });
+
+  it("only considers wishlist items and respects type, tag and search filters", () => {
+    const items: UnifiedMedia[] = [
+      wish("w1", "Dune", "movie", { tags: ["sci-fi"] }),
+      wish("w2", "Dune Messiah", "book", { tags: ["sci-fi"] }),
+      wish("w3", "Cozy Game", "videogame", { tags: ["cozy"] }),
+      lib("l1", "Dune Film", "movie"),
+    ];
+    const candidates = getWishlistPickCandidates(items, {
+      typeFilter: "movie",
+      tagFilter: "sci-fi",
+      searchQuery: "dune",
+    });
+    assert.deepEqual(candidates.map((item) => item._id), ["w1"]);
+    assert.deepEqual(
+      getWishlistPickCandidates(items, { typeFilter: "book" }).map((item) => item.title),
+      ["Dune Messiah"]
+    );
+    assert.deepEqual(getWishlistPickCandidates(items, { tagFilter: "cozy" }).map((item) => item._id), ["w3"]);
+    assert.deepEqual(getWishlistPickCandidates(items, { searchQuery: "missing" }), []);
+  });
+
+  it("shuffles without immediately repeating and falls back when only one candidate matches", () => {
+    const items = [wish("w1", "A", "movie"), wish("w2", "B", "movie"), wish("w3", "C", "movie")];
+    const candidates = getWishlistPickCandidates(items);
+    assert.equal(pickWishlistItem(candidates, { random: () => 0 })?._id, "w1");
+    assert.equal(pickWishlistItem(candidates, { random: () => 0.99 })?._id, "w3");
+    assert.equal(pickWishlistItem(candidates, { excludeId: "w1", random: () => 0 })?._id, "w2");
+    assert.equal(pickWishlistItem(candidates, { excludeId: "w3", random: () => 0.99 })?._id, "w2");
+    assert.equal(pickWishlistItem([candidates[0]], { excludeId: "w1" })?._id, "w1");
+    assert.equal(pickWishlistItem([]), null);
+  });
+});
+
+describe("Head & Heart re-rating queue helpers", () => {
+  const entry = (id: string, overrides: Partial<MediaEntry> = {}): MediaEntry => ({
+    _id: id as Id<"mediaEntries">,
+    title: id,
+    type: "movie",
+    dateWatched: 100,
+    ...overrides,
+  });
+
+  it("queues only single-score star and thumbs entries, newest first, excluding Head & Heart and unrated", () => {
+    const entries = [
+      entry("old_stars", { dateWatched: 100, ratingSystem: "stars_5", rating: 3.5 }),
+      entry("new_thumbs", { dateWatched: 300, ratingSystem: "thumbs", rating: 1 }),
+      entry("head_heart", { dateWatched: 400, ratingSystem: "head_heart", headRating: 4, heartRating: 5 }),
+      entry("unrated", { dateWatched: 500 }),
+      entry("mid_stars", { dateWatched: 200, ratingSystem: "stars_5", rating: 5 }),
+    ];
+    assert.equal(isHeadHeartConversionCandidate(entries[0]), true);
+    assert.equal(isHeadHeartConversionCandidate(entries[2]), false);
+    assert.equal(isHeadHeartConversionCandidate(entries[3]), false);
+    assert.deepEqual(
+      getHeadHeartConversionQueue(entries).map((item) => item._id),
+      ["new_thumbs", "mid_stars", "old_stars"]
+    );
+  });
+
+  it("describes original star, legacy 1-10 and thumbs scores for context", () => {
+    assert.equal(getOriginalRatingLabel(entry("a", { ratingSystem: "stars_5", rating: 4.5 })), "4.5 / 5 stars");
+    assert.equal(
+      getOriginalRatingLabel(entry("b", { ratingSystem: "score_10" as unknown as RatingSystem, rating: 7 })),
+      "3.5 / 5 stars"
+    );
+    assert.equal(getOriginalRatingLabel(entry("c", { ratingSystem: "thumbs", rating: 1 })), "Thumbs up");
+    assert.equal(getOriginalRatingLabel(entry("d", { ratingSystem: "thumbs", rating: 0 })), "Thumbs down");
+    assert.equal(
+      getOriginalRatingLabel(entry("e", { ratingSystem: "head_heart", headRating: 5, heartRating: 2 })),
+      "Head 5 / Heart 2"
+    );
+  });
+
+  it("supports skipping, later reviewing skipped items and finishing conversions", () => {
+    const entries = [
+      entry("a", { dateWatched: 300, ratingSystem: "stars_5", rating: 4 }),
+      entry("b", { dateWatched: 200, ratingSystem: "stars_5", rating: 3 }),
+      entry("c", { dateWatched: 100, ratingSystem: "thumbs", rating: 1 }),
+    ];
+    let state = createHeadHeartRerateState(entries);
+    assert.equal(state.queue[state.index]._id, "a");
+    state = skipHeadHeartRerateEntry(state);
+    assert.deepEqual(state.skipped.map((item) => item._id), ["a"]);
+    assert.equal(state.queue[state.index]._id, "b");
+    state = completeHeadHeartRerateEntry(state, "b");
+    assert.deepEqual(state.convertedIds, ["b"]);
+    assert.equal(state.queue[state.index]._id, "c");
+    state = skipHeadHeartRerateEntry(state);
+    assert.equal(state.queue[state.index], undefined);
+    state = reviewSkippedHeadHeartEntries(state);
+    assert.deepEqual(state.queue.map((item) => item._id), ["a", "c"]);
+    assert.equal(state.index, 0);
+    assert.deepEqual(state.skipped, []);
+    // Entries that were not current cannot be marked converted.
+    assert.equal(completeHeadHeartRerateEntry(state, "c"), state);
+  });
+});
+
+describe("Converting a single-score entry preserves unrelated fields", () => {
+  it("updates only the rating fields through updateMediaEntry", async () => {
+    const t = convexTest(schema, {
+      "./_generated/api.js": () => import("../../convex/_generated/api"),
+      "./mediaEntries.ts": () => import("../../convex/mediaEntries"),
+    });
+    const { ownerId, entryId, catalogId } = await t.run(async (ctx) => {
+      const ownerId = await ctx.db.insert("users", {});
+      const catalogId = await ctx.db.insert("catalog", {
+        title: "Imported Film",
+        type: "movie",
+        providerId: "film-1",
+        fetchedAt: 1,
+      });
+      const entryId = await ctx.db.insert("mediaEntries", {
+        userId: ownerId,
+        catalogId,
+        title: "Imported Film",
+        normalizedTitle: "imported film",
+        type: "movie",
+        rating: 4.5,
+        ratingSystem: "stars_5",
+        dateWatched: 123456,
+        wishlistedAt: 111,
+        startedAt: 222,
+        creator: "Director",
+        notes: "Keep this review",
+        posterUrl: "https://example.com/poster.jpg",
+        isFavorite: true,
+        favoritedAt: 333,
+        tags: ["sci-fi", "imported"],
+        relogs: [
+          {
+            id: "relog-1",
+            date: 100000,
+            rating: 4,
+            ratingSystem: "stars_5",
+            notes: "Earlier watch",
+          },
+        ],
+      });
+      return { ownerId, entryId, catalogId };
+    });
+    const owner = t.withIdentity({ subject: ownerId });
+    await owner.mutation(api.mediaEntries.updateMediaEntry, {
+      id: entryId,
+      ratingSystem: "head_heart",
+      headRating: 4,
+      heartRating: 5,
+      clearRating: false,
+    });
+    const stored = await t.run((ctx) => ctx.db.get("mediaEntries", entryId));
+    assert.ok(stored);
+    assert.equal(stored.ratingSystem, "head_heart");
+    assert.equal(stored.headRating, 4);
+    assert.equal(stored.heartRating, 5);
+    assert.equal(stored.rating, undefined);
+    assert.equal(stored.catalogId, catalogId);
+    assert.equal(stored.title, "Imported Film");
+    assert.equal(stored.normalizedTitle, "imported film");
+    assert.equal(stored.type, "movie");
+    assert.equal(stored.dateWatched, 123456);
+    assert.equal(stored.wishlistedAt, 111);
+    assert.equal(stored.startedAt, 222);
+    assert.equal(stored.creator, "Director");
+    assert.equal(stored.notes, "Keep this review");
+    assert.equal(stored.posterUrl, "https://example.com/poster.jpg");
+    assert.equal(stored.isFavorite, true);
+    assert.equal(stored.favoritedAt, 333);
+    assert.deepEqual(stored.tags, ["sci-fi", "imported"]);
+    assert.deepEqual(stored.relogs, [
+      {
+        id: "relog-1",
+        date: 100000,
+        rating: 4,
+        ratingSystem: "stars_5",
+        notes: "Earlier watch",
+      },
+    ]);
   });
 });

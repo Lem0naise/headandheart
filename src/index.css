@@ -6454,3 +6454,198 @@ div.home-sidebar-avatar {
   border: 1px solid var(--app-border);
   color: var(--app-text);
 }
+
+/* =========================================================
+   Wishlist "Pick for me" + Head & Heart re-rating queue
+   ========================================================= */
+.wishlist-pick-btn {
+  flex-shrink: 0;
+  min-height: 2.15rem;
+}
+
+.wishlist-pick-btn svg {
+  width: 15px;
+  height: 15px;
+}
+
+.rerate-settings-section {
+  padding-top: 0.85rem;
+  border-top: 1px solid var(--app-rule);
+}
+
+.rerate-settings-card {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 0.65rem;
+  padding: 0.7rem 0.85rem;
+  border-radius: 10px;
+  background: var(--desk);
+  border: 1px solid var(--app-border);
+}
+
+.rerate-settings-count {
+  font-size: 0.88rem;
+  color: var(--app-muted);
+}
+
+.modal-content.rerate-modal-content {
+  max-width: 500px;
+}
+
+.rerate-progress-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  margin-bottom: 0.35rem;
+  font-size: 0.78rem;
+  color: var(--app-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.rerate-progress-bar {
+  margin-bottom: 0.9rem;
+}
+
+.rerate-entry {
+  display: flex;
+  align-items: flex-start;
+  gap: 0.85rem;
+}
+
+.rerate-entry .detail-title {
+  font-size: 1.55rem;
+}
+
+.rerate-original {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 0.45rem 0.75rem;
+  margin-top: 0.85rem;
+  padding: 0.65rem 0.75rem;
+  border-radius: 9px;
+  background: var(--tape);
+  border: 1px solid var(--app-border);
+}
+
+.rerate-original-label {
+  display: block;
+  margin-bottom: 0.2rem;
+  font-size: 0.68rem;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--app-muted);
+}
+
+.rerate-original-value {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  font-size: 0.92rem;
+}
+
+.rerate-original-note {
+  max-width: 15rem;
+  font-size: 0.75rem;
+  line-height: 1.3;
+  color: var(--app-muted);
+}
+
+.rerate-entry-note {
+  margin: 0.65rem 0 0;
+  padding-left: 0.65rem;
+  border-left: 2px solid color-mix(in srgb, var(--color-primary) 45%, transparent);
+  font-family: var(--font-hand);
+  font-size: 1.05rem;
+  line-height: 1.35;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  display: -webkit-box;
+  line-clamp: 3;
+  -webkit-line-clamp: 3;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
+.rerate-picker {
+  margin-top: 0.85rem;
+}
+
+.rerate-preserve-note {
+  margin: 0.75rem 0 0;
+  font-size: 0.76rem;
+  line-height: 1.4;
+  color: var(--app-muted);
+}
+
+.rerate-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  margin-top: 0.95rem;
+  padding-top: 0.75rem;
+  border-top: 1px solid var(--app-rule);
+}
+
+.rerate-footer-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0.45rem;
+  margin-left: auto;
+}
+
+.rerate-done-summary {
+  margin: 0;
+  font-family: var(--font-hand);
+  font-size: 1.35rem;
+}
+
+@media (max-width: 640px) {
+  .modal-content.rerate-modal-content {
+    max-height: 94dvh;
+    padding: 1rem;
+  }
+
+  .rerate-original {
+    align-items: flex-start;
+    flex-direction: column;
+  }
+
+  .rerate-original-note {
+    max-width: none;
+  }
+
+  .rerate-footer {
+    align-items: stretch;
+  }
+
+  .rerate-footer > .btn,
+  .rerate-footer-actions {
+    width: 100%;
+  }
+
+  .rerate-footer-actions {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    margin-left: 0;
+  }
+
+  .rerate-footer .btn,
+  .wishlist-pick-btn {
+    min-height: 44px;
+  }
+}
+
+@media (max-width: 360px) {
+  .rerate-footer-actions {
+    grid-template-columns: 1fr;
+  }
+}
