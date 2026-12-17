@@ -136,14 +136,14 @@ export default function LandingPage({
       <section className="landing-hero">
         <p className="landing-kicker">Movies · Books · TV · Video Games · Board Games</p>
         <h1 className="landing-title">
-          Head &amp; Heart — One pocket media journal &amp; tracker for movies, books, TV, and games.
+          One pocket journal for movies, books, TV, and games.
         </h1>
         <p className="landing-lead">
-          I love tracking books and movies — but hate spreading everything across Goodreads, The StoryGraph, and Letterboxd. Keep it simple and put everything into Head &amp; Heart!
+          I love tracking books and movies, but hate spreading everything across Goodreads, StoryGraph, and Letterboxd. Keep it simple and put everything into Head &amp; Heart!
         </p>
         <div className="landing-ctas">
           <button type="button" className="btn btn-primary" onClick={scrollToAuth}>
-            Start your journal — free
+            Start your journal
           </button>
           <a
             href="/about"
@@ -153,7 +153,7 @@ export default function LandingPage({
               onNavigate("/about");
             }}
           >
-            Why I built this →
+            Why I built this
           </a>
         </div>
       </section>
@@ -164,7 +164,7 @@ export default function LandingPage({
           <div>
             <h2 className="text-2xl mb-1">Coming from Letterboxd, Goodreads, or StoryGraph?</h2>
             <p className="opacity-75 m-0">
-              Bring your existing movies, books, TV shows, and board games in with one upload — including ratings, reviews, watchlists, and automatic cover art backfill.
+              Bring your existing movies, books, TV shows, and board games in with one upload, including ratings, reviews, and watchlists.
             </p>
           </div>
           <a
@@ -328,7 +328,7 @@ export default function LandingPage({
             {theme === "light" ? "Dark paper" : "Light paper"}
           </button>
         </div>
-        <p className="footer-note">Head &amp; Heart — your pocket media journal, solo or with friends.</p>
+        <p className="footer-note">Head &amp; Heart, your pocket media journal, solo or with friends.</p>
       </footer>
     </div>
   );

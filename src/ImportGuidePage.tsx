@@ -262,7 +262,7 @@ export default function ImportGuidePage({
             {theme === "light" ? "Dark paper" : "Light paper"}
           </button>
         </div>
-        <p className="footer-note">Head &amp; Heart — your pocket media journal, solo or with friends.</p>
+        <p className="footer-note">Head &amp; Heart, your pocket media journal, solo or with friends.</p>
       </footer>
     </article>
   );

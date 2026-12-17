@@ -469,11 +469,19 @@ export function resolveMovedNotes(
   return prev || undefined;
 }
 
+export type RatingFields = Pick<
+  MediaEntry,
+  "headRating" | "heartRating" | "rating" | "ratingSystem"
+>;
+
 /**
- * Computes a normalized 0–5 numeric score for sorting and color-coding any rated MediaEntry.
+ * Computes a normalized 0–5 numeric score for sorting and color-coding any rated entry.
  * Returns null if the entry has no rating.
  */
-export function getNormalizedScore(entry: MediaEntry, headWeight = 50): number | null {
+export function getNormalizedScore<T extends RatingFields>(
+  entry: T,
+  headWeight = 50
+): number | null {
   const sys = entry.ratingSystem ?? (entry.headRating != null && entry.heartRating != null ? "head_heart" : undefined);
   if (sys === "head_heart" && entry.headRating != null && entry.heartRating != null) {
     return (entry.headRating * headWeight + entry.heartRating * (100 - headWeight)) / 100;
@@ -495,7 +503,9 @@ export function getNormalizedScore(entry: MediaEntry, headWeight = 50): number |
 
 export type HeadHeartEntry = MediaEntry & { headRating: number; heartRating: number };
 
-export function isHeadHeartEntry(e: MediaEntry): e is HeadHeartEntry {
+export function isHeadHeartEntry<T extends RatingFields>(
+  e: T
+): e is T & { headRating: number; heartRating: number } {
   return e.headRating != null && e.heartRating != null;
 }
 

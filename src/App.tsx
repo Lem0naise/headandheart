@@ -1017,27 +1017,39 @@ function MediaPage({ id, workspace, onToast, onOpenUsernameProfile }: {
         />
       )}
       {page.globalRating != null && (
-        <div className="world-compare">
-          <span>{source}</span><strong>{page.globalRating}/5</strong>
+        <a
+          className="world-compare world-compare-link"
+          href={sourceUrl}
+          target="_blank"
+          rel="noopener noreferrer"
+        >
+          <span>{source} ↗</span><strong>{page.globalRating}/5</strong>
           {page.globalVotes != null && <span>({page.globalVotes.toLocaleString()})</span>}
           {score !== null && <span className="ml-auto">{score > page.globalRating ? "+" : ""}{(score - page.globalRating).toFixed(1)} vs world</span>}
-        </div>
+        </a>
       )}
       {page.description && <p className="leading-relaxed whitespace-pre-line">{page.description}</p>}
-      <a href={sourceUrl} target="_blank" rel="noopener noreferrer" className="underline text-sm">
-        {source === "Wikipedia" ? "Wikipedia contributors · source and licence" : `View on ${source}`} ↗
-      </a>
+      {page.globalRating == null && (
+        <a href={sourceUrl} target="_blank" rel="noopener noreferrer" className="underline text-sm">
+          {source === "Wikipedia" ? "Wikipedia contributors · source and licence" : `View on ${source}`} ↗
+        </a>
+      )}
       {journalEntry && (
         <section className="catalog-journal">
-          <h2 className="text-2xl">Your journal</h2>
-          <p className="catalog-journal-meta">{statusLabel(journalEntry.status)} · {new Date(journalEntry.activityDate).toLocaleDateString()}</p>
-          {journalEntry.status === "library" && hasEntryRating && (
-            <div className="detail-entry-rating">
-              <RatingBadge entry={journalEntry} size={44} />
+          <a className="catalog-journal-link" href={journalUrl(journalEntry.status, journalEntry._id)}>
+            <div className="catalog-journal-head">
+              <h2 className="text-2xl">Your journal</h2>
+              <span className="catalog-journal-arrow" aria-hidden="true">→</span>
             </div>
-          )}
-          {journalEntry.notes && <p className="whitespace-pre-wrap mt-2">{journalEntry.notes}</p>}
-          {journalEntry.status === "library" && !!journalEntry.relogs?.length && <p>{journalEntry.relogs.length} earlier logs</p>}
+            <p className="catalog-journal-meta">{statusLabel(journalEntry.status)} · {new Date(journalEntry.activityDate).toLocaleDateString()}</p>
+            {journalEntry.status === "library" && hasEntryRating && (
+              <div className="detail-entry-rating">
+                <RatingBadge entry={journalEntry} size={44} />
+              </div>
+            )}
+            {journalEntry.notes && <p className="whitespace-pre-wrap mt-2">{journalEntry.notes}</p>}
+            {journalEntry.status === "library" && !!journalEntry.relogs?.length && <p>{journalEntry.relogs.length} earlier logs</p>}
+          </a>
           {legacy && (
             <div className="flex flex-wrap items-center gap-2 mt-3">
               <button type="button" className="btn btn-secondary btn-sm" disabled={linking}
@@ -1048,7 +1060,6 @@ function MediaPage({ id, workspace, onToast, onOpenUsernameProfile }: {
             </div>
           )}
           {linkError && <p role="alert" className="text-sm mt-2">{linkError}</p>}
-          <a className="underline block mt-2" href={journalUrl(journalEntry.status, journalEntry._id)}>Open entry →</a>
         </section>
       )}
       {workspace && (
@@ -1141,14 +1152,10 @@ function FriendRatingsList({
             )}
             {friend.username && <span>@{friend.username}</span>}
           </div>
-          {friend.headRating != null && friend.heartRating != null ? (
-            <HeadHeartDial head={friend.headRating} heart={friend.heartRating} size={46} />
+          {getNormalizedScore(friend) !== null ? (
+            <RatingBadge entry={friend} size={46} />
           ) : (
-            <span className="friend-rating-score">
-              {friend.ratingSystem === "thumbs"
-                ? friend.rating === 1 ? "Liked" : "Disliked"
-                : `${friend.score.toFixed(1)} / 5`}
-            </span>
+            <span className="friend-rating-score">{friend.score.toFixed(1)} / 5</span>
           )}
         </div>
       ))}
@@ -3779,7 +3786,7 @@ function RatingBadge({
   activeRatingSort,
   size = 34,
 }: {
-  entry: MediaEntry;
+  entry: Pick<MediaEntry, "headRating" | "heartRating" | "rating" | "ratingSystem">;
   activeRatingSort?: SortOption;
   size?: number;
 }) {
@@ -4150,7 +4157,7 @@ function MediaDetailModal({
   );
 
   const { data: friendsWhoRated, error: friendRatingsError } = useOptionalQuery(api.users.getFriendsWhoRated,
-    !readOnly && item.status === "library" ? { title: item.title, type: item.type, catalogId: item.catalogId } : "skip");
+    !readOnly ? { title: item.title, type: item.type, catalogId: item.catalogId } : "skip");
   const [showFriendRatings, setShowFriendRatings] = useState(false);
   const friendRatingsBackRef = useRef<HTMLButtonElement>(null);
   const friendRatingsTriggerRef = useRef<HTMLButtonElement>(null);
@@ -4167,7 +4174,14 @@ function MediaDetailModal({
     votes: number | null;
     source: string;
   } | null>(null);
-  const [loadingGlobal, setLoadingGlobal] = useState(false);
+  const [loadingGlobal, setLoadingGlobal] = useState(
+    () =>
+      !item.catalogId &&
+      Boolean(item.title) &&
+      item.status === "library" &&
+      getNormalizedScore(item) !== null &&
+      ["movie", "tvshow", "book"].includes(item.type)
+  );
   const closeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const requestClose = useCallback(() => {
@@ -4215,6 +4229,11 @@ function MediaDetailModal({
   const globalRating = item.catalogId ? (catalog ? {
     rating: catalog.globalRating, votes: catalog.globalVotes, source: providerName(catalog.type),
   } : null) : legacyRating;
+  const expectsGlobalRating =
+    normalizedScore !== null && ["movie", "tvshow", "book"].includes(item.type);
+  const isLoadingGlobal =
+    expectsGlobalRating &&
+    (item.catalogId ? catalog === undefined : loadingGlobal);
   const lookupTitle = item.catalogId ? undefined : entry?.title;
   const lookupType = entry?.type;
   const canCompare = normalizedScore !== null;
@@ -4356,10 +4375,15 @@ function MediaDetailModal({
             <h2 id="media-detail-title" className="detail-title">Friends who rated it</h2>
             <div className="friend-ratings-title">
               {item.posterUrl && <img src={item.posterUrl} alt="" className="detail-poster" referrerPolicy="no-referrer" />}
-              <div>
+              <div className="min-w-0 flex-1">
                 <h3>{item.title}</h3>
                 {item.creator && <p>{item.creator}</p>}
               </div>
+              {entry && (normalizedScore !== null || isHeadHeartEntry(entry)) && (
+                <div className="friend-ratings-self" title="Your rating" aria-label="Your rating">
+                  <RatingBadge entry={entry} size={46} />
+                </div>
+              )}
             </div>
             {friendRatingsError ? (
               <p role="status" className="margin-note">Friend ratings are unavailable right now.</p>
@@ -4464,37 +4488,30 @@ function MediaDetailModal({
             </div>
           </div>
 
-          {entry && (!readOnly || normalizedScore !== null || isHeadHeartEntry(entry) || loadingGlobal || globalRating?.rating != null) && (
+          {(entry
+            ? !readOnly || normalizedScore !== null || isHeadHeartEntry(entry)
+            : !readOnly && !friendRatingsError && Boolean(friendsWhoRated && friendsWhoRated.length > 0)) && (
             <div className="detail-scorecard">
               <div className="detail-scorecard-main">
-                <RatingBadge entry={entry} size={44} />
-                {!readOnly && (friendRatingsError ? <span role="status">Friend ratings are unavailable right now.</span> : friendsWhoRated === undefined ? <span role="status">Loading friend ratings…</span> : friendsWhoRated.length > 0 ? (
+                {entry && <RatingBadge entry={entry} size={44} />}
+                {!readOnly && (entry ? (
+                  friendRatingsError ? (
+                    <span role="status">Friend ratings are unavailable right now.</span>
+                  ) : friendsWhoRated === undefined ? (
+                    <span role="status">Loading friend ratings…</span>
+                  ) : friendsWhoRated.length > 0 ? (
+                    <button ref={friendRatingsTriggerRef} type="button" className="friend-ratings-link" onClick={() => setShowFriendRatings(true)}>
+                      {friendsWhoRated.length} {friendsWhoRated.length === 1 ? "friend has" : "friends have"} rated this →
+                    </button>
+                  ) : (
+                    <span>No friends have rated this</span>
+                  )
+                ) : friendsWhoRated && friendsWhoRated.length > 0 ? (
                   <button ref={friendRatingsTriggerRef} type="button" className="friend-ratings-link" onClick={() => setShowFriendRatings(true)}>
                     {friendsWhoRated.length} {friendsWhoRated.length === 1 ? "friend has" : "friends have"} rated this →
                   </button>
-                ) : <span>No friends have rated this</span>)}
+                ) : null)}
               </div>
-              {normalizedScore !== null && (loadingGlobal || globalRating?.rating != null) && (
-                <div className="detail-world-row">
-                  {globalRating?.rating != null ? (
-                    <>
-                      <span className="opacity-65">{globalRating.source}:</span>
-                      <strong>{globalRating.rating}/5</strong>
-                      {globalRating.votes != null && (
-                        <span className="opacity-60 text-xs">
-                          ({globalRating.votes.toLocaleString()})
-                        </span>
-                      )}
-                      <span className="ml-auto opacity-75">
-                        {normalizedScore - globalRating.rating > 0 ? "+" : ""}
-                        {(normalizedScore - globalRating.rating).toFixed(1)} vs world
-                      </span>
-                    </>
-                  ) : loadingGlobal ? (
-                    <span className="text-xs opacity-55">Checking global rating…</span>
-                  ) : null}
-                </div>
-              )}
             </div>
           )}
 
@@ -4591,6 +4608,28 @@ function MediaDetailModal({
                   );
                 })}
               </div>
+            </div>
+          )}
+
+          {normalizedScore !== null && (isLoadingGlobal || globalRating?.rating != null) && (
+            <div className="detail-world-row">
+              {globalRating?.rating != null ? (
+                <>
+                  <span className="opacity-65">{globalRating.source}:</span>
+                  <strong>{globalRating.rating}/5</strong>
+                  {globalRating.votes != null && (
+                    <span className="opacity-60 text-xs">
+                      ({globalRating.votes.toLocaleString()})
+                    </span>
+                  )}
+                  <span className="ml-auto opacity-75">
+                    {normalizedScore - globalRating.rating > 0 ? "+" : ""}
+                    {(normalizedScore - globalRating.rating).toFixed(1)} vs world
+                  </span>
+                </>
+              ) : (
+                <span className="text-xs opacity-60">Checking global rating…</span>
+              )}
             </div>
           )}
 
