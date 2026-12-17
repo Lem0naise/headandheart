@@ -1064,11 +1064,12 @@ dialog.modal-overlay::backdrop { background: transparent; }
 }
 
 .detail-scorecard {
-  margin-top: 0.85rem;
-  border-radius: 10px;
-  background: var(--tape);
-  border: 1px solid var(--app-rule);
-  overflow: hidden;
+  margin-top: 0.9rem;
+  border-top: 1px solid var(--app-rule);
+}
+
+.detail-scorecard:not(:last-child) {
+  border-bottom: 1px solid var(--app-rule);
 }
 
 .detail-scorecard-main {
@@ -1076,7 +1077,7 @@ dialog.modal-overlay::backdrop { background: transparent; }
   align-items: center;
   flex-wrap: wrap;
   gap: 0.55rem 0.75rem;
-  padding: 0.55rem 0.75rem;
+  padding: 0.6rem 0;
   font-size: 0.88rem;
   color: var(--app-muted);
 }
@@ -1092,7 +1093,7 @@ dialog.modal-overlay::backdrop { background: transparent; }
   flex-wrap: wrap;
   align-items: center;
   gap: 0.45rem;
-  padding: 0.45rem 0.75rem;
+  padding: 0.5rem 0;
   border-top: 1px solid var(--app-rule);
   font-size: 0.8rem;
   color: var(--app-text);
@@ -1147,8 +1148,6 @@ dialog.modal-overlay::backdrop { background: transparent; }
   line-height: 1.42;
   color: var(--app-text);
   margin: 0.9rem 0 0;
-  padding-left: 0.85rem;
-  border-left: 2px solid color-mix(in srgb, var(--type-accent, var(--color-primary)) 45%, transparent);
   white-space: pre-wrap;
   overflow-wrap: break-word;
 }
