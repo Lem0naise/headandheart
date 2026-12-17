@@ -132,6 +132,7 @@ export const getUserSettings = query({
       profilePrivacy: existing?.profilePrivacy ?? ("friends" as const),
       discoverable: existing?.discoverable ?? false,
       shareNotes: existing?.shareNotes ?? false,
+      shareWishlist: existing?.shareWishlist ?? false,
       bio: existing?.bio,
       avatarUrl,
       profileShowcase: existing?.profileShowcase ?? ("all" as const),
@@ -410,6 +411,7 @@ export const updateUserProfile = mutation({
     profilePrivacy: v.optional(profilePrivacyValidator),
     discoverable: v.optional(v.boolean()),
     shareNotes: v.optional(v.boolean()),
+    shareWishlist: v.optional(v.boolean()),
   },
   handler: async (ctx, args) => {
     const userId = await getAuthUserId(ctx);
@@ -462,6 +464,7 @@ export const updateUserProfile = mutation({
       profilePrivacy: args.profilePrivacy ?? existing?.profilePrivacy,
       discoverable: args.discoverable ?? existing?.discoverable,
       shareNotes: args.shareNotes ?? existing?.shareNotes,
+      shareWishlist: args.shareWishlist ?? existing?.shareWishlist,
     };
 
     if (existing) {
@@ -612,6 +615,41 @@ function opaqueFeedEventId(kind: string, rawId: string): string {
   return `${(h1 >>> 0).toString(16).padStart(8, "0")}${(h2 >>> 0).toString(16).padStart(8, "0")}`;
 }
 
+/** Only applies after verifying an accepted friendship. */
+function sharesWishlistWithFriends(settings: Pick<RawProfileSettings, "profilePrivacy" | "shareWishlist"> | null) {
+  return settings?.shareWishlist === true && settings.profilePrivacy !== "private";
+}
+
+/** A friendship link works for friends without handles and grants no access by itself. */
+export const getFriendWishlist = query({
+  args: { friendshipId: v.string() },
+  handler: async (ctx, args) => {
+    const viewer = await getAuthUserId(ctx);
+    const id = ctx.db.normalizeId("friendships", args.friendshipId);
+    if (!viewer || !id) return null;
+    const link = await ctx.db.get("friendships", id);
+    if (!link || link.status !== "accepted") return null;
+    const owner = link.requesterId === viewer ? link.addresseeId
+      : link.addresseeId === viewer ? link.requesterId : null;
+    if (!owner) return null;
+    const settings = await ctx.db.query("userSettings")
+      .withIndex("by_user", (q) => q.eq("userId", owner)).first();
+    if (!settings || !sharesWishlistWithFriends(settings)) return null;
+
+    const items = await ctx.db.query("wishlistItems")
+      .withIndex("by_user_and_date", (q) => q.eq("userId", owner)).order("desc").collect();
+    return {
+      name: `${settings.displayName ?? "Journaler"}’s Wishlist`,
+      username: settings.username,
+      visibility: "friends" as const,
+      isRanked: false,
+      items: items.map(({ _id, title, type, creator, posterUrl, catalogId }) => ({
+        key: opaqueFeedEventId("wishlist", _id), title, type, creator, posterUrl, catalogId,
+      })),
+    };
+  },
+});
+
 /** Recent activity from accepted friends, projected without notes or owner IDs.
  * Current privacy, list visibility and favourite-sharing settings are evaluated
  * on every read, so changing them immediately removes affected feed events.
@@ -627,11 +665,12 @@ export const getFriendActivity = query({
     if (!userId) return [];
 
     const [asRequester, asAddressee] = await getFriendshipRows(ctx, userId);
-    const friendIds = [...new Set([
-      ...asRequester.filter((f) => f.status === "accepted").map((f) => f.addresseeId),
-      ...asAddressee.filter((f) => f.status === "accepted").map((f) => f.requesterId),
-    ])];
-    const groups = await Promise.all(friendIds.map(async (friendId) => {
+    const friends = new Map<Id<"users">, Id<"friendships">>();
+    for (const link of [...asRequester, ...asAddressee]) {
+      if (link.status !== "accepted") continue;
+      friends.set(link.requesterId === userId ? link.addresseeId : link.requesterId, link._id);
+    }
+    const groups = await Promise.all([...friends].map(async ([friendId, friendshipId]) => {
       const settings = await ctx.db.query("userSettings")
         .withIndex("by_user", (q) => q.eq("userId", friendId)).first();
       const canViewJournal = (settings?.profilePrivacy ?? "friends") !== "private";
@@ -644,7 +683,7 @@ export const getFriendActivity = query({
       // Each indexed category is bounded independently before the global cap.
       const [entries, wishlist, lists, favorites, currently] = await Promise.all([
         canViewJournal ? ctx.db.query("mediaEntries").withIndex("by_user_and_date", (q) => q.eq("userId", friendId)).order("desc").take(2) : Promise.resolve([]),
-        canViewJournal ? ctx.db.query("wishlistItems").withIndex("by_user_and_date", (q) => q.eq("userId", friendId)).order("desc").take(2) : Promise.resolve([]),
+        sharesWishlistWithFriends(settings) ? ctx.db.query("wishlistItems").withIndex("by_user_and_date", (q) => q.eq("userId", friendId)).order("desc").take(2) : Promise.resolve([]),
         ctx.db.query("lists").withIndex("by_user_visibility_created", (q) => q.eq("userId", friendId).eq("visibility", "public")).order("desc").take(2),
         canViewJournal && (settings?.profileVisibility ?? DEFAULT_PROFILE_VISIBILITY).showTopMovies
           ? ctx.db.query("mediaEntries").withIndex("by_user_and_favorited", (q) => q.eq("userId", friendId).gt("favoritedAt", 0)).order("desc").take(2)
@@ -667,6 +706,8 @@ export const getFriendActivity = query({
         posterUrl?: string;
         score: number | null;
         listId?: Id<"lists">;
+        catalogId?: Id<"catalog">;
+        wishlistFriendshipId?: Id<"friendships">;
         headRating?: number;
         heartRating?: number;
         ratingSystem?: ActiveRatingSystem;
@@ -675,7 +716,7 @@ export const getFriendActivity = query({
         const rating = normalizeMediaEntryRating(entry);
         return {
           id: `finished:${opaqueFeedEventId("finished", entry._id)}`, kind: "finished", friend,
-          title: entry.title, type: entry.type, posterUrl: entry.posterUrl,
+          title: entry.title, type: entry.type, posterUrl: entry.posterUrl, catalogId: entry.catalogId,
           date: entry.dateWatched, score: scoreOnFive(rating),
           headRating: rating.headRating, heartRating: rating.heartRating,
           ratingSystem: rating.ratingSystem,
@@ -684,6 +725,7 @@ export const getFriendActivity = query({
       for (const item of wishlist) events.push({
         id: `wishlist:${opaqueFeedEventId("wishlist", item._id)}`, kind: "wishlist", friend,
         title: item.title, type: item.type, posterUrl: item.posterUrl,
+        catalogId: item.catalogId, wishlistFriendshipId: friendshipId,
         date: item.dateAdded, score: null,
       });
       for (const item of currently) events.push({
@@ -693,6 +735,7 @@ export const getFriendActivity = query({
         title: item.title,
         type: item.type,
         posterUrl: item.posterUrl,
+        catalogId: item.catalogId,
         date: item.dateStarted,
         score: null,
       });
@@ -704,7 +747,7 @@ export const getFriendActivity = query({
         if (!entry.isFavorite || entry.favoritedAt === undefined) continue;
         events.push({
           id: `favorite:${opaqueFeedEventId("favorite", entry._id)}`, kind: "favorite", friend,
-          title: entry.title, type: entry.type, posterUrl: entry.posterUrl,
+          title: entry.title, type: entry.type, posterUrl: entry.posterUrl, catalogId: entry.catalogId,
           date: entry.favoritedAt, score: null,
         });
       }
@@ -1093,6 +1136,7 @@ export interface RawProfileSettings<UserId extends string = string> {
   profilePrivacy?: ProfilePrivacyValue;
   discoverable?: boolean;
   shareNotes?: boolean;
+  shareWishlist?: boolean;
   profileShowcase?: ProfileShowcaseValue;
   profileVisibility?: ProfileVisibilityValue;
 }
@@ -1205,6 +1249,7 @@ export function projectProfileByUsername<
     profilePrivacy?: ProfilePrivacyValue;
     discoverable?: boolean;
     shareNotes?: boolean;
+    shareWishlist?: boolean;
   } = {
     ratingSystem: normalizeSettingsRatingSystem(opts.settings.ratingSystem),
     displayName: opts.settings.displayName ?? "Journaler",
@@ -1218,6 +1263,7 @@ export function projectProfileByUsername<
           profilePrivacy: privacy,
           discoverable: opts.settings.discoverable ?? false,
           shareNotes,
+          shareWishlist: opts.settings.shareWishlist ?? false,
         }
       : {}),
   };
@@ -1231,6 +1277,7 @@ export function projectProfileByUsername<
     privacy: ProfilePrivacyValue;
     relation: FriendRelationValue;
     friendshipId?: FriendshipId;
+    wishlistFriendshipId?: FriendshipId;
     friendCount: number;
     settings: typeof projectedSettings;
     library: typeof library;
@@ -1250,6 +1297,9 @@ export function projectProfileByUsername<
   }
   if (friendshipId) {
     result.friendshipId = friendshipId;
+    if (relation === "accepted" && sharesWishlistWithFriends(opts.settings)) {
+      result.wishlistFriendshipId = friendshipId;
+    }
   }
   return result;
 }
@@ -1366,6 +1416,7 @@ export const getPublicProfile = query({
       library,
       relation,
       friendshipId,
+      wishlistFriendshipId: relation === "accepted" && sharesWishlistWithFriends(settings) ? friendshipId : undefined,
       friendCount,
     };
   },

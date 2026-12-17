@@ -3443,6 +3443,7 @@ dialog.modal-overlay::backdrop { background: transparent; }
 @media (min-width: 560px) {
   .profile-toggle-grid {
     grid-template-columns: repeat(2, minmax(0, 1fr));
+    column-gap: 1rem;
   }
 }
 
@@ -5546,6 +5547,19 @@ div.home-sidebar-avatar {
 
 .home-sidebar-activity-item {
   align-items: flex-start;
+  cursor: default;
+}
+
+.home-sidebar-activity-text :is(a, button) {
+  cursor: pointer;
+  color: inherit;
+  text-align: left;
+  text-decoration: underline;
+  text-underline-offset: 0.15em;
+}
+
+.home-sidebar-activity-text :is(a, button):hover {
+  color: var(--color-primary);
 }
 
 .home-sidebar-activity-poster,

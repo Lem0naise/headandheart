@@ -1222,6 +1222,22 @@ export default function ListsPage({
         )}
       </section>
 
+      <a href="/?status=wishlist" className="page-sheet flex items-center justify-between gap-3 transition-transform hover:-translate-y-0.5">
+        <div>
+          <div className="flex items-center gap-2">
+            <h2 className="text-2xl">Wishlist</h2>
+            {workspace && (
+              <VisibilityBadge visibility={workspace.settings.shareWishlist && workspace.settings.profilePrivacy !== "private" ? "friends" : "private"} />
+            )}
+          </div>
+          <p className="margin-note">
+            {workspace && `${workspace.wishlist.length} ${workspace.wishlist.length === 1 ? "item" : "items"} · `}
+            Updates automatically from your journal
+          </p>
+        </div>
+        <span aria-hidden="true">→</span>
+      </a>
+
       {liveLists === undefined ? (
         <section className="page-sheet">
           <p className="margin-note">Loading lists…</p>

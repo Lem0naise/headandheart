@@ -96,11 +96,12 @@ export default defineSchema({
         displayName: v.optional(v.string()),
         username: v.optional(v.string()),
         // Privacy: who can open the full profile, whether the user appears in
-        // name search, and whether personal notes are shown to viewers.
-        // All optional; absent = most private defaults (friends / false / false).
+        // name search, and whether notes or wishlist entries are shared.
+        // All optional; absent = friends-only profile, sharing off.
         profilePrivacy: v.optional(profilePrivacyValidator),
         discoverable: v.optional(v.boolean()),
         shareNotes: v.optional(v.boolean()),
+        shareWishlist: v.optional(v.boolean()),
         bio: v.optional(v.string()),
         avatarStorageId: v.optional(v.id("_storage")),
         profileShowcase: v.optional(profileShowcaseValidator),

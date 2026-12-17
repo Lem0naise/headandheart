@@ -250,6 +250,7 @@ export default function FriendsPage({
       <ProfilePage
         entries={profile.library}
         settings={profile.settings}
+        wishlistFriendshipId={profile.wishlistFriendshipId}
         readOnly
         locked={!profile.canViewFull}
         lockedMessage={

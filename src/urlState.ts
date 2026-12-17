@@ -17,6 +17,7 @@ export type AppRoute =
   | { kind: "profile"; username: string }
   | { kind: "media"; id: string }
   | { kind: "list"; listId: string }
+  | { kind: "friendWishlist"; friendshipId: string }
   | { kind: "compare"; username: string };
 
 export interface InspectingKey {
@@ -76,6 +77,10 @@ const MAX_QUERY_LENGTH = 200;
 const MAX_TAG_LENGTH = 64;
 const MAX_ITEM_ID_LENGTH = 80;
 
+export function friendWishlistUrl(friendshipId: string): `/lists/${string}` {
+  return `/lists/wishlist-${encodeURIComponent(friendshipId)}`;
+}
+
 export function parseRoutePath(pathname: string): AppRoute {
   const trimmed = pathname.replace(/\/+$/, "") || "/";
   if (trimmed === "/about") return { kind: "about" };
@@ -83,6 +88,8 @@ export function parseRoutePath(pathname: string): AppRoute {
   if (trimmed === "/manualreview") return { kind: "manualreview" };
   const media = /^\/media\/([a-zA-Z0-9_-]{1,80})$/.exec(trimmed);
   if (media) return { kind: "media", id: media[1] };
+  const wishlist = /^\/lists\/wishlist-([a-zA-Z0-9_-]{1,80})$/.exec(trimmed);
+  if (wishlist) return { kind: "friendWishlist", friendshipId: wishlist[1] };
   const listMatch = /^\/lists\/([a-zA-Z0-9_-]{1,80})$/.exec(trimmed);
   if (listMatch) return { kind: "list", listId: listMatch[1] };
   const profileMatch = /^\/u\/([^/]+)$/.exec(trimmed) ?? /^\/compare\/([^/]+)$/.exec(trimmed);
@@ -249,6 +256,7 @@ export function routeToPath(route: AppRoute): RoutePath {
   if (route.kind === "manualreview") return "/manualreview";
   if (route.kind === "profile") return `/u/${encodeURIComponent(route.username)}`;
   if (route.kind === "media") return `/media/${route.id}`;
+  if (route.kind === "friendWishlist") return friendWishlistUrl(route.friendshipId);
   if (route.kind === "list") return `/lists/${route.listId}`;
   if (route.kind === "compare") return `/compare/${encodeURIComponent(route.username)}`;
   return "/";

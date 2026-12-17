@@ -3,7 +3,7 @@ import { useMutation, useQuery } from "convex/react";
 import { ConvexError } from "convex/values";
 import { useModalDialog } from "./modalA11y";
 import { HeadHeartDial } from "./HeadHeartDial";
-import { mediaPageUrl } from "./urlState";
+import { friendWishlistUrl, mediaPageUrl } from "./urlState";
 import { api } from "../convex/_generated/api";
 import { handleTabListKeyDown } from "./filterNav";
 import type { Id } from "../convex/_generated/dataModel";
@@ -35,6 +35,7 @@ import {
 interface ProfilePageProps {
   entries: MediaEntry[];
   settings: UserSettings;
+  wishlistFriendshipId?: string;
   onBack: () => void;
   onToast: (msg: string) => void;
   readOnly?: boolean;
@@ -255,6 +256,7 @@ function sortFavorites(list: MediaEntry[]) {
 export default function ProfilePage({
   entries,
   settings,
+  wishlistFriendshipId,
   onBack,
   onToast,
   readOnly = false,
@@ -885,13 +887,22 @@ export default function ProfilePage({
         )}
       </section>
 
-      {profileLists && profileLists.length > 0 && (
+      {(wishlistFriendshipId || !!profileLists?.length) && (
         <section className="page-sheet almanac-section">
           <div className="flex items-baseline justify-between gap-3">
             <h2 className="text-2xl">Lists</h2>
             {!readOnly && <a className="see-all-activity-btn" href="/?view=lists">Manage lists →</a>}
           </div>
-          {profileLists.map((list) => (
+          {wishlistFriendshipId && (
+            <a className="profile-list-link" href={friendWishlistUrl(wishlistFriendshipId)}>
+              <div>
+                <h3 className="text-xl">Wishlist</h3>
+                <p className="text-sm opacity-75">Friends only</p>
+              </div>
+              <span aria-hidden="true">→</span>
+            </a>
+          )}
+          {profileLists?.map((list) => (
             <a key={list._id} className="profile-list-link" href={`/lists/${list._id}`}>
               <div className="min-w-0">
                 <h3 className="text-xl">{list.name}</h3>

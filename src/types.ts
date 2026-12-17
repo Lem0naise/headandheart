@@ -125,6 +125,7 @@ export interface UserSettings {
   profilePrivacy?: ProfilePrivacy;
   discoverable?: boolean;
   shareNotes?: boolean;
+  shareWishlist?: boolean;
   bio?: string;
   avatarUrl?: string;
   profileShowcase?: ProfileShowcaseMode;
@@ -167,6 +168,7 @@ export interface PublicProfileData {
   library: MediaEntry[];
   relation: FriendRelation;
   friendshipId?: string;
+  wishlistFriendshipId?: string;
   friendCount?: number;
 }
 
