@@ -4157,7 +4157,7 @@ function MediaDetailModal({
   );
 
   const { data: friendsWhoRated, error: friendRatingsError } = useOptionalQuery(api.users.getFriendsWhoRated,
-    !readOnly && item.status === "library" ? { title: item.title, type: item.type, catalogId: item.catalogId } : "skip");
+    !readOnly ? { title: item.title, type: item.type, catalogId: item.catalogId } : "skip");
   const [showFriendRatings, setShowFriendRatings] = useState(false);
   const friendRatingsBackRef = useRef<HTMLButtonElement>(null);
   const friendRatingsTriggerRef = useRef<HTMLButtonElement>(null);
@@ -4488,15 +4488,29 @@ function MediaDetailModal({
             </div>
           </div>
 
-          {entry && (!readOnly || normalizedScore !== null || isHeadHeartEntry(entry)) && (
+          {(entry
+            ? !readOnly || normalizedScore !== null || isHeadHeartEntry(entry)
+            : !readOnly && !friendRatingsError && Boolean(friendsWhoRated && friendsWhoRated.length > 0)) && (
             <div className="detail-scorecard">
               <div className="detail-scorecard-main">
-                <RatingBadge entry={entry} size={44} />
-                {!readOnly && (friendRatingsError ? <span role="status">Friend ratings are unavailable right now.</span> : friendsWhoRated === undefined ? <span role="status">Loading friend ratings…</span> : friendsWhoRated.length > 0 ? (
+                {entry && <RatingBadge entry={entry} size={44} />}
+                {!readOnly && (entry ? (
+                  friendRatingsError ? (
+                    <span role="status">Friend ratings are unavailable right now.</span>
+                  ) : friendsWhoRated === undefined ? (
+                    <span role="status">Loading friend ratings…</span>
+                  ) : friendsWhoRated.length > 0 ? (
+                    <button ref={friendRatingsTriggerRef} type="button" className="friend-ratings-link" onClick={() => setShowFriendRatings(true)}>
+                      {friendsWhoRated.length} {friendsWhoRated.length === 1 ? "friend has" : "friends have"} rated this →
+                    </button>
+                  ) : (
+                    <span>No friends have rated this</span>
+                  )
+                ) : friendsWhoRated && friendsWhoRated.length > 0 ? (
                   <button ref={friendRatingsTriggerRef} type="button" className="friend-ratings-link" onClick={() => setShowFriendRatings(true)}>
                     {friendsWhoRated.length} {friendsWhoRated.length === 1 ? "friend has" : "friends have"} rated this →
                   </button>
-                ) : <span>No friends have rated this</span>)}
+                ) : null)}
               </div>
             </div>
           )}
