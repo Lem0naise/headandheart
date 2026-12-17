@@ -51,7 +51,7 @@ convex/
 ## Data and behavior invariants
 
 - Convex keeps the three statuses in separate tables (`mediaEntries`, `currentlyItems`, `wishlistItems`) plus `userSettings`.
-- `api.mediaEntries.getWorkspaceData` loads the four journal collections while `api.users.getUserSettings` loads settings/avatar separately; the frontend combines them and caches a stale-while-revalidate snapshot in `localStorage` (`headandheart_workspace_v4`, written asynchronously).
+- `api.mediaEntries.getWorkspaceData` loads the four journal collections while `api.users.getUserSettings` loads settings/avatar separately; the frontend combines them and caches a stale-while-revalidate snapshot in `localStorage` (`headandheart_workspace_v4`, written asynchronously). Lists reuse that live workspace to hydrate `api.lists.getListsStructure` membership rows locally (`src/listHydration.ts`), falling back to server-hydrated `api.lists.getLists` when no workspace is loaded. See `docs/performance.md` for list/friend-activity query scaling tradeoffs.
 - Home UI state (view, filters, search, sort, weight, selected item) is synced to validated URL query params via `src/urlState.ts`; use `history.pushState` for meaningful navigation and `replaceState` for transient input.
 - External lookup actions in `convex/lookup.ts` require auth, are per-instance rate limited, cached/coalesced, and support `TMDB_READ_ACCESS_TOKEN` (Bearer header) ahead of the legacy query-string `TMDB_API_KEY`.
 - Keep a single persistent `<Content>` tree across `authLoading` transitions so browser tab switches or Convex reconnects never unmount modals or reset state.
@@ -72,3 +72,13 @@ The TMDB API key is `TMDB_API_KEY` in `.env.local`, consumed by the Convex backe
 - Required Production environment variable: `CONVEX_DEPLOY_KEY` (generate a Production Deploy Key in the Convex dashboard under the production deployment → Settings → Deploy Key; it must begin with `prod:`). With this key set, the Pages build runs `npx convex deploy --cmd "npm run build"` so Convex functions/schema deploy before the frontend builds. A production build on `main` without a key or with a dev/preview/project key fails loudly instead of shipping a frontend-only deploy or targeting the wrong Convex deployment.
 - Optional Preview environment variable: a Convex Preview Deploy Key, if preview branches should deploy isolated Convex preview deployments. Preview branches without a deploy key skip `npx convex deploy` and only run `npm run build`.
 - Local `npm run build` stays fast and local-safe: it never runs `convex deploy`.
+
+### List editing and friend navigation
+
+The journal picker searches titles and creators locally across the four statuses,
+renders 40 rows at a time and preserves selections across filters. The atomic
+`lists.addItemsToList` mutation accepts 1–100 items, validates ownership before
+writing, and reports duplicates separately. Reordering requires a complete
+permutation. Shared links use `lists.ownsList` before loading the owner's editor.
+Accepted friends open profiles directly when a username exists. Removal is in the
+row's actions popover and requires confirmation.

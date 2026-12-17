@@ -692,96 +692,213 @@ export const getFriendActivity = query({
     const userId = await getAuthUserId(ctx);
     if (!userId) return [];
 
-    const [asRequester, asAddressee] = await getFriendshipRows(ctx, userId);
+    // Only accepted links can contribute; avoid collecting pending request rows.
+    const [outgoing, incoming] = await Promise.all([
+      ctx.db
+        .query("friendships")
+        .withIndex("by_requester_and_status", (q) =>
+          q.eq("requesterId", userId).eq("status", "accepted")
+        )
+        .collect(),
+      ctx.db
+        .query("friendships")
+        .withIndex("by_addressee_and_status", (q) =>
+          q.eq("addresseeId", userId).eq("status", "accepted")
+        )
+        .collect(),
+    ]);
     const friends = new Map<Id<"users">, Id<"friendships">>();
-    for (const link of [...asRequester, ...asAddressee]) {
-      if (link.status !== "accepted") continue;
-      friends.set(link.requesterId === userId ? link.addresseeId : link.requesterId, link._id);
+    for (const link of [...outgoing, ...incoming]) {
+      const friendId = link.requesterId === userId ? link.addresseeId : link.requesterId;
+      if (!friends.has(friendId)) friends.set(friendId, link._id);
     }
-    const groups = await Promise.all([...friends].map(async ([friendId, friendshipId]) => {
-      const settings = await ctx.db.query("userSettings")
-        .withIndex("by_user", (q) => q.eq("userId", friendId)).first();
-      const canViewJournal = (settings?.profilePrivacy ?? "friends") !== "private";
-      const summary = await buildUserSummary(ctx, friendId, settings);
-      const friend = {
-        displayName: summary.displayName,
-        username: summary.username,
-        avatarUrl: summary.avatarUrl,
-      };
-      // Each indexed category is bounded independently before the global cap.
-      const [entries, wishlist, lists, favorites, currently] = await Promise.all([
-        canViewJournal ? ctx.db.query("mediaEntries").withIndex("by_user_and_date", (q) => q.eq("userId", friendId)).order("desc").take(2) : Promise.resolve([]),
-        sharesWishlistWithFriends(settings) ? ctx.db.query("wishlistItems").withIndex("by_user_and_date", (q) => q.eq("userId", friendId)).order("desc").take(2) : Promise.resolve([]),
-        ctx.db.query("lists").withIndex("by_user_visibility_created", (q) => q.eq("userId", friendId).eq("visibility", "public")).order("desc").take(2),
-        canViewJournal && (settings?.profileVisibility ?? DEFAULT_PROFILE_VISIBILITY).showTopMovies
-          ? ctx.db.query("mediaEntries").withIndex("by_user_and_favorited", (q) => q.eq("userId", friendId).gt("favoritedAt", 0)).order("desc").take(2)
-          : Promise.resolve([]),
-        canViewJournal
-          ? ctx.db
-              .query("currentlyItems")
-              .withIndex("by_user_and_date", (q) => q.eq("userId", friendId))
-              .order("desc")
-              .take(2)
-          : Promise.resolve([]),
-      ]);
-      type Event = {
-        id: string;
-        kind: "finished" | "started" | "wishlist" | "favorite" | "list";
-        friend: typeof friend;
-        title: string;
-        date: number;
-        type?: Doc<"mediaEntries">["type"];
-        posterUrl?: string;
-        score: number | null;
-        listId?: Id<"lists">;
-        catalogId?: Id<"catalog">;
-        wishlistFriendshipId?: Id<"friendships">;
-        headRating?: number;
-        heartRating?: number;
-        ratingSystem?: ActiveRatingSystem;
-      };
-      const events: Event[] = entries.map((entry) => {
-        const rating = normalizeMediaEntryRating(entry);
-        return {
-          id: `finished:${opaqueFeedEventId("finished", entry._id)}`, kind: "finished", friend,
-          title: entry.title, type: entry.type, posterUrl: entry.posterUrl, catalogId: entry.catalogId,
-          date: entry.dateWatched, score: scoreOnFive(rating),
-          headRating: rating.headRating, heartRating: rating.heartRating,
-          ratingSystem: rating.ratingSystem,
-        };
-      });
-      for (const item of wishlist) events.push({
-        id: `wishlist:${opaqueFeedEventId("wishlist", item._id)}`, kind: "wishlist", friend,
-        title: item.title, type: item.type, posterUrl: item.posterUrl,
-        catalogId: item.catalogId, wishlistFriendshipId: friendshipId,
-        date: item.dateAdded, score: null,
-      });
-      for (const item of currently) events.push({
-        id: `started:${opaqueFeedEventId("started", item._id)}`,
-        kind: "started",
-        friend,
-        title: item.title,
-        type: item.type,
-        posterUrl: item.posterUrl,
-        catalogId: item.catalogId,
-        date: item.dateStarted,
-        score: null,
-      });
-      for (const list of lists) events.push({
-        id: `list:${opaqueFeedEventId("list", list._id)}`, kind: "list", friend,
-        title: list.name, listId: list._id, date: list.createdAt, score: null,
-      });
-      for (const entry of favorites) {
-        if (!entry.isFavorite || entry.favoritedAt === undefined) continue;
-        events.push({
-          id: `favorite:${opaqueFeedEventId("favorite", entry._id)}`, kind: "favorite", friend,
-          title: entry.title, type: entry.type, posterUrl: entry.posterUrl, catalogId: entry.catalogId,
-          date: entry.favoritedAt, score: null,
+    if (friends.size === 0) return [];
+
+    // Phase 1: settings drive privacy/category gating while public lists are
+    // always eligible (even for journals hidden by profile privacy).
+    const contexts = await Promise.all(
+      [...friends].map(async ([friendId, friendshipId]) => {
+        const [settings, lists] = await Promise.all([
+          ctx.db
+            .query("userSettings")
+            .withIndex("by_user", (q) => q.eq("userId", friendId))
+            .first(),
+          ctx.db
+            .query("lists")
+            .withIndex("by_user_visibility_created", (q) =>
+              q.eq("userId", friendId).eq("visibility", "public")
+            )
+            .order("desc")
+            .take(2),
+        ]);
+        return { friendId, friendshipId, settings, lists };
+      })
+    );
+
+    type Event = {
+      id: string;
+      kind: "finished" | "started" | "wishlist" | "favorite" | "list";
+      friendId: Id<"users">;
+      title: string;
+      date: number;
+      type?: Doc<"mediaEntries">["type"];
+      posterUrl?: string;
+      score: number | null;
+      listId?: Id<"lists">;
+      catalogId?: Id<"catalog">;
+      wishlistFriendshipId?: Id<"friendships">;
+      headRating?: number;
+      heartRating?: number;
+      ratingSystem?: ActiveRatingSystem;
+    };
+
+    // Phase 2: one bounded wave of privacy-gated category reads. Each indexed
+    // category reads at most two documents per friend.
+    const groups = await Promise.all(
+      contexts.map(async ({ friendId, friendshipId, settings, lists }) => {
+        const canViewJournal = (settings?.profilePrivacy ?? "friends") !== "private";
+        const shareWishlist = sharesWishlistWithFriends(settings);
+        const showFavorites =
+          canViewJournal &&
+          (settings?.profileVisibility ?? DEFAULT_PROFILE_VISIBILITY).showTopMovies;
+        const [entries, wishlist, favorites, currently] = await Promise.all([
+          canViewJournal
+            ? ctx.db
+                .query("mediaEntries")
+                .withIndex("by_user_and_date", (q) => q.eq("userId", friendId))
+                .order("desc")
+                .take(2)
+            : Promise.resolve([]),
+          shareWishlist
+            ? ctx.db
+                .query("wishlistItems")
+                .withIndex("by_user_and_date", (q) => q.eq("userId", friendId))
+                .order("desc")
+                .take(2)
+            : Promise.resolve([]),
+          showFavorites
+            ? ctx.db
+                .query("mediaEntries")
+                .withIndex("by_user_and_favorited", (q) =>
+                  q.eq("userId", friendId).gt("favoritedAt", 0)
+                )
+                .order("desc")
+                .take(2)
+            : Promise.resolve([]),
+          canViewJournal
+            ? ctx.db
+                .query("currentlyItems")
+                .withIndex("by_user_and_date", (q) => q.eq("userId", friendId))
+                .order("desc")
+                .take(2)
+            : Promise.resolve([]),
+        ]);
+
+        const events: Event[] = entries.map((entry) => {
+          const rating = normalizeMediaEntryRating(entry);
+          return {
+            id: `finished:${opaqueFeedEventId("finished", entry._id)}`,
+            kind: "finished",
+            friendId,
+            title: entry.title,
+            type: entry.type,
+            posterUrl: entry.posterUrl,
+            catalogId: entry.catalogId,
+            date: entry.dateWatched,
+            score: scoreOnFive(rating),
+            headRating: rating.headRating,
+            heartRating: rating.heartRating,
+            ratingSystem: rating.ratingSystem,
+          };
         });
-      }
-      return events;
-    }));
-    return groups.flat().sort((a, b) => b.date - a.date || a.id.localeCompare(b.id)).slice(0, 8);
+        for (const item of wishlist) {
+          events.push({
+            id: `wishlist:${opaqueFeedEventId("wishlist", item._id)}`,
+            kind: "wishlist",
+            friendId,
+            title: item.title,
+            type: item.type,
+            posterUrl: item.posterUrl,
+            catalogId: item.catalogId,
+            wishlistFriendshipId: friendshipId,
+            date: item.dateAdded,
+            score: null,
+          });
+        }
+        for (const item of currently) {
+          events.push({
+            id: `started:${opaqueFeedEventId("started", item._id)}`,
+            kind: "started",
+            friendId,
+            title: item.title,
+            type: item.type,
+            posterUrl: item.posterUrl,
+            catalogId: item.catalogId,
+            date: item.dateStarted,
+            score: null,
+          });
+        }
+        for (const list of lists) {
+          events.push({
+            id: `list:${opaqueFeedEventId("list", list._id)}`,
+            kind: "list",
+            friendId,
+            title: list.name,
+            listId: list._id,
+            date: list.createdAt,
+            score: null,
+          });
+        }
+        for (const entry of favorites) {
+          if (!entry.isFavorite || entry.favoritedAt === undefined) continue;
+          events.push({
+            id: `favorite:${opaqueFeedEventId("favorite", entry._id)}`,
+            kind: "favorite",
+            friendId,
+            title: entry.title,
+            type: entry.type,
+            posterUrl: entry.posterUrl,
+            catalogId: entry.catalogId,
+            date: entry.favoritedAt,
+            score: null,
+          });
+        }
+        return events;
+      })
+    );
+
+    const feed = groups
+      .flat()
+      .sort((a, b) => b.date - a.date || a.id.localeCompare(b.id))
+      .slice(0, 8);
+
+    // Resolve profiles/avatars only for friends represented in the final cap.
+    const contextByFriend = new Map(contexts.map((context) => [context.friendId, context]));
+    const feedFriendIds = [...new Set(feed.map((event) => event.friendId))];
+    const summaries = new Map(
+      await Promise.all(
+        feedFriendIds.map(async (friendId) => {
+          const summary = await buildUserSummary(
+            ctx,
+            friendId,
+            contextByFriend.get(friendId)?.settings
+          );
+          return [
+            friendId,
+            {
+              displayName: summary.displayName,
+              username: summary.username,
+              avatarUrl: summary.avatarUrl,
+            },
+          ] as const;
+        })
+      )
+    );
+
+    return feed.map((event) => {
+      const { friendId, ...rest } = event;
+      return { ...rest, friend: summaries.get(friendId)! };
+    });
   },
 });
 
