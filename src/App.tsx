@@ -1264,7 +1264,7 @@ function HomeSidebar({
         {activity === undefined ? (
           <p className="home-sidebar-empty" role="status">Loading activity…</p>
         ) : activity.length === 0 ? (
-          <p className="home-sidebar-empty">Friends’ finishes, wishlist additions, favourites, and public lists will show up here.</p>
+          <p className="home-sidebar-empty">Friends’ finishes, starts, wishlist additions, favourites, and public lists will show up here.</p>
         ) : (
           <div className="home-sidebar-activity">
             {activity.map((event) => {
@@ -1286,7 +1286,7 @@ function HomeSidebar({
                   <span className="min-w-0 flex-1 text-left">
                     <span className="home-sidebar-activity-text">
                       <strong>{event.friend.displayName}</strong>{" "}
-                      {event.kind === "list" ? "created a new list called " : event.kind === "finished" ? "finished " : "added "}
+                      {event.kind === "list" ? "created a new list called " : event.kind === "finished" ? "finished " : event.kind === "started" ? "started " : "added "}
                       <span>{event.title}</span>
                       {event.kind === "wishlist" ? " to Wishlist" : event.kind === "favorite" ? " to favourites" : ""}
                     </span>

@@ -221,7 +221,8 @@ export default defineSchema({
         tags: v.optional(v.array(v.string())),
     })
         .index("by_user", ["userId"])
-        .index("by_user_and_type", ["userId", "type"]),
+        .index("by_user_and_type", ["userId", "type"])
+        .index("by_user_and_date", ["userId", "dateStarted"]),
 
     // Did Not Finish (dropped) items — kept separate from Finished so stats stay clean
     dnfItems: defineTable({

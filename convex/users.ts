@@ -642,17 +642,24 @@ export const getFriendActivity = query({
         avatarUrl: summary.avatarUrl,
       };
       // Each indexed category is bounded independently before the global cap.
-      const [entries, wishlist, lists, favorites] = await Promise.all([
+      const [entries, wishlist, lists, favorites, currently] = await Promise.all([
         canViewJournal ? ctx.db.query("mediaEntries").withIndex("by_user_and_date", (q) => q.eq("userId", friendId)).order("desc").take(2) : Promise.resolve([]),
         canViewJournal ? ctx.db.query("wishlistItems").withIndex("by_user_and_date", (q) => q.eq("userId", friendId)).order("desc").take(2) : Promise.resolve([]),
         ctx.db.query("lists").withIndex("by_user_visibility_created", (q) => q.eq("userId", friendId).eq("visibility", "public")).order("desc").take(2),
         canViewJournal && (settings?.profileVisibility ?? DEFAULT_PROFILE_VISIBILITY).showTopMovies
           ? ctx.db.query("mediaEntries").withIndex("by_user_and_favorited", (q) => q.eq("userId", friendId).gt("favoritedAt", 0)).order("desc").take(2)
           : Promise.resolve([]),
+        canViewJournal
+          ? ctx.db
+              .query("currentlyItems")
+              .withIndex("by_user_and_date", (q) => q.eq("userId", friendId))
+              .order("desc")
+              .take(2)
+          : Promise.resolve([]),
       ]);
       type Event = {
         id: string;
-        kind: "finished" | "wishlist" | "favorite" | "list";
+        kind: "finished" | "started" | "wishlist" | "favorite" | "list";
         friend: typeof friend;
         title: string;
         date: number;
@@ -678,6 +685,16 @@ export const getFriendActivity = query({
         id: `wishlist:${opaqueFeedEventId("wishlist", item._id)}`, kind: "wishlist", friend,
         title: item.title, type: item.type, posterUrl: item.posterUrl,
         date: item.dateAdded, score: null,
+      });
+      for (const item of currently) events.push({
+        id: `started:${opaqueFeedEventId("started", item._id)}`,
+        kind: "started",
+        friend,
+        title: item.title,
+        type: item.type,
+        posterUrl: item.posterUrl,
+        date: item.dateStarted,
+        score: null,
       });
       for (const list of lists) events.push({
         id: `list:${opaqueFeedEventId("list", list._id)}`, kind: "list", friend,

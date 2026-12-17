@@ -625,6 +625,72 @@ void test("friends who rated handles popular titles via per-friend lookups", asy
   );
 });
 
+void test("friend feed includes started events ordered by dateStarted with minimal projection and privacy filtering", async () => {
+  const { t, ids, viewer } = await setup();
+  const { rawIds } = await t.run(async (ctx) => {
+    const catalogId = await ctx.db.insert("catalog", {
+      title: "Started Work", type: "book", providerId: "started-work", fetchedAt: 1,
+    });
+    const older = await ctx.db.insert("currentlyItems", {
+      userId: ids.friend,
+      title: "Older Start",
+      type: "book",
+      dateStarted: 610,
+      progress: 42,
+      creator: "Private Author",
+      notes: "Private notes",
+      totalPages: 300,
+      catalogId,
+    });
+    const newer = await ctx.db.insert("currentlyItems", {
+      userId: ids.friend,
+      title: "Newer Start",
+      type: "book",
+      dateStarted: 620,
+      progress: 10,
+      totalPages: 200,
+      posterUrl: "https://example.com/newer.jpg",
+    });
+    const privateStarted = await ctx.db.insert("currentlyItems", {
+      userId: ids.privateFriend,
+      title: "Hidden Private Start",
+      type: "movie",
+      dateStarted: 1000,
+      progress: 25,
+    });
+    const pendingStarted = await ctx.db.insert("currentlyItems", {
+      userId: ids.pending,
+      title: "Pending Start",
+      type: "movie",
+      dateStarted: 1000,
+      progress: 25,
+    });
+    return {
+      rawIds: [older, newer, privateStarted, pendingStarted].map((id) => id as string),
+    };
+  });
+
+  const feed = await viewer.query(api.users.getFriendActivity, {});
+  const started = feed.filter((event) => event.kind === "started");
+  assert.deepEqual(started.map((event) => [event.title, event.date]), [
+    ["Newer Start", 620],
+    ["Older Start", 610],
+  ]);
+  assert.equal(started[0].type, "book");
+  assert.equal(started[0].posterUrl, "https://example.com/newer.jpg");
+  assert.equal(started[0].score, null);
+  assert.equal(feed.some((event) => event.title === "Hidden Private Start"), false);
+  assert.equal(feed.some((event) => event.title === "Pending Start"), false);
+  for (const event of started) {
+    for (const field of ["notes", "creator", "progress", "totalPages", "totalEpisodes", "catalogId", "userId", "_id"]) {
+      assert.equal(field in event, false);
+    }
+    for (const rawId of rawIds) {
+      assert.equal(event.id.includes(rawId), false);
+    }
+  }
+});
+
 void test("friend feed event IDs are opaque, deterministic, and unique per event", async () => {
   const { t, ids, viewer } = await setup();
   const { rawIds, listId } = await t.run(async (ctx) => {
