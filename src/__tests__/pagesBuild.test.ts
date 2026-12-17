@@ -4,9 +4,9 @@ import { describe, it } from "node:test";
 import { getPagesBuildPlan } from "../../scripts/pages-build.mjs";
 
 describe("Cloudflare Pages + Convex build plan (scripts/pages-build.mjs)", () => {
-  it("deploys Convex and builds frontend when CONVEX_DEPLOY_KEY is set in production", () => {
+  it("deploys Convex and builds frontend when a production CONVEX_DEPLOY_KEY is set in production", () => {
     const plan = getPagesBuildPlan({
-      CONVEX_DEPLOY_KEY: "prod-deploy-key",
+      CONVEX_DEPLOY_KEY: "prod:tough-grouse-792|test-token",
       CF_PAGES: "1",
       CF_PAGES_BRANCH: "main",
     });
@@ -14,12 +14,27 @@ describe("Cloudflare Pages + Convex build plan (scripts/pages-build.mjs)", () =>
     assert.equal(plan.mode, "deploy");
     assert.equal(plan.command, "npx");
     assert.deepEqual(plan.args, ["convex", "deploy", "--cmd", "npm run build"]);
-    assert.equal(plan.message.includes("prod-deploy-key"), false);
+    assert.equal(plan.message.includes("test-token"), false);
+  });
+
+  it("errors loudly when a dev deploy key is used for the production branch", () => {
+    const plan = getPagesBuildPlan({
+      CONVEX_DEPLOY_KEY: "dev:admired-bandicoot-352|test-token",
+      CF_PAGES: "1",
+      CF_PAGES_BRANCH: "main",
+    });
+
+    assert.equal(plan.mode, "error");
+    assert.equal(plan.command, null);
+    assert.deepEqual(plan.args, []);
+    assert.match(plan.message, /Production Deploy Key/);
+    assert.match(plan.message, /prod:/);
+    assert.equal(plan.message.includes("test-token"), false);
   });
 
   it("deploys Convex and builds frontend when CONVEX_DEPLOY_KEY is set in a preview branch", () => {
     const plan = getPagesBuildPlan({
-      CONVEX_DEPLOY_KEY: "  preview-deploy-key  ",
+      CONVEX_DEPLOY_KEY: "  preview:team:project|test-token  ",
       CF_PAGES: "1",
       CF_PAGES_BRANCH: "feat/foo",
     });
@@ -27,7 +42,7 @@ describe("Cloudflare Pages + Convex build plan (scripts/pages-build.mjs)", () =>
     assert.equal(plan.mode, "deploy");
     assert.equal(plan.command, "npx");
     assert.deepEqual(plan.args, ["convex", "deploy", "--cmd", "npm run build"]);
-    assert.equal(plan.message.includes("preview-deploy-key"), false);
+    assert.equal(plan.message.includes("test-token"), false);
   });
 
   it("deploys Convex when CONVEX_DEPLOY_KEY is set locally", () => {
