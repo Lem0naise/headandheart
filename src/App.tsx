@@ -10,6 +10,7 @@ import {
 import { ConvexError } from "convex/values";
 import { useModalDialog } from "./modalA11y";
 import { useOptionalQuery } from "./useOptionalQuery";
+import { getImportSource, IMPORT_SOURCES } from "./importSources";
 import { sortFriendsByRatingDifference, type FriendRatingRow } from "./friendRatings";
 import { handleRadioGroupKeyDown, handleTabListKeyDown } from "./filterNav";
 import { BrandEmblem, HeadHeartDial } from "./HeadHeartDial";
@@ -111,6 +112,7 @@ const LEGACY_WORKSPACE_CACHE_KEY = "headandheart_workspace_v3";
 const PENDING_RATING_SYSTEM_KEY = "headandheart_pending_rating_system";
 const PENDING_PROFILE_KEY = "headandheart_pending_profile";
 const PENDING_SAVE_KEY = "headandheart_pending_save";
+const PENDING_IMPORT_KEY = "headandheart_pending_import";
 const COLOR_THEME_STORAGE_KEY = "headandheart_color_theme";
 const LEGACY_CACHE_KEYS = [
   "headandheart_entries_cache_v2",
@@ -1754,6 +1756,15 @@ export default function App() {
   const [profileBackView, setProfileBackView] = useState<View | null>(null);
   const [theme, toggleTheme] = useTheme();
   const searchFocusRef = useRef<(() => void) | null>(null);
+  const [showImport, setShowImport] = useState(false);
+  const [importSourceHint, setImportSourceHint] = useState<string | null>(() => {
+    try {
+      const stored = sessionStorage.getItem(PENDING_IMPORT_KEY);
+      return stored && stored !== "any" ? stored : null;
+    } catch {
+      return null;
+    }
+  });
 
   const {
     view,
@@ -1839,6 +1850,27 @@ export default function App() {
     },
     []
   );
+
+  const handleSignedIn = useCallback(() => {
+    let pendingImport: string | null = null;
+    try {
+      pendingImport = sessionStorage.getItem(PENDING_IMPORT_KEY);
+      if (pendingImport) sessionStorage.removeItem(PENDING_IMPORT_KEY);
+    } catch {
+      /* ignore */
+    }
+    if (!pendingImport) return;
+    // Clear any "return to /import" destination so we land on the journal and
+    // open the import modal directly.
+    try {
+      sessionStorage.removeItem("headandheart_return_to");
+    } catch {
+      /* ignore */
+    }
+    setImportSourceHint(pendingImport === "any" ? null : pendingImport);
+    navigate("/");
+    setShowImport(true);
+  }, [navigate]);
 
   useEffect(() => {
     if (!isAuthenticated || route.kind !== "home") return;
@@ -1983,7 +2015,6 @@ export default function App() {
 
   // Global modals lifted to App so they work from any view (Journal or Stats)
   const [showAddModal, setShowAddModal] = useState(false);
-  const [showImport, setShowImport] = useState(false);
   const [showExport, setShowExport] = useState(false);
   const [recommendationLogItem, setRecommendationLogItem] = useState<Recommendation | null>(null);
 
@@ -2277,7 +2308,10 @@ export default function App() {
         isEffectivelyAuthenticated={hasWorkspaceShell}
         readOnly={isReadOnly}
         onAddClick={handleOpenAdd}
-        onOpenImport={() => setShowImport(true)}
+        onOpenImport={() => {
+          setImportSourceHint(null);
+          setShowImport(true);
+        }}
         onOpenExport={() => setShowExport(true)}
         onSignOut={() => {
           clearAllCaches();
@@ -2326,12 +2360,19 @@ export default function App() {
               <ImportGuidePage
                 isAuthenticated={hasWorkspaceShell}
                 onNavigate={navigate}
-                onStartImport={() => {
+                onStartImport={(sourceId) => {
+                  const hint = sourceId && sourceId !== "any" ? sourceId : null;
+                  setImportSourceHint(hint);
                   if (hasWorkspaceShell) {
                     navigate("/");
                     setShowImport(true);
                   } else {
-                    try { sessionStorage.setItem("headandheart_open_signup", "1"); } catch { /* ignore */ }
+                    try {
+                      sessionStorage.setItem("headandheart_open_signup", "1");
+                      sessionStorage.setItem(PENDING_IMPORT_KEY, hint ?? "any");
+                    } catch {
+                      /* ignore */
+                    }
                     navigate("/", "auth-card");
                   }
                 }}
@@ -2458,7 +2499,10 @@ export default function App() {
                     onThemeToggle={toggleTheme}
                     colorTheme={colorTheme}
                     onColorThemeChange={setColorTheme}
-                    onOpenImport={() => setShowImport(true)}
+                    onOpenImport={() => {
+                      setImportSourceHint(null);
+                      setShowImport(true);
+                    }}
                     onOpenExport={() => setShowExport(true)}
                     onToast={setToast}
                   />
@@ -2568,7 +2612,12 @@ export default function App() {
               <ViewErrorBoundary>
                 <Suspense fallback={<div className="collection-content"><LoadingSkeleton /></div>}>
                   <LandingPage
-                    authCard={<SignInForm />}
+                    authCard={(
+                      <SignInForm
+                        importSourceName={getImportSource(importSourceHint)?.name}
+                        onSignedIn={handleSignedIn}
+                      />
+                    )}
                     onNavigate={navigate}
                     theme={theme}
                     onThemeToggle={toggleTheme}
@@ -2628,9 +2677,14 @@ export default function App() {
       {!isReadOnly && showImport && (
         <ImportModal
           workspace={workspace}
-          onClose={() => setShowImport(false)}
+          sourceHint={importSourceHint}
+          onClose={() => {
+            setShowImport(false);
+            setImportSourceHint(null);
+          }}
           onOpenImportGuide={() => {
             setShowImport(false);
+            setImportSourceHint(null);
             navigate("/import");
           }}
           onToast={setToast}
@@ -2818,6 +2872,16 @@ function Header({
 
         {!isEffectivelyAuthenticated && (
           <nav className="header-actions" aria-label="Public navigation">
+            <a
+              href="/import"
+              className={`header-nav-link ${route.kind === "import" ? "active" : ""}`}
+              onClick={(e) => {
+                e.preventDefault();
+                onNavigate("/import");
+              }}
+            >
+              Import
+            </a>
             <a
               href="/about"
               className={`header-nav-link ${route.kind === "about" ? "active" : ""}`}
@@ -3022,7 +3086,13 @@ function Header({
   );
 }
 
-function SignInForm() {
+function SignInForm({
+  importSourceName,
+  onSignedIn,
+}: {
+  importSourceName?: string;
+  onSignedIn?: () => void;
+}) {
   const { signIn } = useAuthActions();
   const [flow, setFlow] = useState<"signIn" | "signUp">(() => {
     try {
@@ -3058,6 +3128,16 @@ function SignInForm() {
       <h2 className="text-2xl mb-4 text-center">
         {flow === "signIn" ? "Sign in" : "Create your journal"}
       </h2>
+      {importSourceName && (
+        <div className="auth-import-banner" role="status">
+          <strong>Next: drop in your {importSourceName} export</strong>
+          <span>
+            {flow === "signUp"
+              ? "Create your free journal and we’ll take you straight to the import screen."
+              : "Sign in and we’ll take you straight to the import screen."}
+          </span>
+        </div>
+      )}
       <form
         className="flex flex-col gap-3"
         onSubmit={(e) => {
@@ -3083,6 +3163,9 @@ function SignInForm() {
           const formData = new FormData(e.target as HTMLFormElement);
           formData.set("flow", flow);
           void signIn("password", formData)
+            .then(() => {
+              onSignedIn?.();
+            })
             .catch((err: Error) => {
               const msg = err.message;
               if (msg === "InvalidAccountId" || msg.includes("Invalid credentials")) {
@@ -3179,7 +3262,15 @@ function SignInForm() {
         )}
 
         <button className="btn btn-primary mt-1" type="submit" disabled={loading}>
-          {loading ? "..." : flow === "signIn" ? "Sign in" : "Start journal"}
+          {loading
+            ? "..."
+            : flow === "signIn"
+            ? importSourceName
+              ? "Sign in & continue to import"
+              : "Sign in"
+            : importSourceName
+            ? "Create journal & continue to import"
+            : "Start journal"}
         </button>
 
         <div className="text-center text-sm mt-1">
@@ -7097,14 +7188,6 @@ const SUPPORTED_IMPORT_SOURCES = [
   "Any CSV",
 ];
 
-const IMPORT_EXPORT_QUICK_LINKS: { label: string; href: string }[] = [
-  { label: "Letterboxd", href: "https://letterboxd.com/settings/data/" },
-  { label: "Goodreads", href: "https://www.goodreads.com/review/import" },
-  { label: "StoryGraph", href: "https://app.thestorygraph.com/user-export" },
-  { label: "IMDb", href: "https://www.imdb.com/exports/" },
-  { label: "BGG", href: "https://boardgamegeek.com/" },
-];
-
 function normalizeTitleKey(title: string): string {
   return title.trim().toLocaleLowerCase().replace(/\s+/g, " ");
 }
@@ -7141,11 +7224,13 @@ function summarizeImportRows(rows: ImportedRow[]) {
 
 function ImportModal({
   workspace,
+  sourceHint,
   onClose,
   onOpenImportGuide,
   onToast,
 }: {
   workspace: WorkspaceData | null;
+  sourceHint?: string | null;
   onClose: () => void;
   onOpenImportGuide: () => void;
   onToast: (msg: string) => void;
@@ -7153,6 +7238,13 @@ function ImportModal({
   const importRows = useMutation(api.mediaImport.importMediaRows);
   const startBackfillJob = useMutation(api.mediaImport.startBackfillJob);
   const cancelBackfillJob = useMutation(api.mediaImport.cancelBackfillJob);
+  const sourceMeta = getImportSource(sourceHint);
+  const quickLinks = sourceMeta?.exportUrl
+    ? [{ label: sourceMeta.shortName, href: sourceMeta.exportUrl }]
+    : IMPORT_SOURCES.filter((source) => source.exportUrl).map((source) => ({
+        label: source.shortName,
+        href: source.exportUrl!,
+      }));
 
   const [parsed, setParsed] = useState<ParseResult | null>(null);
   const [rawCsvText, setRawCsvText] = useState<string | null>(null);
@@ -7539,11 +7631,13 @@ function ImportModal({
     </div>
   );
 
+  const modalTitle = sourceMeta ? `Import from ${sourceMeta.name}` : "Import Journal";
+
   return (
     <div className="modal-overlay" onClick={handleClose}>
-      <div className="modal-content !max-w-xl" ref={dialogRef} role="dialog" aria-modal="true" aria-label="Import Journal" tabIndex={-1} onClick={(event) => event.stopPropagation()}>
+      <div className="modal-content !max-w-xl" ref={dialogRef} role="dialog" aria-modal="true" aria-label={modalTitle} tabIndex={-1} onClick={(event) => event.stopPropagation()}>
         <div className="modal-header">
-          <h2>Import Journal</h2>
+          <h2>{modalTitle}</h2>
           <button
             type="button"
             className="icon-close-btn"
@@ -7556,6 +7650,13 @@ function ImportModal({
         </div>
 
         <div className="flex flex-col gap-3">
+          {!completedStats && !parsed && (
+            <p className="import-modal-lead">
+              {sourceMeta
+                ? `Drop your ${sourceMeta.shortName === "CSV" ? "CSV or Head & Heart backup" : `${sourceMeta.shortName} export`} below. We’ll skip duplicates, keep your dates and notes, and add covers & details in the background.`
+                : "Drop one export file below. We’ll skip duplicates, keep your dates and notes, and add covers & details in the background."}
+            </p>
+          )}
           {completedStats ? (
             <>
               <div className="import-summary-card">
@@ -7600,10 +7701,10 @@ function ImportModal({
                     )}
                     <button
                       type="button"
-                      className="btn btn-ghost btn-sm"
+                      className="btn btn-primary btn-sm"
                       onClick={handleClose}
                     >
-                      Done
+                      View journal
                     </button>
                     <button
                       type="button"
@@ -7619,8 +7720,10 @@ function ImportModal({
           ) : (
             <>
               <div className="import-quick-links" aria-label="Direct export links">
-                <span className="import-quick-links-label">Get your export file:</span>
-                {IMPORT_EXPORT_QUICK_LINKS.map((item, idx) => (
+                <span className="import-quick-links-label">
+                  {sourceMeta?.exportUrl ? `Get your ${sourceMeta.name} export:` : "Get your export file:"}
+                </span>
+                {quickLinks.map((item, idx) => (
                   <span key={item.label} className="inline-flex items-center gap-1">
                     {idx > 0 && <span aria-hidden="true">·</span>}
                     <a href={item.href} target="_blank" rel="noopener noreferrer">
@@ -7636,7 +7739,7 @@ function ImportModal({
                     onOpenImportGuide();
                   }}
                 >
-                  Full guide →
+                  Import guide →
                 </a>
               </div>
 
@@ -7669,11 +7772,23 @@ function ImportModal({
                   className="hidden"
                 />
                 <div className="text-sm font-semibold">
-                  {fileName ? fileName : "Drop a CSV or Letterboxd .zip here, or click to browse"}
+                  {fileName
+                    ? fileName
+                    : sourceMeta
+                    ? sourceMeta.dropHint
+                    : "Drop a CSV or Letterboxd .zip here, or click to browse"}
                 </div>
                 <div className="import-source-pills">
                   {SUPPORTED_IMPORT_SOURCES.map((label) => (
-                    <span key={label} className="import-source-pill">
+                    <span
+                      key={label}
+                      className={`import-source-pill${
+                        sourceMeta &&
+                        label.toLowerCase().includes(sourceMeta.shortName.toLowerCase())
+                          ? " is-active"
+                          : ""
+                      }`}
+                    >
                       {label}
                     </span>
                   ))}
@@ -7803,8 +7918,15 @@ function ImportModal({
                     </button>
                   </div>
 
+                  {rowsToSend.length === 0 && dedupedRows.length > 0 && importMode === "skip" && (
+                    <p className="text-xs opacity-80">
+                      Everything in this file is already in your journal. Choose{" "}
+                      <strong>Add &amp; update matches</strong> to fill in anything missing.
+                    </p>
+                  )}
+
                   <p className="text-xs opacity-70">
-                    {dedupedRows.length} unique item{dedupedRows.length === 1 ? "" : "s"} found
+                    {dedupedRows.length} item{dedupedRows.length === 1 ? "" : "s"} found
                     {intraFileDupeCount > 0
                       ? ` (${intraFileDupeCount} duplicate${intraFileDupeCount === 1 ? "" : "s"} in file collapsed)`
                       : ""}

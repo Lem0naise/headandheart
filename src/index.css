@@ -2548,6 +2548,26 @@ dialog.modal-overlay::backdrop { background: transparent; }
   padding-top: 0.5rem;
 }
 
+.auth-import-banner {
+  display: flex;
+  flex-direction: column;
+  gap: 0.15rem;
+  margin-bottom: 0.85rem;
+  padding: 0.65rem 0.8rem;
+  border-radius: 0.65rem;
+  border: 1px solid color-mix(in srgb, var(--color-primary) 45%, var(--app-border));
+  background: color-mix(in srgb, var(--color-primary) 12%, var(--paper-raised));
+  font-size: 0.86rem;
+  line-height: 1.35;
+  color: var(--app-muted);
+}
+
+.auth-import-banner strong {
+  color: var(--app-text);
+  font-weight: 400;
+  font-size: 0.95rem;
+}
+
 .landing-import-callout {
   display: flex;
   align-items: center;
@@ -2557,6 +2577,68 @@ dialog.modal-overlay::backdrop { background: transparent; }
 }
 
 /* Import Guide Page */
+.import-guide-how-steps {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 0.75rem;
+}
+
+.import-guide-how-steps li {
+  display: flex;
+  align-items: flex-start;
+  gap: 0.6rem;
+  padding: 0.75rem;
+  border: 1px solid var(--app-border);
+  border-radius: 0.7rem;
+  background: color-mix(in srgb, var(--paper-raised) 55%, transparent);
+}
+
+.import-guide-how-num {
+  display: grid;
+  place-items: center;
+  width: 1.55rem;
+  height: 1.55rem;
+  flex-shrink: 0;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--color-primary) 24%, var(--paper-raised));
+  border: 1px solid var(--color-primary);
+  color: var(--app-text);
+  font-size: 0.9rem;
+  line-height: 1;
+}
+
+.import-guide-how-steps strong {
+  display: block;
+  font-size: 1rem;
+  font-weight: 400;
+  color: var(--app-text);
+}
+
+.import-guide-how-steps p {
+  margin: 0.2rem 0 0 !important;
+  font-size: 0.88rem !important;
+  line-height: 1.35 !important;
+}
+
+.import-guide-actions {
+  display: flex;
+  justify-content: flex-end;
+  margin-top: 0.85rem;
+}
+
+@media (max-width: 640px) {
+  .import-guide-how-steps {
+    grid-template-columns: 1fr;
+  }
+
+  .import-guide-actions .btn {
+    width: 100%;
+  }
+}
+
 .import-guide-jump-head,
 .import-guide-card-head {
   display: flex;
@@ -3871,6 +3953,13 @@ dialog.modal-overlay::backdrop { background: transparent; }
 }
 
 /* Universal Import Modal */
+.import-modal-lead {
+  margin: 0;
+  font-size: 0.94rem;
+  line-height: 1.4;
+  color: var(--app-muted);
+}
+
 .import-quick-links {
   display: flex;
   flex-wrap: wrap;
@@ -3938,6 +4027,12 @@ dialog.modal-overlay::backdrop { background: transparent; }
   border: 1px solid var(--app-border);
   color: var(--app-muted);
   background: var(--paper-raised);
+}
+
+.import-source-pill.is-active {
+  border-color: var(--color-primary);
+  color: var(--app-text);
+  background: color-mix(in srgb, var(--color-primary) 16%, var(--paper-raised));
 }
 
 .import-summary-card {

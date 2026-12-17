@@ -164,7 +164,7 @@ export default function LandingPage({
           <div>
             <h2 className="text-2xl mb-1">Coming from Letterboxd, Goodreads, or StoryGraph?</h2>
             <p className="opacity-75 m-0">
-              Bring your existing movies, books, TV shows, and board games in with one upload, including ratings, reviews, and watchlists.
+              Bring your existing ratings, reviews, and watchlists over in one upload. Grab your export, create a free journal, and drop the file in — we handle the rest.
             </p>
           </div>
           <a
@@ -175,7 +175,7 @@ export default function LandingPage({
               onNavigate("/import");
             }}
           >
-            See the 60-second import guide →
+            Open the 60-second import guide →
           </a>
         </div>
       </section>
