@@ -1095,12 +1095,14 @@ dialog.modal-overlay::backdrop { background: transparent; }
 }
 
 .detail-world-row {
+  margin-top: 0.9rem;
+  padding-top: 0.65rem;
+  border-top: 1px solid var(--app-rule);
+  min-height: 2.1rem;
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   gap: 0.45rem;
-  padding: 0.5rem 0;
-  border-top: 1px solid var(--app-rule);
   font-size: 0.8rem;
   color: var(--app-text);
 }
@@ -1173,6 +1175,25 @@ dialog.modal-overlay::backdrop { background: transparent; }
   padding: 0.4rem 0.65rem;
   border-radius: 8px;
   background: var(--tape);
+}
+
+.world-compare-link {
+  color: inherit;
+  text-decoration: none;
+  border: 1px solid transparent;
+  transition: background-color 0.14s ease, border-color 0.14s ease;
+}
+
+.world-compare-link:hover,
+.world-compare-link:focus-visible {
+  background: color-mix(in srgb, var(--color-primary) 12%, var(--tape));
+  border-color: color-mix(in srgb, var(--color-primary) 36%, var(--app-border));
+  text-decoration: none;
+}
+
+.world-compare-link:focus-visible {
+  outline: 2px solid var(--color-primary);
+  outline-offset: 2px;
 }
 
 /* Subtle Card Actions (top-right) */
@@ -5010,7 +5031,7 @@ dialog.modal-overlay::backdrop { background: transparent; }
 
 .shared-title:hover .text-xl,
 .catalog-link:hover,
-a.world-compare:hover {
+a.world-compare:not(.world-compare-link):hover {
   text-decoration: underline;
 }
 
@@ -5097,6 +5118,38 @@ a.world-compare:hover {
   margin-block: .35rem;
 }
 .catalog-journal { border-top: 1px solid var(--app-rule); padding-top: 1rem; }
+.catalog-journal-link {
+  display: block;
+  text-decoration: none;
+  color: inherit;
+  border-radius: 10px;
+  padding: 0.65rem 0.75rem;
+  margin: -0.25rem -0.75rem 0;
+  transition: background-color 0.14s ease;
+}
+.catalog-journal-link:hover {
+  background: var(--tape);
+}
+.catalog-journal-link:focus-visible {
+  outline: 2px solid var(--color-primary);
+  outline-offset: 2px;
+}
+.catalog-journal-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 0.75rem;
+}
+.catalog-journal-arrow {
+  color: var(--app-muted);
+  opacity: 0.7;
+  transition: color 0.14s ease, opacity 0.14s ease;
+}
+.catalog-journal-link:hover .catalog-journal-arrow,
+.catalog-journal-link:focus-visible .catalog-journal-arrow {
+  color: var(--color-primary);
+  opacity: 1;
+}
 .catalog-journal-meta {
   margin: 0.25rem 0 0;
   font-size: 0.92rem;
@@ -5896,8 +5949,16 @@ div.home-sidebar-avatar {
   align-items: center;
   gap: 0.85rem;
   margin: 0.75rem 0 0.25rem;
+  padding-inline: 0.15rem;
   padding-bottom: 0.85rem;
   border-bottom: 1px solid var(--app-rule);
+}
+
+.friend-ratings-self {
+  flex-shrink: 0;
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
 }
 
 .friend-ratings-title .detail-poster {
