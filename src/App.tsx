@@ -7466,7 +7466,11 @@ function ImportModal({
       if (totalImported > 0) parts.push(`${totalImported} added`);
       if (totalUpdated > 0) parts.push(`${totalUpdated} updated`);
       if (totalSkipped > 0) parts.push(`${totalSkipped} skipped`);
-      onToast(`Import complete: ${parts.join(", ") || "0 changes"}.`);
+      const backgroundNote =
+        collectedBackfill.length > 0
+          ? " Adding covers & details in the background."
+          : "";
+      onToast(`Import complete: ${parts.join(", ") || "0 changes"}.${backgroundNote}`);
 
       setCompletedStats({
         imported: totalImported,
@@ -7514,14 +7518,14 @@ function ImportModal({
     ? Math.max(0, backfillJob.processed - backfillJob.enriched)
     : 0;
   const backfillLabel = !backfillJob
-    ? "Starting background linking…"
+    ? "Getting started…"
     : backfillActive
     ? backfillJob.status === "pending"
-      ? "Starting background linking…"
-      : `Linking in the background: ${backfillJob.processed} / ${backfillJob.total}${backfillJob.currentTitle ? ` · ${backfillJob.currentTitle}` : ""}`
+      ? "Getting started…"
+      : `Finding covers & details: ${backfillJob.processed} / ${backfillJob.total}${backfillJob.currentTitle ? ` · ${backfillJob.currentTitle}` : ""}`
     : backfillJob.status === "cancelled"
-    ? `Stopped after ${backfillJob.processed} / ${backfillJob.total} · ${backfillJob.enriched} enriched`
-    : `Finished ${backfillJob.processed} / ${backfillJob.total} · ${backfillJob.enriched} enriched${backfillUnresolved > 0 ? ` · ${backfillUnresolved} still missing` : ""}`;
+    ? `Stopped after ${backfillJob.processed} / ${backfillJob.total} · ${backfillJob.enriched} updated`
+    : `Finished ${backfillJob.processed} / ${backfillJob.total} · ${backfillJob.enriched} updated${backfillUnresolved > 0 ? ` · ${backfillUnresolved} still need details` : ""}`;
 
   const renderBackfillProgress = () => (
     <div className="flex flex-col gap-1">
@@ -7568,17 +7572,17 @@ function ImportModal({
                   <div>
                     <div className="text-sm font-semibold">
                       {backfillActive || !backfillJob
-                        ? "Linking title pages & covers in the background"
+                        ? "Adding covers & details in the background"
                         : backfillJob.status === "cancelled"
-                        ? "Background linking stopped"
-                        : "Background linking finished"}
+                        ? "Background details stopped"
+                        : "Covers & details finished"}
                     </div>
                     <p className="text-xs opacity-70 mt-0.5">
                       {backfillActive || !backfillJob
-                        ? "Reusing existing Head & Heart matches first, then looking up any remaining titles from TMDB, OpenLibrary, and Wikipedia. You can close this window — linking will continue in the background."
+                        ? "We’re matching your imported titles to entries already in Head & Heart first, then fetching anything still missing — like covers, creators, and ratings. You can close this window and keep journaling; this keeps running in the background."
                         : backfillJob.status === "cancelled"
-                        ? `Stopped after ${backfillJob.processed} / ${backfillJob.total}. You can reopen this screen to fetch any remaining details later.`
-                        : `${backfillJob.enriched} item${backfillJob.enriched === 1 ? "" : "s"} linked.${backfillUnresolved > 0 ? ` ${backfillUnresolved} still missing details — you can retry from the import screen later.` : ""}`}
+                        ? `Stopped after ${backfillJob.processed} / ${backfillJob.total}. You can reopen this screen to add any remaining details later.`
+                        : `${backfillJob.enriched} item${backfillJob.enriched === 1 ? "" : "s"} updated with covers or details.${backfillUnresolved > 0 ? ` ${backfillUnresolved} still need details — you can retry from the import screen later.` : ""}`}
                     </p>
                   </div>
 
@@ -7808,7 +7812,7 @@ function ImportModal({
                     {importMode === "skip" &&
                       `${existingMatchCount} existing item${existingMatchCount === 1 ? "" : "s"} will be skipped.`}
                     {importMode === "update" &&
-                      `${newRows.length} new will be added and ${existingMatchCount} matching item${existingMatchCount === 1 ? "" : "s"} will be enriched with missing ratings, notes, or creators.`}
+                      `${newRows.length} new will be added and ${existingMatchCount} matching item${existingMatchCount === 1 ? "" : "s"} will be updated with missing ratings, notes, or creators.`}
                     {importMode === "replace" &&
                       "This will erase Done, In Progress, and Wishlist before importing."}
                   </p>
@@ -7867,8 +7871,8 @@ function ImportModal({
                   <div className="flex items-center justify-between gap-2 flex-wrap">
                     <span className="text-xs opacity-75">
                       {existingMissingCovers.length > 0
-                        ? `${existingMissingCovers.length} item${existingMissingCovers.length === 1 ? "" : "s"} in your journal ${existingMissingCovers.length === 1 ? "is" : "are"} missing a cover, creator, or title-page link.`
-                        : "All items in your journal now have covers, creators, and title-page links."}
+                        ? `${existingMissingCovers.length} item${existingMissingCovers.length === 1 ? "" : "s"} in your journal ${existingMissingCovers.length === 1 ? "is" : "are"} missing a cover, creator, or extra details.`
+                        : "All items in your journal have covers and details."}
                     </span>
                     {!backfillActive && existingMissingCovers.length > 0 && (
                       <button
@@ -7876,7 +7880,7 @@ function ImportModal({
                         className="btn btn-ghost btn-sm"
                         onClick={() => void enqueueBackfill(existingMissingCovers)}
                       >
-                        Fetch missing details
+                        Add missing details
                       </button>
                     )}
                     {backfillActive && (

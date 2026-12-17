@@ -96,6 +96,9 @@ const BACKFILL_BATCH_SIZE = 10;
 const MAX_BACKFILL_TARGETS = 5000;
 const LOCAL_LINK_SAMPLE_LIMIT = 64;
 
+// Local matching in the import mutation reuses the user's own journal only;
+// cross-journal local matching happens in the background worker.
+
 function normalizeTitleKey(title: string): string {
   return title.trim().toLocaleLowerCase().replace(/\s+/g, " ");
 }
@@ -211,10 +214,9 @@ export const importMediaRows = mutation({
       }
     }
 
-    // Before hitting any external providers, reuse catalog links already present
-    // in the user's own journal or any existing Head & Heart media entry with the
-    // same normalized title + type. Conflicting catalog ids (remakes) are left
-    // alone so they can be resolved by provider search instead of mis-linked.
+    // Reuse links from the user's own journal synchronously without any extra
+    // global queries. Cross-journal existing-entry matching runs in the
+    // background worker so large imports stay fast and bounded.
     const localTitleRequests = new Map<string, { type: MediaType; title: string }>();
     for (const row of args.rows) {
       const title = row.title.trim();
@@ -228,24 +230,11 @@ export const importMediaRows = mutation({
     await Promise.all(
       [...localTitleRequests].map(async ([key, req]) => {
         const own = ownMetadata.get(key);
-        const ownCatalogId = own ? onlyValue(own.catalogIds) : undefined;
+        if (!own) return;
+        const ownCatalogId = onlyValue(own.catalogIds);
         let catalogId = ownCatalogId;
-        if (!catalogId && (!own || own.catalogIds.size === 0)) {
-          const normalizedTitle = normalizeMediaTitle(req.title);
-          const linkedRows = await ctx.db
-            .query("mediaEntries")
-            .withIndex("by_type_normalized_title_user", (q) =>
-              q.eq("type", req.type).eq("normalizedTitle", normalizedTitle)
-            )
-            .take(LOCAL_LINK_SAMPLE_LIMIT);
-          const catalogIds = new Set<Id<"catalog">>();
-          for (const linked of linkedRows) {
-            if (linked.catalogId) catalogIds.add(linked.catalogId);
-          }
-          catalogId = onlyValue(catalogIds);
-        }
-        let posterUrl = own ? onlyValue(own.posters) : undefined;
-        let creator = own ? onlyValue(own.creators) : undefined;
+        let posterUrl = onlyValue(own.posters);
+        let creator = onlyValue(own.creators);
         if (catalogId) {
           const catalog = await ctx.db.get("catalog", catalogId);
           if (!catalog || catalog.type !== req.type) {
@@ -255,7 +244,9 @@ export const importMediaRows = mutation({
             creator = catalog.creator ?? creator;
           }
         }
-        localMetadata.set(key, { catalogId, posterUrl, creator });
+        if (catalogId || posterUrl || creator) {
+          localMetadata.set(key, { catalogId, posterUrl, creator });
+        }
       })
     );
 

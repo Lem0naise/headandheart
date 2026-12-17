@@ -1276,9 +1276,30 @@ async function enrichBackfillItem(
         results.find((result) => Boolean(result.poster)) ??
         results[0];
 
-      if (item.needsPoster && !posterUrl) posterUrl = best.poster;
+      // Resolve the catalog before fetching creator separately: the catalog
+      // detail payload already includes TMDB credits, avoiding an extra request.
+      if (
+        item.needsCatalog &&
+        !catalogId &&
+        exact.length === 1 &&
+        best.providerId &&
+        isValidProviderId(item.type, best.providerId)
+      ) {
+        catalogId =
+          (await resolveCatalogForProvider(ctx, item.type, best.providerId)) ?? undefined;
+      }
+
+      let catalogDoc: { posterUrl?: string; creator?: string } | null | undefined;
+      if (catalogId) {
+        catalogDoc = (await ctx.runQuery(internal.catalog.getInternal, {
+          id: catalogId,
+        })) as { posterUrl?: string; creator?: string } | null;
+      }
+      if (item.needsPoster && !posterUrl) {
+        posterUrl = catalogDoc?.posterUrl ?? best.poster;
+      }
       if (item.needsCreator && !creator) {
-        creator = best.creator;
+        creator = catalogDoc?.creator ?? best.creator;
         if (
           !creator &&
           best.tmdbId &&
@@ -1291,25 +1312,6 @@ async function enrichBackfillItem(
           }
         }
       }
-      if (
-        item.needsCatalog &&
-        !catalogId &&
-        exact.length === 1 &&
-        best.providerId &&
-        isValidProviderId(item.type, best.providerId)
-      ) {
-        catalogId = (await resolveCatalogForProvider(ctx, item.type, best.providerId)) ?? undefined;
-      }
-    }
-  }
-
-  if (catalogId && (item.needsPoster || item.needsCreator)) {
-    if ((item.needsPoster && !posterUrl) || (item.needsCreator && !creator)) {
-      const catalog = (await ctx.runQuery(internal.catalog.getInternal, {
-        id: catalogId,
-      })) as { posterUrl?: string; creator?: string } | null;
-      if (item.needsPoster && !posterUrl) posterUrl = catalog?.posterUrl;
-      if (item.needsCreator && !creator) creator = catalog?.creator;
     }
   }
 

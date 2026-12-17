@@ -64,7 +64,17 @@ void test("imports reuse catalog links from existing Head & Heart media entries 
     }],
   });
   assert.equal(result.imported, 1);
-  assert.equal(result.backfillTargets.length, 0);
+  assert.equal(result.backfillTargets.length, 1);
+  assert.equal(result.backfillTargets[0].needsCatalog, true);
+
+  const jobId = await viewer.mutation(api.mediaImport.startBackfillJob, {
+    targets: [{
+      status: "library",
+      id: result.backfillTargets[0].id,
+    }],
+  });
+  assert.ok(jobId);
+  await waitForScheduled(t);
 
   const workspace = (await viewer.query(api.mediaEntries.getWorkspaceData, {}))!;
   const imported = workspace.library[0];
