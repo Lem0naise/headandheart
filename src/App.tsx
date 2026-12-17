@@ -1055,15 +1055,15 @@ function MediaPage({ id, workspace, onToast, onOpenUsernameProfile }: {
         <section className="catalog-friends" aria-label="Friends who rated this">
           <h2 className="text-2xl m-0">Friends who rated this</h2>
           {friendRatingsError ? (
-            <p role="status" className="margin-note">Friend ratings are unavailable right now.</p>
+            <p role="status" className="margin-note mt-2 mb-0">Friend ratings are unavailable right now.</p>
           ) : friendsWhoRated === undefined ? (
-            <p role="status" className="margin-note">Loading friend ratings…</p>
+            <p role="status" className="margin-note mt-2 mb-0">Loading friend ratings…</p>
           ) : sortedFriendsWhoRated.length === 0 ? (
-            <p className="margin-note">No friends have rated this.</p>
+            <p className="margin-note mt-2 mb-0">No friends have rated this.</p>
           ) : (
             <FriendRatingsList
               friends={sortedFriendsWhoRated}
-              onOpenProfile={(username) => onOpenUsernameProfile?.(username)}
+              onOpenProfile={onOpenUsernameProfile}
             />
           )}
         </section>
@@ -4366,10 +4366,10 @@ function MediaDetailModal({
             ) : (
               <FriendRatingsList
                 friends={sortedFriendsWhoRated}
-                onOpenProfile={(username) => {
+                onOpenProfile={onOpenUsernameProfile ? (username) => {
                   onClose();
-                  onOpenUsernameProfile?.(username);
-                }}
+                  onOpenUsernameProfile(username);
+                } : undefined}
               />
             )}
           </section>

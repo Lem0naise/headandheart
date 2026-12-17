@@ -4,6 +4,8 @@ import "./saveRecommendation.test";
 import "./listSharing.test";
 import "./friendActivity.test";
 import "./optionalQueries.test";
+import "./friendRatings.test";
+import "./pagesBuild.test";
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import { convexTest } from "convex-test";
