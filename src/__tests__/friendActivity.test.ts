@@ -851,3 +851,19 @@ void test("friend feed event IDs are opaque, deterministic, and unique per event
     (await viewer.query(api.users.getFriendActivity, {})).map((event) => event.id)
   );
 });
+
+void test("yearly goals appear on visible profiles and are hidden on private profiles", async () => {
+  const { t, ids, viewer } = await setup();
+  const friendClient = t.withIdentity({ subject: ids.friend });
+  await friendClient.mutation(api.users.updateYearlyGoals, {
+    yearlyGoals: [{ year: 2026, target: 24, type: "book" }],
+  });
+
+  const visible = await viewer.query(api.users.getPublicProfile, { targetUserId: ids.friend });
+  assert.deepEqual(visible?.settings.yearlyGoals, [{ year: 2026, target: 24, type: "book" }]);
+
+  await friendClient.mutation(api.users.updateUserProfile, { displayName: "Kai", profilePrivacy: "private" });
+  const hidden = await viewer.query(api.users.getPublicProfile, { targetUserId: ids.friend });
+  assert.equal(hidden?.canViewFull, false);
+  assert.equal(hidden?.settings.yearlyGoals, undefined);
+});

@@ -5090,8 +5090,69 @@ dialog.modal-overlay::backdrop { background: transparent; }
 }
 
 .profile-list-link:hover h3,
-.profile-list-link:focus-visible h3 {
+.profile-list-link:focus-visible h3,
+.profile-list-chip:hover .profile-list-chip-title,
+.profile-list-chip:focus-visible .profile-list-chip-title {
   text-decoration: underline;
+}
+
+.profile-lists-section {
+  padding-block: 1rem;
+}
+
+.profile-lists-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 0.5rem;
+  margin-top: 0.65rem;
+}
+
+@media (min-width: 560px) {
+  .profile-lists-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+.profile-lists-grid.is-expanded {
+  max-height: 16rem;
+  overflow-y: auto;
+  padding-right: 0.25rem;
+}
+
+.profile-list-chip {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.6rem;
+  padding: 0.5rem 0.7rem;
+  border-radius: 0.5rem;
+  border: 1px solid var(--app-rule);
+  background: var(--desk);
+  min-width: 0;
+  transition: border-color 140ms ease;
+}
+
+.profile-list-chip:hover,
+.profile-list-chip:focus-visible {
+  border-color: var(--color-primary);
+}
+
+.profile-list-chip-title {
+  font-size: 0.95rem;
+  font-weight: 500;
+  line-height: 1.25;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.profile-list-chip-meta {
+  font-size: 0.75rem;
+  line-height: 1.2;
+  opacity: 0.7;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .shared-list {

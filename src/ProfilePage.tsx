@@ -30,6 +30,7 @@ import {
   Section,
   StatCard,
   TasteGalaxy,
+  YearlyGoalsSection,
 } from "./Stats";
 
 interface ProfilePageProps {
@@ -355,6 +356,7 @@ export default function ProfilePage({
   }, [cleanedUsername]);
 
   const savedUsername = settings.username ?? "";
+  const [showAllLists, setShowAllLists] = useState(false);
   const profileLists = useQuery(
     api.lists.getProfileLists,
     savedUsername ? { username: savedUsername } : "skip"
@@ -887,36 +889,58 @@ export default function ProfilePage({
         )}
       </section>
 
-      {(wishlistFriendshipId || !!profileLists?.length) && (
-        <section className="page-sheet almanac-section">
-          <div className="flex items-baseline justify-between gap-3">
-            <h2 className="text-2xl">Lists</h2>
-            {!readOnly && <a className="see-all-activity-btn" href="/?view=lists">Manage lists →</a>}
-          </div>
-          {wishlistFriendshipId && (
-            <a className="profile-list-link" href={friendWishlistUrl(wishlistFriendshipId)}>
-              <div>
-                <h3 className="text-xl">Wishlist</h3>
-                <p className="text-sm opacity-75">Friends only</p>
+      {(wishlistFriendshipId || !!profileLists?.length) && (() => {
+        const listItems = [
+          ...(wishlistFriendshipId
+            ? [{
+                key: `wishlist:${wishlistFriendshipId}`,
+                href: friendWishlistUrl(wishlistFriendshipId),
+                name: "Wishlist",
+                meta: "Friends only",
+              }]
+            : []),
+          ...(profileLists ?? []).map((list) => ({
+            key: list._id,
+            href: `/lists/${list._id}`,
+            name: list.name,
+            meta: `${list.visibility === "friends" ? "Friends only" : list.visibility}${list.isRanked ? " · Ranked" : ""}`,
+          })),
+        ];
+        const PREVIEW_LIMIT = 4;
+        const visibleItems = showAllLists ? listItems : listItems.slice(0, PREVIEW_LIMIT);
+        const hiddenCount = listItems.length - PREVIEW_LIMIT;
+
+        return (
+          <section className="page-sheet almanac-section profile-lists-section">
+            <div className="flex items-baseline justify-between gap-3">
+              <h2 className="text-xl">Lists</h2>
+              {!readOnly && <a className="see-all-activity-btn" href="/?view=lists">Manage lists →</a>}
+            </div>
+            <div className={`profile-lists-grid${showAllLists ? " is-expanded" : ""}`}>
+              {visibleItems.map((item) => (
+                <a key={item.key} className="profile-list-chip" href={item.href}>
+                  <div className="min-w-0">
+                    <h3 className="profile-list-chip-title">{item.name}</h3>
+                    <p className="profile-list-chip-meta capitalize">{item.meta}</p>
+                  </div>
+                  <span className="shrink-0 opacity-60" aria-hidden="true">→</span>
+                </a>
+              ))}
+            </div>
+            {hiddenCount > 0 && (
+              <div className="mt-2.5 flex justify-end">
+                <button
+                  type="button"
+                  className="see-all-activity-btn"
+                  onClick={() => setShowAllLists((prev) => !prev)}
+                >
+                  {showAllLists ? "Show fewer lists" : `Show all ${listItems.length} lists (+${hiddenCount})`}
+                </button>
               </div>
-              <span aria-hidden="true">→</span>
-            </a>
-          )}
-          {profileLists?.map((list) => (
-            <a key={list._id} className="profile-list-link" href={`/lists/${list._id}`}>
-              <div className="min-w-0">
-                <h3 className="text-xl">{list.name}</h3>
-                {list.description && <p className="line-clamp-2 opacity-75">{list.description}</p>}
-                <p className="text-sm opacity-75 capitalize">
-                  {list.visibility === "friends" ? "Friends only" : list.visibility}
-                  {list.isRanked && " · Ranked"}
-                </p>
-              </div>
-              <span aria-hidden="true">→</span>
-            </a>
-          ))}
-        </section>
-      )}
+            )}
+          </section>
+        );
+      })()}
 
       {locked && (
         <section className="page-sheet almanac-section">
@@ -1051,6 +1075,15 @@ export default function ProfilePage({
             </div>
           )}
         </section>
+      )}
+
+      {!locked && (
+        <YearlyGoalsSection
+          entries={entries}
+          yearlyGoals={settings.yearlyGoals}
+          readOnly={readOnly}
+          onToast={onToast}
+        />
       )}
 
       {activeVisibility.showJournalStats && (

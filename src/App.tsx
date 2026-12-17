@@ -1199,13 +1199,20 @@ function HomeSidebar({
   onOpenProfile,
   onOpenFriends,
   onOpenUsernameProfile,
+  onNavigate,
 }: {
   workspace: WorkspaceData | null;
   active: boolean;
   onOpenProfile: () => void;
   onOpenFriends: () => void;
   onOpenUsernameProfile: (username: string) => void;
+  onNavigate: (url: RoutePath) => void;
 }) {
+  const handleSpaLink = (event: React.MouseEvent<HTMLAnchorElement>, url: RoutePath) => {
+    if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+    event.preventDefault();
+    onNavigate(url);
+  };
   const friendsData = useQuery(api.users.getFriendsData, active ? {} : "skip");
   const activity = useQuery(api.users.getFriendActivity, active ? {} : "skip");
   const [previewId, setPreviewId] = useState<string | null>(null);
@@ -1322,16 +1329,16 @@ function HomeSidebar({
                       </button>{" "}
                       {event.kind === "list" ? "created a new list called " : event.kind === "finished" ? "finished " : event.kind === "started" ? "started " : "added "}
                       {event.listId ? (
-                        <a href={`/lists/${event.listId}`}>{event.title}</a>
+                        <a href={`/lists/${event.listId}`} onClick={(e) => handleSpaLink(e, `/lists/${event.listId}`)}>{event.title}</a>
                       ) : event.catalogId ? (
-                        <a href={mediaPageUrl(event.catalogId)}>{event.title}</a>
+                        <a href={mediaPageUrl(event.catalogId)} onClick={(e) => handleSpaLink(e, `/media/${encodeURIComponent(event.catalogId!)}`)}>{event.title}</a>
                       ) : (
                         <button type="button" aria-haspopup="dialog" onClick={() => setPreviewId(event.id)}>
                           {event.title}
                         </button>
                       )}
                       {event.wishlistFriendshipId && (
-                        <> to <a href={friendWishlistUrl(event.wishlistFriendshipId)}>Wishlist</a></>
+                        <> to <a href={friendWishlistUrl(event.wishlistFriendshipId)} onClick={(e) => handleSpaLink(e, friendWishlistUrl(event.wishlistFriendshipId!))}>Wishlist</a></>
                       )}
                       {event.kind === "favorite" && " to favourites"}
                     </span>
@@ -2534,6 +2541,7 @@ export default function App() {
                       setProfileBackView("home");
                       navigate(`/u/${encodeURIComponent(handle)}`);
                     }}
+                    onNavigate={navigate}
                   />
                 </div>
               ) : view === "settings" ? (

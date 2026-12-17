@@ -1127,6 +1127,12 @@ export interface ProfileVisibilityValue {
   showHeatmapAndScatter: boolean;
 }
 
+export interface RawProfileYearlyGoal {
+  year: number;
+  target: number;
+  type?: "movie" | "book" | "tvshow" | "videogame" | "boardgame";
+}
+
 export interface RawProfileSettings<UserId extends string = string> {
   userId: UserId;
   ratingSystem?: StoredRatingSystem;
@@ -1139,6 +1145,7 @@ export interface RawProfileSettings<UserId extends string = string> {
   shareWishlist?: boolean;
   profileShowcase?: ProfileShowcaseValue;
   profileVisibility?: ProfileVisibilityValue;
+  yearlyGoals?: RawProfileYearlyGoal[];
 }
 
 export interface RawProfileMediaEntry<
@@ -1246,6 +1253,7 @@ export function projectProfileByUsername<
     avatarUrl?: string;
     profileShowcase: ProfileShowcaseValue;
     profileVisibility: ProfileVisibilityValue;
+    yearlyGoals?: RawProfileYearlyGoal[];
     profilePrivacy?: ProfilePrivacyValue;
     discoverable?: boolean;
     shareNotes?: boolean;
@@ -1258,6 +1266,9 @@ export function projectProfileByUsername<
     avatarUrl: opts.avatarUrl,
     profileShowcase: opts.settings.profileShowcase ?? "all",
     profileVisibility: canViewFull ? visibility : HIDDEN_VISIBILITY,
+    ...(canViewFull && opts.settings.yearlyGoals?.length
+      ? { yearlyGoals: opts.settings.yearlyGoals }
+      : {}),
     ...(isSelf
       ? {
           profilePrivacy: privacy,
@@ -1412,6 +1423,7 @@ export const getPublicProfile = query({
         avatarUrl,
         profileShowcase: settings.profileShowcase ?? ("all" as const),
         profileVisibility: canViewFull ? visibility : HIDDEN_VISIBILITY,
+        yearlyGoals: canViewFull ? settings.yearlyGoals : undefined,
       },
       library,
       relation,

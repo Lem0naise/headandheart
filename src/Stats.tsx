@@ -53,7 +53,6 @@ const STATS_CONFIG_GROUPS: {
     {
         label: "Advanced",
         items: [
-            { id: "goals", label: "Yearly Goals" },
             { id: "headHeartBars", label: "Head & Heart Ratings" },
             { id: "starDistribution", label: "Rating Distribution" },
             { id: "byType", label: "By Type" },
@@ -112,139 +111,24 @@ function mediaAccentColor(type?: MediaType): string {
     }
 }
 
-export default function StatsView({
+export function YearlyGoalsSection({
     entries,
     yearlyGoals,
     readOnly = false,
-    onBack,
-    statsVisibility,
     onToast,
-}: StatsProps) {
-    const currentYear = new Date().getFullYear();
-    const availableYears = useMemo(() => getAvailableYears(entries), [entries]);
-    const [selectedYear, setSelectedYear] = useState<number | null>(null);
-    const activeYear =
-        selectedYear !== null && availableYears.includes(selectedYear) ? selectedYear : null;
-
-    const [visibility, setVisibility] = useState<StatsVisibility>(() =>
-        resolveStatsVisibility(statsVisibility)
-    );
-    useEffect(() => {
-        setVisibility(resolveStatsVisibility(statsVisibility));
-    }, [statsVisibility]);
-
-    const [configOpen, setConfigOpen] = useState(false);
-    const [isDesktop, setIsDesktop] = useState<boolean>(() => {
-        if (typeof window === "undefined") return true;
-        if (typeof window.matchMedia === "function") {
-            return window.matchMedia("(min-width: 640px)").matches;
-        }
-        return window.innerWidth >= 640;
-    });
-    useEffect(() => {
-        const update = () => {
-            if (typeof window.matchMedia === "function") {
-                setIsDesktop(window.matchMedia("(min-width: 640px)").matches);
-            } else {
-                setIsDesktop(window.innerWidth >= 640);
-            }
-        };
-        const mediaQuery =
-            typeof window.matchMedia === "function"
-                ? window.matchMedia("(min-width: 640px)")
-                : null;
-        update();
-        window.addEventListener("resize", update);
-        mediaQuery?.addEventListener?.("change", update);
-        return () => {
-            window.removeEventListener("resize", update);
-            mediaQuery?.removeEventListener?.("change", update);
-        };
-    }, []);
-
-    const configAnchorRef = useRef<HTMLDivElement | null>(null);
-    useEffect(() => {
-        if (!configOpen) return;
-        const handleKeyDown = (e: KeyboardEvent) => {
-            if (e.key === "Escape") setConfigOpen(false);
-        };
-        const handleOutsideMouseDown = (e: MouseEvent) => {
-            if (!isDesktop) return;
-            if (configAnchorRef.current && !configAnchorRef.current.contains(e.target as Node)) {
-                setConfigOpen(false);
-            }
-        };
-        document.addEventListener("keydown", handleKeyDown);
-        document.addEventListener("mousedown", handleOutsideMouseDown);
-        document.addEventListener("click", handleOutsideMouseDown);
-        return () => {
-            document.removeEventListener("keydown", handleKeyDown);
-            document.removeEventListener("mousedown", handleOutsideMouseDown);
-            document.removeEventListener("click", handleOutsideMouseDown);
-        };
-    }, [configOpen, isDesktop]);
-
-    const [showAdvanced, setShowAdvanced] = useState(false);
-    const isVsWorldVisible = Boolean(visibility.vsWorld || showAdvanced);
-
-    const filteredEntries = useMemo(
-        () => (activeYear === null ? entries : getEntriesForYear(entries, activeYear)),
-        [entries, activeYear]
-    );
-
-    const stats = useMemo(() => computeJournalStats(filteredEntries), [filteredEntries]);
-    const [hhMediaFilter, setHhMediaFilter] = useState<MediaTypeFilter>("all");
-    const filteredHhEntries = useMemo(
-        () => filterEntriesByMediaType(stats.hhEntries, hhMediaFilter),
-        [stats.hhEntries, hhMediaFilter]
-    );
-    const hhSectionStats = useMemo(
-        () => (hhMediaFilter === "all" ? stats : computeJournalStats(filteredHhEntries)),
-        [hhMediaFilter, stats, filteredHhEntries]
-    );
-    const worldComparison = useWorldComparison(filteredEntries, isVsWorldVisible);
-
-    const updateVisibilitySettings = useMutation(api.users.updateUserSettings);
-    const handleToggleVisibility = (id: StatsSectionId, checked: boolean) => {
-        if (readOnly) return;
-        const previous = visibility;
-        const next = { ...visibility, [id]: checked };
-        setVisibility(next);
-        void updateVisibilitySettings({ statsVisibility: next }).catch((err) => {
-            setVisibility(previous);
-            const msg =
-                err instanceof ConvexError
-                    ? String(err.data)
-                    : err instanceof Error
-                    ? err.message
-                    : "Couldn't save stats settings.";
-            onToast?.(msg || "Couldn't save stats settings.");
-        });
-    };
-    const handleResetVisibility = () => {
-        if (readOnly) return;
-        const previous = visibility;
-        const next = { ...DEFAULT_STATS_VISIBILITY };
-        setVisibility(next);
-        void updateVisibilitySettings({ statsVisibility: next }).catch((err) => {
-            setVisibility(previous);
-            const msg =
-                err instanceof ConvexError
-                    ? String(err.data)
-                    : err instanceof Error
-                    ? err.message
-                    : "Couldn't reset stats settings.";
-            onToast?.(msg || "Couldn't reset stats settings.");
-        });
-    };
-
-    const goalYear = activeYear ?? new Date().getFullYear();
-
+    year,
+}: {
+    entries: MediaEntry[];
+    yearlyGoals?: YearlyGoal[];
+    readOnly?: boolean;
+    onToast?: (msg: string) => void;
+    year?: number;
+}) {
+    const goalYear = year ?? new Date().getFullYear();
     const goalYearEntries = useMemo(
-        () => (activeYear === goalYear ? filteredEntries : getEntriesForYear(entries, goalYear)),
-        [activeYear, goalYear, filteredEntries, entries]
+        () => getEntriesForYear(entries, goalYear),
+        [entries, goalYear]
     );
-
     const allGoals = useMemo(() => yearlyGoals ?? [], [yearlyGoals]);
     const activeYearGoals = useMemo(
         () => allGoals.filter((g) => g.year === goalYear),
@@ -257,6 +141,8 @@ export default function StatsView({
     const [goalTarget, setGoalTarget] = useState("24");
     const [savingGoal, setSavingGoal] = useState(false);
     const [goalError, setGoalError] = useState<string | null>(null);
+
+    if (readOnly && activeYearGoals.length === 0) return null;
 
     const handleSaveGoal = async (e: React.FormEvent) => {
         e.preventDefault();
@@ -317,71 +203,7 @@ export default function StatsView({
         }
     };
 
-    const scaleDistributions = useMemo(() => {
-        const starBuckets = Array.from({ length: 10 }, (_, idx) => ({
-            label: `${((idx + 1) * 0.5).toFixed(idx % 2 === 0 ? 1 : 0)}★`,
-            count: 0,
-        }));
-        let starTotal = 0;
-        for (const e of filteredEntries) {
-            if (e.ratingSystem === "stars_5" && e.rating != null && e.rating > 0) {
-                const slot = Math.min(9, Math.max(0, Math.round(e.rating * 2) - 1));
-                starBuckets[slot].count++;
-                starTotal++;
-            } else if ((e.ratingSystem as string) === "score_10" && e.rating != null && e.rating >= 1) {
-                const slot = Math.min(9, Math.max(0, Math.round(e.rating) - 1));
-                starBuckets[slot].count++;
-                starTotal++;
-            }
-        }
-        return { starBuckets, starTotal };
-    }, [filteredEntries]);
-
-    const applicableSections: Record<StatsSectionId, boolean> = {
-        journalStats: entries.length > 0,
-        headHeart: stats.hhEntries.length > 0,
-        favourites: stats.favorites.length > 0,
-        logsOverTime: entries.length > 0,
-        goals: !readOnly || activeYearGoals.length > 0,
-        headHeartBars: stats.hhEntries.length > 0,
-        starDistribution: scaleDistributions.starTotal > 0,
-        byType: stats.perType.length > 0,
-        journey: stats.journey.hasAny,
-        vsWorld: stats.ratedCount > 0,
-    };
-    const hiddenApplicable = STATS_SECTION_ORDER.filter(
-        (id) => !visibility[id] && applicableSections[id]
-    );
-    const visibleMainSections = STATS_SECTION_ORDER.filter(
-        (id) => id !== "journalStats" && visibility[id] && applicableSections[id]
-    );
-
-    const summaryGrid = (
-        <div className="stats-grid">
-            <StatCard
-                label="Finished"
-                value={stats.total.toString()}
-                detail={activeYear !== null ? `in ${activeYear}` : "entries"}
-            />
-            <StatCard
-                label="Average"
-                value={stats.ratedCount > 0 ? stats.averageRating.toFixed(1) : "—"}
-                detail={stats.ratedCount > 0 ? `across ${stats.ratedCount} rated` : "no ratings yet"}
-            />
-            <StatCard label="Top type" value={stats.topTypeLabel} detail={`${stats.topTypeCount} logged`} />
-            <StatCard
-                label={activeYear !== null && activeYear !== currentYear ? "Best streak" : "Streak"}
-                value={`${
-                    activeYear !== null && activeYear !== currentYear
-                        ? computeYearLongestWeekStreak(entries, activeYear)
-                        : stats.currentStreak
-                }`}
-                detail="weeks"
-            />
-        </div>
-    );
-
-    const renderGoalSection = () => (
+    return (
         <Section title={`${goalYear} Goals`}>
             <div className="flex flex-col gap-3.5">
                 {activeYearGoals.length === 0 ? (
@@ -534,13 +356,203 @@ export default function StatsView({
             </div>
         </Section>
     );
+}
+
+export default function StatsView({
+    entries,
+    readOnly = false,
+    onBack,
+    statsVisibility,
+    onToast,
+}: StatsProps) {
+    const currentYear = new Date().getFullYear();
+    const availableYears = useMemo(() => getAvailableYears(entries), [entries]);
+    const [selectedYear, setSelectedYear] = useState<number | null>(null);
+    const activeYear =
+        selectedYear !== null && availableYears.includes(selectedYear) ? selectedYear : null;
+
+    const [visibility, setVisibility] = useState<StatsVisibility>(() =>
+        resolveStatsVisibility(statsVisibility)
+    );
+    useEffect(() => {
+        setVisibility(resolveStatsVisibility(statsVisibility));
+    }, [statsVisibility]);
+
+    const [configOpen, setConfigOpen] = useState(false);
+    const [isDesktop, setIsDesktop] = useState<boolean>(() => {
+        if (typeof window === "undefined") return true;
+        if (typeof window.matchMedia === "function") {
+            return window.matchMedia("(min-width: 640px)").matches;
+        }
+        return window.innerWidth >= 640;
+    });
+    useEffect(() => {
+        const update = () => {
+            if (typeof window.matchMedia === "function") {
+                setIsDesktop(window.matchMedia("(min-width: 640px)").matches);
+            } else {
+                setIsDesktop(window.innerWidth >= 640);
+            }
+        };
+        const mediaQuery =
+            typeof window.matchMedia === "function"
+                ? window.matchMedia("(min-width: 640px)")
+                : null;
+        update();
+        window.addEventListener("resize", update);
+        mediaQuery?.addEventListener?.("change", update);
+        return () => {
+            window.removeEventListener("resize", update);
+            mediaQuery?.removeEventListener?.("change", update);
+        };
+    }, []);
+
+    const configAnchorRef = useRef<HTMLDivElement | null>(null);
+    useEffect(() => {
+        if (!configOpen) return;
+        const handleKeyDown = (e: KeyboardEvent) => {
+            if (e.key === "Escape") setConfigOpen(false);
+        };
+        const handleOutsideMouseDown = (e: MouseEvent) => {
+            if (!isDesktop) return;
+            if (configAnchorRef.current && !configAnchorRef.current.contains(e.target as Node)) {
+                setConfigOpen(false);
+            }
+        };
+        document.addEventListener("keydown", handleKeyDown);
+        document.addEventListener("mousedown", handleOutsideMouseDown);
+        document.addEventListener("click", handleOutsideMouseDown);
+        return () => {
+            document.removeEventListener("keydown", handleKeyDown);
+            document.removeEventListener("mousedown", handleOutsideMouseDown);
+            document.removeEventListener("click", handleOutsideMouseDown);
+        };
+    }, [configOpen, isDesktop]);
+
+    const [showAdvanced, setShowAdvanced] = useState(false);
+    const isVsWorldVisible = Boolean(visibility.vsWorld || showAdvanced);
+
+    const filteredEntries = useMemo(
+        () => (activeYear === null ? entries : getEntriesForYear(entries, activeYear)),
+        [entries, activeYear]
+    );
+
+    const stats = useMemo(() => computeJournalStats(filteredEntries), [filteredEntries]);
+    const [hhMediaFilter, setHhMediaFilter] = useState<MediaTypeFilter>("all");
+    const filteredHhEntries = useMemo(
+        () => filterEntriesByMediaType(stats.hhEntries, hhMediaFilter),
+        [stats.hhEntries, hhMediaFilter]
+    );
+    const hhSectionStats = useMemo(
+        () => (hhMediaFilter === "all" ? stats : computeJournalStats(filteredHhEntries)),
+        [hhMediaFilter, stats, filteredHhEntries]
+    );
+    const worldComparison = useWorldComparison(filteredEntries, isVsWorldVisible);
+
+    const updateVisibilitySettings = useMutation(api.users.updateUserSettings);
+    const handleToggleVisibility = (id: StatsSectionId, checked: boolean) => {
+        if (readOnly) return;
+        const previous = visibility;
+        const next = { ...visibility, [id]: checked };
+        setVisibility(next);
+        void updateVisibilitySettings({ statsVisibility: next }).catch((err) => {
+            setVisibility(previous);
+            const msg =
+                err instanceof ConvexError
+                    ? String(err.data)
+                    : err instanceof Error
+                    ? err.message
+                    : "Couldn't save stats settings.";
+            onToast?.(msg || "Couldn't save stats settings.");
+        });
+    };
+    const handleResetVisibility = () => {
+        if (readOnly) return;
+        const previous = visibility;
+        const next = { ...DEFAULT_STATS_VISIBILITY };
+        setVisibility(next);
+        void updateVisibilitySettings({ statsVisibility: next }).catch((err) => {
+            setVisibility(previous);
+            const msg =
+                err instanceof ConvexError
+                    ? String(err.data)
+                    : err instanceof Error
+                    ? err.message
+                    : "Couldn't reset stats settings.";
+            onToast?.(msg || "Couldn't reset stats settings.");
+        });
+    };
+
+    const scaleDistributions = useMemo(() => {
+        const starBuckets = Array.from({ length: 10 }, (_, idx) => ({
+            label: `${((idx + 1) * 0.5).toFixed(idx % 2 === 0 ? 1 : 0)}★`,
+            count: 0,
+        }));
+        let starTotal = 0;
+        for (const e of filteredEntries) {
+            if (e.ratingSystem === "stars_5" && e.rating != null && e.rating > 0) {
+                const slot = Math.min(9, Math.max(0, Math.round(e.rating * 2) - 1));
+                starBuckets[slot].count++;
+                starTotal++;
+            } else if ((e.ratingSystem as string) === "score_10" && e.rating != null && e.rating >= 1) {
+                const slot = Math.min(9, Math.max(0, Math.round(e.rating) - 1));
+                starBuckets[slot].count++;
+                starTotal++;
+            }
+        }
+        return { starBuckets, starTotal };
+    }, [filteredEntries]);
+
+    const applicableSections: Record<StatsSectionId, boolean> = {
+        journalStats: entries.length > 0,
+        headHeart: stats.hhEntries.length > 0,
+        favourites: stats.favorites.length > 0,
+        logsOverTime: entries.length > 0,
+        goals: false,
+        headHeartBars: stats.hhEntries.length > 0,
+        starDistribution: scaleDistributions.starTotal > 0,
+        byType: stats.perType.length > 0,
+        journey: stats.journey.hasAny,
+        vsWorld: stats.ratedCount > 0,
+    };
+    const hiddenApplicable = STATS_SECTION_ORDER.filter(
+        (id) => !visibility[id] && applicableSections[id]
+    );
+    const visibleMainSections = STATS_SECTION_ORDER.filter(
+        (id) => id !== "journalStats" && visibility[id] && applicableSections[id]
+    );
+
+    const summaryGrid = (
+        <div className="stats-grid">
+            <StatCard
+                label="Finished"
+                value={stats.total.toString()}
+                detail={activeYear !== null ? `in ${activeYear}` : "entries"}
+            />
+            <StatCard
+                label="Average"
+                value={stats.ratedCount > 0 ? stats.averageRating.toFixed(1) : "—"}
+                detail={stats.ratedCount > 0 ? `across ${stats.ratedCount} rated` : "no ratings yet"}
+            />
+            <StatCard label="Top type" value={stats.topTypeLabel} detail={`${stats.topTypeCount} logged`} />
+            <StatCard
+                label={activeYear !== null && activeYear !== currentYear ? "Best streak" : "Streak"}
+                value={`${
+                    activeYear !== null && activeYear !== currentYear
+                        ? computeYearLongestWeekStreak(entries, activeYear)
+                        : stats.currentStreak
+                }`}
+                detail="weeks"
+            />
+        </div>
+    );
 
     const renderSection = (id: StatsSectionId): React.ReactNode => {
         switch (id) {
             case "journalStats":
                 return <Section title="Journal Stats">{summaryGrid}</Section>;
             case "goals":
-                return renderGoalSection();
+                return null;
             case "headHeart":
                 return (
                     <Section title="Head & Heart">
