@@ -1,6 +1,6 @@
 "use node";
 
-import { action, internalAction } from "./_generated/server";
+import { action, internalAction, type ActionCtx } from "./_generated/server";
 import { internal } from "./_generated/api";
 import type { Id } from "./_generated/dataModel";
 import { v } from "convex/values";
@@ -286,6 +286,28 @@ async function searchWikipedia(query: string, type: "videogame" | "boardgame"): 
   }
 }
 
+async function searchMediaForType(
+  type: MediaType,
+  rawQuery: string
+): Promise<SearchResult[]> {
+  const query = sanitizeQuery(rawQuery);
+  if (query.length < 2 || query.length > MAX_QUERY_LENGTH) return [];
+  const cacheKey = `search:${type}:${query.toLowerCase()}`;
+  return await cachedFetch(cacheKey, 10 * 60_000, async () => {
+    switch (type) {
+      case "movie":
+        return searchTmdb("movie", query);
+      case "tvshow":
+        return searchTmdb("tv", query);
+      case "book":
+        return searchOpenLibrary(query);
+      case "videogame":
+      case "boardgame":
+        return searchWikipedia(query, type);
+    }
+  });
+}
+
 // Search for media by title for autocomplete
 export const searchMedia = action({
   args: {
@@ -302,30 +324,63 @@ export const searchMedia = action({
   },
   handler: async (ctx, args): Promise<SearchResult[]> => {
     await requireUserAndRateLimit(ctx, "search");
+    if (args.type) {
+      return await searchMediaForType(args.type, args.query);
+    }
     const query = sanitizeQuery(args.query);
     if (query.length < 2 || query.length > MAX_QUERY_LENGTH) return [];
 
-    const typeKey = args.type ?? "all";
-    const cacheKey = `search:${typeKey}:${query.toLowerCase()}`;
+    const cacheKey = `search:all:${query.toLowerCase()}`;
     return await cachedFetch(cacheKey, 10 * 60_000, async () => {
       const tasks: Promise<SearchResult[]>[] = [];
-      if (!args.type || args.type === "movie") {
-        tasks.push(searchTmdb("movie", query));
-      }
-      if (!args.type || args.type === "tvshow") {
-        tasks.push(searchTmdb("tv", query));
-      }
-      if (!args.type || args.type === "book") {
-        tasks.push(searchOpenLibrary(query));
-      }
-      if (args.type === "videogame" || args.type === "boardgame") {
-        tasks.push(searchWikipedia(query, args.type));
-      }
+      tasks.push(searchTmdb("movie", query));
+      tasks.push(searchTmdb("tv", query));
+      tasks.push(searchOpenLibrary(query));
       const groups = await Promise.all(tasks);
       return groups.flat();
     });
   },
 });
+
+async function fetchMediaCreator(
+  type: "movie" | "tvshow",
+  tmdbId: number
+): Promise<string | null> {
+  if (!Number.isInteger(tmdbId) || tmdbId <= 0) return null;
+  const cacheKey = `creator:${type}:${tmdbId}`;
+  return await cachedFetch(cacheKey, 60 * 60_000, async () => {
+    try {
+      const path = type === "movie" ? `/movie/${tmdbId}/credits` : `/tv/${tmdbId}`;
+      const { url, headers } = buildTmdbRequest(path, { language: "en-US" });
+      const res = await fetchWithRetry(url, { headers });
+      if (!res.ok) return null;
+      const data = await res.json();
+      if (type === "movie") {
+        const directors = Array.isArray(data.crew)
+          ? data.crew.filter((c: { job?: string; name?: string }) => c.job === "Director" && c.name)
+          : [];
+        if (directors.length > 0) {
+          return directors
+            .map((d: { name: string }) => d.name)
+            .slice(0, 2)
+            .join(", ");
+        }
+        return null;
+      }
+      if (Array.isArray(data.created_by) && data.created_by.length > 0) {
+        return data.created_by
+          .map((c: { name?: string }) => c.name)
+          .filter(Boolean)
+          .slice(0, 2)
+          .join(", ");
+      }
+      return null;
+    } catch (err) {
+      console.error("getMediaCreator error:", err instanceof Error ? err.message : err);
+      return null;
+    }
+  });
+}
 
 // Fetch director (movie) or creator (TV show) from TMDB when a search result is picked
 export const getMediaCreator = action({
@@ -335,40 +390,7 @@ export const getMediaCreator = action({
   },
   handler: async (ctx, args): Promise<string | null> => {
     await requireUserAndRateLimit(ctx, "creator");
-    if (!Number.isInteger(args.tmdbId) || args.tmdbId <= 0) return null;
-    const cacheKey = `creator:${args.type}:${args.tmdbId}`;
-    return await cachedFetch(cacheKey, 60 * 60_000, async () => {
-      try {
-        const path = args.type === "movie" ? `/movie/${args.tmdbId}/credits` : `/tv/${args.tmdbId}`;
-        const { url, headers } = buildTmdbRequest(path, { language: "en-US" });
-        const res = await fetchWithRetry(url, { headers });
-        if (!res.ok) return null;
-        const data = await res.json();
-        if (args.type === "movie") {
-          const directors = Array.isArray(data.crew)
-            ? data.crew.filter((c: { job?: string; name?: string }) => c.job === "Director" && c.name)
-            : [];
-          if (directors.length > 0) {
-            return directors
-              .map((d: { name: string }) => d.name)
-              .slice(0, 2)
-              .join(", ");
-          }
-          return null;
-        }
-        if (Array.isArray(data.created_by) && data.created_by.length > 0) {
-          return data.created_by
-            .map((c: { name?: string }) => c.name)
-            .filter(Boolean)
-            .slice(0, 2)
-            .join(", ");
-        }
-        return null;
-      } catch (err) {
-        console.error("getMediaCreator error:", err instanceof Error ? err.message : err);
-        return null;
-      }
-    });
+    return await fetchMediaCreator(args.type, args.tmdbId);
   },
 });
 
@@ -747,6 +769,45 @@ async function fetchCatalogPayload(
 
 // Resolve a verified provider ID into a catalog document, fetching and storing
 // real provider metadata on first use or after a 24-hour staleness window.
+async function resolveCatalogForProvider(
+  ctx: ActionCtx,
+  type: MediaType,
+  providerId: string
+): Promise<Id<"catalog"> | null> {
+  const normalizedProviderId = providerId.trim().toUpperCase();
+  if (!isValidProviderId(type, normalizedProviderId)) return null;
+
+  const existing = await ctx.runQuery(internal.catalog.lookup, {
+    type,
+    providerId: normalizedProviderId,
+  });
+  if (existing && Date.now() - existing.fetchedAt < CATALOG_REFRESH_MS) {
+    return existing._id;
+  }
+
+  let payload: CatalogPayload | null;
+  try {
+    payload = await cachedFetch(`details:${type}:${normalizedProviderId}`, 0, () =>
+      fetchCatalogPayload(type, normalizedProviderId)
+    );
+  } catch (err) {
+    console.error("resolveCatalog fetch error:", err instanceof Error ? err.message : err);
+    return existing?._id ?? null;
+  }
+
+  if (!payload) {
+    // Provider returned nothing verifiable; keep any previously stored data.
+    return existing?._id ?? null;
+  }
+
+  try {
+    return await ctx.runMutation(internal.catalog.upsert, payload);
+  } catch (err) {
+    console.error("resolveCatalog upsert error:", err instanceof Error ? err.message : err);
+    return existing?._id ?? null;
+  }
+}
+
 export const resolveCatalog = action({
   args: {
     type: mediaTypeValidator,
@@ -754,36 +815,7 @@ export const resolveCatalog = action({
   },
   handler: async (ctx, args): Promise<Id<"catalog"> | null> => {
     await requireUserAndRateLimit(ctx, "catalog");
-    const type = args.type;
-    const providerId = args.providerId.trim().toUpperCase();
-    if (!isValidProviderId(type, providerId)) return null;
-
-    const existing = await ctx.runQuery(internal.catalog.lookup, { type, providerId });
-    if (existing && Date.now() - existing.fetchedAt < CATALOG_REFRESH_MS) {
-      return existing._id;
-    }
-
-    let payload: CatalogPayload | null;
-    try {
-      payload = await cachedFetch(`details:${type}:${providerId}`, 0, () =>
-        fetchCatalogPayload(type, providerId)
-      );
-    } catch (err) {
-      console.error("resolveCatalog fetch error:", err instanceof Error ? err.message : err);
-      return existing?._id ?? null;
-    }
-
-    if (!payload) {
-      // Provider returned nothing verifiable; keep any previously stored data.
-      return existing?._id ?? null;
-    }
-
-    try {
-      return await ctx.runMutation(internal.catalog.upsert, payload);
-    } catch (err) {
-      console.error("resolveCatalog upsert error:", err instanceof Error ? err.message : err);
-      return existing?._id ?? null;
-    }
+    return await resolveCatalogForProvider(ctx, args.type, args.providerId);
   },
 });
 
@@ -1173,5 +1205,192 @@ export const backfillApply = internalAction({
     }
 
     return results;
+  },
+});
+
+type ImportBackfillBatchItem = {
+  target: { status: "library" | "currently" | "wishlist" | "dnf"; id: string };
+  exists: boolean;
+  title: string;
+  type: MediaType;
+  posterUrl?: string;
+  creator?: string;
+  catalogId?: Id<"catalog">;
+  needsPoster: boolean;
+  needsCreator: boolean;
+  needsCatalog: boolean;
+};
+
+type ImportBackfillPatch = {
+  posterUrl?: string;
+  creator?: string;
+  catalogId?: Id<"catalog">;
+};
+
+async function enrichBackfillItem(
+  ctx: ActionCtx,
+  item: ImportBackfillBatchItem
+): Promise<ImportBackfillPatch> {
+  if (!item.exists) return {};
+  let posterUrl: string | undefined;
+  let creator: string | undefined;
+  let catalogId: Id<"catalog"> | undefined = item.catalogId;
+
+  // If the item already has a catalog link, reuse that catalog metadata before
+  // making any provider request.
+  if (catalogId && (item.needsPoster || item.needsCreator)) {
+    const catalog = (await ctx.runQuery(internal.catalog.getInternal, {
+      id: catalogId,
+    })) as { posterUrl?: string; creator?: string } | null;
+    if (item.needsPoster) posterUrl = catalog?.posterUrl;
+    if (item.needsCreator) creator = catalog?.creator;
+  }
+
+  // Local-first: reuse an existing Head & Heart media entry / catalog link for
+  // the same normalized title + type without hitting TMDB/OpenLibrary/Wikipedia.
+  if (!catalogId && item.needsCatalog) {
+    const local = (await ctx.runQuery(internal.mediaImport.findLocalCatalogMatch, {
+      type: item.type,
+      title: item.title,
+    })) as { catalogId: Id<"catalog">; posterUrl?: string; creator?: string } | null;
+    if (local) {
+      catalogId = local.catalogId;
+      if (item.needsPoster && !posterUrl) posterUrl = local.posterUrl;
+      if (item.needsCreator && !creator) creator = local.creator;
+    }
+  }
+
+  const stillNeedsExternal =
+    (item.needsPoster && !posterUrl) ||
+    (item.needsCreator && !creator) ||
+    (item.needsCatalog && !catalogId);
+  if (stillNeedsExternal) {
+    const results = await searchMediaForType(item.type, item.title);
+    if (results.length > 0) {
+      const exact = results.filter((result) =>
+        catalogTitleMatches(item.type, item.title, result.title)
+      );
+      const best =
+        exact.find((result) => Boolean(result.poster)) ??
+        exact[0] ??
+        results.find((result) => Boolean(result.poster)) ??
+        results[0];
+
+      if (item.needsPoster && !posterUrl) posterUrl = best.poster;
+      if (item.needsCreator && !creator) {
+        creator = best.creator;
+        if (
+          !creator &&
+          best.tmdbId &&
+          (item.type === "movie" || item.type === "tvshow")
+        ) {
+          try {
+            creator = (await fetchMediaCreator(item.type, best.tmdbId)) ?? undefined;
+          } catch {
+            /* creator lookup is best-effort */
+          }
+        }
+      }
+      if (
+        item.needsCatalog &&
+        !catalogId &&
+        exact.length === 1 &&
+        best.providerId &&
+        isValidProviderId(item.type, best.providerId)
+      ) {
+        catalogId = (await resolveCatalogForProvider(ctx, item.type, best.providerId)) ?? undefined;
+      }
+    }
+  }
+
+  if (catalogId && (item.needsPoster || item.needsCreator)) {
+    if ((item.needsPoster && !posterUrl) || (item.needsCreator && !creator)) {
+      const catalog = (await ctx.runQuery(internal.catalog.getInternal, {
+        id: catalogId,
+      })) as { posterUrl?: string; creator?: string } | null;
+      if (item.needsPoster && !posterUrl) posterUrl = catalog?.posterUrl;
+      if (item.needsCreator && !creator) creator = catalog?.creator;
+    }
+  }
+
+  return {
+    posterUrl,
+    creator,
+    catalogId: item.needsCatalog ? catalogId : undefined,
+  };
+}
+
+/**
+ * Background worker for import metadata/backfill jobs. Processes one bounded
+ * batch per invocation and schedules the next batch from completeBackfillBatch,
+ * so linking continues even after the import modal is closed.
+ */
+export const processImportBackfill = internalAction({
+  args: { jobId: v.id("importJobs") },
+  handler: async (ctx, args): Promise<void> => {
+    const batch = (await ctx.runQuery(internal.mediaImport.getBackfillBatch, {
+      jobId: args.jobId,
+    })) as
+      | {
+          jobId: Id<"importJobs">;
+          userId: Id<"users">;
+          status: string;
+          pendingCount: number;
+          items: ImportBackfillBatchItem[];
+        }
+      | null;
+    if (!batch) return;
+    if (batch.items.length === 0) {
+      await ctx.runMutation(internal.mediaImport.completeBackfillBatch, {
+        jobId: args.jobId,
+        processedTargets: [],
+        results: [],
+        currentTitle: undefined,
+      });
+      return;
+    }
+
+    const results: Array<{
+      status: "library" | "currently" | "wishlist" | "dnf";
+      id: string;
+      posterUrl?: string;
+      creator?: string;
+      catalogId?: Id<"catalog">;
+    }> = new Array(batch.items.length);
+    let cursor = 0;
+    const workerCount = Math.min(3, batch.items.length);
+    await Promise.all(
+      Array.from({ length: workerCount }, async () => {
+        while (true) {
+          const index = cursor++;
+          if (index >= batch.items.length) return;
+          const item = batch.items[index];
+          let patch: ImportBackfillPatch = {};
+          if (item.exists) {
+            try {
+              patch = await enrichBackfillItem(ctx, item);
+            } catch (err) {
+              console.error(
+                "Import backfill item failed:",
+                item.title,
+                err instanceof Error ? err.message : err
+              );
+            }
+          }
+          results[index] = {
+            status: item.target.status,
+            id: item.target.id,
+            ...patch,
+          };
+        }
+      })
+    );
+
+    await ctx.runMutation(internal.mediaImport.completeBackfillBatch, {
+      jobId: args.jobId,
+      processedTargets: batch.items.map((item) => item.target),
+      results,
+      currentTitle: batch.items[batch.items.length - 1]?.title || undefined,
+    });
   },
 });

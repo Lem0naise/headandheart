@@ -7151,10 +7151,8 @@ function ImportModal({
   onToast: (msg: string) => void;
 }) {
   const importRows = useMutation(api.mediaImport.importMediaRows);
-  const patchMetadata = useMutation(api.mediaImport.patchImportedMetadata);
-  const searchMedia = useAction(api.lookup.searchMedia);
-  const getMediaCreator = useAction(api.lookup.getMediaCreator);
-  const resolveCatalog = useAction(api.lookup.resolveCatalog);
+  const startBackfillJob = useMutation(api.mediaImport.startBackfillJob);
+  const cancelBackfillJob = useMutation(api.mediaImport.cancelBackfillJob);
 
   const [parsed, setParsed] = useState<ParseResult | null>(null);
   const [rawCsvText, setRawCsvText] = useState<string | null>(null);
@@ -7179,31 +7177,19 @@ function ImportModal({
     updated: number;
     skipped: number;
   } | null>(null);
-  const [backfillQueue, setBackfillQueue] = useState<BackfillTarget[]>([]);
-  const [backfilling, setBackfilling] = useState(false);
-  const [backfillProgress, setBackfillProgress] = useState<{
-    done: number;
-    total: number;
-    enriched: number;
-    currentTitle?: string;
-  } | null>(null);
-  const cancelBackfillRef = useRef(false);
-  const mountedRef = useRef(true);
+  const [activeBackfillJobId, setActiveBackfillJobId] = useState<Id<"importJobs"> | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const backfillJob = useQuery(
+    api.mediaImport.getBackfillJob,
+    activeBackfillJobId ? { jobId: activeBackfillJobId } : {}
+  );
+  const backfillActive =
+    backfillJob?.status === "pending" || backfillJob?.status === "running";
 
-  useEffect(() => {
-    mountedRef.current = true;
-    return () => {
-      mountedRef.current = false;
-      cancelBackfillRef.current = true;
-    };
-  }, []);
-
-  const isBusy = importing || backfilling;
+  const isBusy = importing;
 
   const handleClose = useCallback(() => {
     if (isBusy) return;
-    cancelBackfillRef.current = true;
     onClose();
   }, [isBusy, onClose]);
 
@@ -7341,11 +7327,9 @@ function ImportModal({
   const processFile = useCallback(
     async (file: File) => {
       if (isBusy) return;
-      cancelBackfillRef.current = true;
       setMessage(null);
       setCompletedStats(null);
-      setBackfillQueue([]);
-      setBackfillProgress(null);
+      setActiveBackfillJobId(null);
       setIncludeDnf(false);
       setConfirmedReplace(false);
       setFileName(file.name);
@@ -7408,6 +7392,35 @@ function ImportModal({
     if (file) void processFile(file);
   };
 
+  const enqueueBackfill = async (targets: BackfillTarget[]) => {
+    if (targets.length === 0) return null;
+    try {
+      const jobId = await startBackfillJob({
+        targets: targets.map((target) => ({ status: target.status, id: target.id })),
+      });
+      if (jobId) setActiveBackfillJobId(jobId);
+      return jobId;
+    } catch (error) {
+      console.error("Failed to start background backfill:", error);
+      setMessage(
+        error instanceof Error
+          ? `Could not start background linking: ${error.message}`
+          : "Could not start background linking."
+      );
+      return null;
+    }
+  };
+
+  const cancelBackfill = async () => {
+    if (!backfillJob) return;
+    try {
+      await cancelBackfillJob({ jobId: backfillJob._id });
+    } catch (error) {
+      console.error("Failed to cancel background backfill:", error);
+      setMessage("Could not stop background linking.");
+    }
+  };
+
   const handleImport = async () => {
     if (importMode === "replace" && !confirmedReplace) return;
     if (rowsToSend.length === 0) return;
@@ -7460,10 +7473,11 @@ function ImportModal({
         updated: totalUpdated,
         skipped: totalSkipped,
       });
-      setBackfillQueue(collectedBackfill);
 
       if (collectedBackfill.length === 0) {
         onClose();
+      } else {
+        await enqueueBackfill(collectedBackfill);
       }
     } catch (error) {
       const baseMsg = error instanceof Error ? error.message : "Import failed.";
@@ -7481,161 +7495,45 @@ function ImportModal({
     }
   };
 
-  const runBackfill = async (targets: BackfillTarget[], pruneQueue = false) => {
-    if (targets.length === 0) return;
-    cancelBackfillRef.current = false;
-    setBackfilling(true);
-    setMessage(null);
-    setBackfillProgress({ done: 0, total: targets.length, enriched: 0 });
-
-    let enriched = 0;
-    const remaining: BackfillTarget[] = [];
-    let processedCount = 0;
-
-    for (let i = 0; i < targets.length; i++) {
-      if (cancelBackfillRef.current) {
-        remaining.push(...targets.slice(i));
-        break;
-      }
-      const item = targets[i];
-      setBackfillProgress({
-        done: i,
-        total: targets.length,
-        enriched,
-        currentTitle: item.title,
-      });
-
-      let stillNeedsPoster = item.needsPoster;
-      let stillNeedsCreator = item.needsCreator;
-      let stillNeedsCatalog = item.needsCatalog;
-
-      try {
-        const results = await searchMedia({ query: item.title, type: item.type });
-        if (cancelBackfillRef.current) {
-          remaining.push(...targets.slice(i));
-          break;
-        }
-        if (item.needsCatalog) stillNeedsCatalog = false;
-
-        if (results.length > 0) {
-          const targetKey = normalizeTitleKey(item.title);
-          const exactTitleMatches = results.filter(
-            (r) => normalizeTitleKey(r.title) === targetKey
-          );
-          const exactWithPoster = results.find(
-            (r) => normalizeTitleKey(r.title) === targetKey && Boolean(r.poster)
-          );
-          const exact = results.find((r) => normalizeTitleKey(r.title) === targetKey);
-          const firstWithPoster = results.find((r) => Boolean(r.poster));
-          const best = exactWithPoster ?? exact ?? firstWithPoster ?? results[0];
-
-          const posterUrl = item.needsPoster ? best.poster : undefined;
-          let creator = item.needsCreator ? best.creator : undefined;
-
-          if (
-            !creator &&
-            item.needsCreator &&
-            best.tmdbId &&
-            (item.type === "movie" || item.type === "tvshow")
-          ) {
-            try {
-              creator = (await getMediaCreator({ type: item.type, tmdbId: best.tmdbId })) ?? undefined;
-            } catch {
-              /* ignore creator lookup failure */
-            }
-          }
-
-          let catalogId: Id<"catalog"> | undefined;
-          if (
-            item.needsCatalog &&
-            best.providerId &&
-            exactTitleMatches.length === 1 &&
-            normalizeTitleKey(best.title) === targetKey &&
-            !cancelBackfillRef.current
-          ) {
-            try {
-              catalogId =
-                (await resolveCatalog({ type: item.type, providerId: best.providerId })) ?? undefined;
-            } catch {
-              /* catalog linking is best-effort; the entry is still saved */
-            }
-          }
-
-          if ((posterUrl || creator || catalogId) && !cancelBackfillRef.current) {
-            const targetArg =
-              item.status === "library"
-                ? { status: "library" as const, id: item.id as Id<"mediaEntries"> }
-                : item.status === "currently"
-                ? { status: "currently" as const, id: item.id as Id<"currentlyItems"> }
-                : item.status === "dnf"
-                ? { status: "dnf" as const, id: item.id as Id<"dnfItems"> }
-                : { status: "wishlist" as const, id: item.id as Id<"wishlistItems"> };
-            const changed = await patchMetadata({
-              target: targetArg,
-              posterUrl,
-              creator,
-              catalogId,
-            });
-            if (changed) {
-              enriched++;
-              if (posterUrl) stillNeedsPoster = false;
-              if (creator) stillNeedsCreator = false;
-              if (catalogId) stillNeedsCatalog = false;
-            }
-          }
-        }
-      } catch {
-        /* skip failed lookup and continue */
-      }
-
-      if (stillNeedsPoster || stillNeedsCreator || stillNeedsCatalog) {
-        remaining.push({
-          ...item,
-          needsPoster: stillNeedsPoster,
-          needsCreator: stillNeedsCreator,
-          needsCatalog: stillNeedsCatalog,
-        });
-      }
-      processedCount = i + 1;
-
-      if (mountedRef.current) {
-        setBackfillProgress({
-          done: processedCount,
-          total: targets.length,
-          enriched,
-          currentTitle: item.title,
-        });
-      }
-
-      if (i < targets.length - 1 && !cancelBackfillRef.current) {
-        await new Promise((r) => setTimeout(r, 550));
-      }
-    }
-
-    if (!mountedRef.current) return;
-    if (pruneQueue) {
-      setBackfillQueue(remaining);
-    }
-    setBackfilling(false);
-    if (!cancelBackfillRef.current) {
-      onToast(`Fetched details & title links for ${enriched} item${enriched === 1 ? "" : "s"}.`);
-    } else if (enriched > 0) {
-      onToast(`Stopped early — saved details & title links for ${enriched} item${enriched === 1 ? "" : "s"}.`);
-    }
-  };
-
   const resetImport = () => {
     setParsed(null);
     setRawCsvText(null);
     setFileName(null);
     setCompletedStats(null);
-    setBackfillQueue([]);
-    setBackfillProgress(null);
+    setActiveBackfillJobId(null);
     setMessage(null);
     setIncludeDnf(false);
     setConfirmedReplace(false);
     if (fileInputRef.current) fileInputRef.current.value = "";
   };
+
+  const backfillPercent = backfillJob
+    ? Math.round((backfillJob.processed / Math.max(1, backfillJob.total)) * 100)
+    : 0;
+  const backfillUnresolved = backfillJob
+    ? Math.max(0, backfillJob.processed - backfillJob.enriched)
+    : 0;
+  const backfillLabel = !backfillJob
+    ? "Starting background linking…"
+    : backfillActive
+    ? backfillJob.status === "pending"
+      ? "Starting background linking…"
+      : `Linking in the background: ${backfillJob.processed} / ${backfillJob.total}${backfillJob.currentTitle ? ` · ${backfillJob.currentTitle}` : ""}`
+    : backfillJob.status === "cancelled"
+    ? `Stopped after ${backfillJob.processed} / ${backfillJob.total} · ${backfillJob.enriched} enriched`
+    : `Finished ${backfillJob.processed} / ${backfillJob.total} · ${backfillJob.enriched} enriched${backfillUnresolved > 0 ? ` · ${backfillUnresolved} still missing` : ""}`;
+
+  const renderBackfillProgress = () => (
+    <div className="flex flex-col gap-1">
+      <div className="import-progress-bar">
+        <div
+          className="progress-fill"
+          style={{ width: `${backfillPercent}%` }}
+        />
+      </div>
+      <p className="text-xs opacity-70 truncate">{backfillLabel}</p>
+    </div>
+  );
 
   return (
     <div className="modal-overlay" onClick={handleClose}>
@@ -7665,54 +7563,33 @@ function ImportModal({
                 </p>
               </div>
 
-              {(backfillQueue.length > 0 || backfilling || backfillProgress !== null) && (
+              {(backfillJob || activeBackfillJobId) && (
                 <div className="import-summary-card flex flex-col gap-2.5">
                   <div>
-                    <div className="text-sm font-semibold">Fetch missing details &amp; link title pages</div>
+                    <div className="text-sm font-semibold">
+                      {backfillActive || !backfillJob
+                        ? "Linking title pages & covers in the background"
+                        : backfillJob.status === "cancelled"
+                        ? "Background linking stopped"
+                        : "Background linking finished"}
+                    </div>
                     <p className="text-xs opacity-70 mt-0.5">
-                      {backfillQueue.length > 0
-                        ? `${backfillQueue.length} imported item${backfillQueue.length === 1 ? "" : "s"} ${backfillQueue.length === 1 ? "doesn't" : "don't"} have cover art, creators, or a title-page link yet. We can look them up automatically from TMDB, OpenLibrary, and Wikipedia.`
-                        : "All imported items now have covers, creators, and title-page links."}
+                      {backfillActive || !backfillJob
+                        ? "Reusing existing Head & Heart matches first, then looking up any remaining titles from TMDB, OpenLibrary, and Wikipedia. You can close this window — linking will continue in the background."
+                        : backfillJob.status === "cancelled"
+                        ? `Stopped after ${backfillJob.processed} / ${backfillJob.total}. You can reopen this screen to fetch any remaining details later.`
+                        : `${backfillJob.enriched} item${backfillJob.enriched === 1 ? "" : "s"} linked.${backfillUnresolved > 0 ? ` ${backfillUnresolved} still missing details — you can retry from the import screen later.` : ""}`}
                     </p>
                   </div>
 
-                  {backfillProgress && (
-                    <div className="flex flex-col gap-1">
-                      <div className="import-progress-bar">
-                        <div
-                          className="progress-fill"
-                          style={{
-                            width: `${Math.round((backfillProgress.done / Math.max(1, backfillProgress.total)) * 100)}%`,
-                          }}
-                        />
-                      </div>
-                      <p className="text-xs opacity-70 truncate">
-                        {backfilling
-                          ? `Looking up ${backfillProgress.done + 1} / ${backfillProgress.total}: ${backfillProgress.currentTitle ?? ""}`
-                          : `Finished ${backfillProgress.done} / ${backfillProgress.total} · ${backfillProgress.enriched} enriched`}
-                      </p>
-                    </div>
-                  )}
+                  {renderBackfillProgress()}
 
                   <div className="flex flex-wrap gap-2">
-                    {!backfilling && backfillQueue.length > 0 && (
-                      <button
-                        type="button"
-                        className="btn btn-primary btn-sm"
-                        onClick={() => void runBackfill(backfillQueue, true)}
-                      >
-                        {backfillProgress
-                          ? `Retry remaining (${backfillQueue.length})`
-                          : `Fetch details (${backfillQueue.length})`}
-                      </button>
-                    )}
-                    {backfilling && (
+                    {backfillActive && (
                       <button
                         type="button"
                         className="btn btn-danger btn-sm"
-                        onClick={() => {
-                          cancelBackfillRef.current = true;
-                        }}
+                        onClick={() => void cancelBackfill()}
                       >
                         Stop
                       </button>
@@ -7720,7 +7597,6 @@ function ImportModal({
                     <button
                       type="button"
                       className="btn btn-ghost btn-sm"
-                      disabled={backfilling}
                       onClick={handleClose}
                     >
                       Done
@@ -7728,7 +7604,6 @@ function ImportModal({
                     <button
                       type="button"
                       className="btn btn-ghost btn-sm"
-                      disabled={backfilling}
                       onClick={resetImport}
                     >
                       Import another file
@@ -7987,7 +7862,7 @@ function ImportModal({
                 </>
               )}
 
-              {!parsed && (existingMissingCovers.length > 0 || backfilling || backfillProgress !== null) && (
+              {!parsed && (existingMissingCovers.length > 0 || backfillJob) && (
                 <div className="import-summary-card flex flex-col gap-2">
                   <div className="flex items-center justify-between gap-2 flex-wrap">
                     <span className="text-xs opacity-75">
@@ -7995,44 +7870,26 @@ function ImportModal({
                         ? `${existingMissingCovers.length} item${existingMissingCovers.length === 1 ? "" : "s"} in your journal ${existingMissingCovers.length === 1 ? "is" : "are"} missing a cover, creator, or title-page link.`
                         : "All items in your journal now have covers, creators, and title-page links."}
                     </span>
-                    {!backfilling && existingMissingCovers.length > 0 && (
+                    {!backfillActive && existingMissingCovers.length > 0 && (
                       <button
                         type="button"
                         className="btn btn-ghost btn-sm"
-                        onClick={() => void runBackfill(existingMissingCovers)}
+                        onClick={() => void enqueueBackfill(existingMissingCovers)}
                       >
                         Fetch missing details
                       </button>
                     )}
-                    {backfilling && (
+                    {backfillActive && (
                       <button
                         type="button"
                         className="btn btn-danger btn-sm"
-                        onClick={() => {
-                          cancelBackfillRef.current = true;
-                        }}
+                        onClick={() => void cancelBackfill()}
                       >
                         Stop
                       </button>
                     )}
                   </div>
-                  {backfillProgress && (
-                    <div className="flex flex-col gap-1">
-                      <div className="import-progress-bar">
-                        <div
-                          className="progress-fill"
-                          style={{
-                            width: `${Math.round((backfillProgress.done / Math.max(1, backfillProgress.total)) * 100)}%`,
-                          }}
-                        />
-                      </div>
-                      <p className="text-xs opacity-70 truncate">
-                        {backfilling
-                          ? `Looking up ${backfillProgress.done + 1} / ${backfillProgress.total}: ${backfillProgress.currentTitle ?? ""}`
-                          : `Finished ${backfillProgress.done} / ${backfillProgress.total} · ${backfillProgress.enriched} enriched`}
-                      </p>
-                    </div>
-                  )}
+                  {backfillJob && renderBackfillProgress()}
                 </div>
               )}
             </>
