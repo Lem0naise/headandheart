@@ -4,7 +4,7 @@ import { getAuthUserId } from "@convex-dev/auth/server";
 import { ratingSystemValidator } from "./users";
 import { validateRatings } from "./ratingHelpers";
 import { mediaTypeValidator, normalizeTags, relogValidator, catalogIdValidator, validateCatalogRef } from "./listHelpers";
-import { MAX_IMPORT_ROWS_PER_BATCH, validateMediaFields } from "./validation";
+import { MAX_IMPORT_ROWS_PER_BATCH, normalizeMediaTitle, validateMediaFields } from "./validation";
 
 const commonFields = {
   title: v.string(),
@@ -186,6 +186,9 @@ export const importMediaRows = mutation({
 
         if (match && strategy === "update") {
           const patch: Record<string, unknown> = {};
+          if (match.normalizedTitle === undefined) {
+            patch.normalizedTitle = normalizeMediaTitle(match.title);
+          }
 
           const hasExistingRating =
             (match.headRating !== undefined && match.heartRating !== undefined) ||
@@ -205,7 +208,12 @@ export const importMediaRows = mutation({
           if (row.posterUrl && !match.posterUrl) patch.posterUrl = row.posterUrl;
           if (row.wishlistedAt && !match.wishlistedAt) patch.wishlistedAt = row.wishlistedAt;
           if (row.startedAt && !match.startedAt) patch.startedAt = row.startedAt;
-          if (row.isFavorite === true && !match.isFavorite) patch.isFavorite = true;
+          if (row.isFavorite === true && !match.isFavorite) {
+            patch.isFavorite = true;
+            patch.favoritedAt = row.date > 0 ? row.date : Date.now();
+          } else if (row.isFavorite === true && match.isFavorite && match.favoritedAt === undefined) {
+            patch.favoritedAt = match.dateWatched > 0 ? match.dateWatched : Date.now();
+          }
           if (cleanTags && (!match.tags || match.tags.length === 0)) patch.tags = cleanTags;
           if (row.relogs && row.relogs.length > 0 && (!match.relogs || match.relogs.length === 0)) {
             patch.relogs = row.relogs;
@@ -240,6 +248,7 @@ export const importMediaRows = mutation({
         const id = await ctx.db.insert("mediaEntries", {
           userId,
           title: trimmedTitle,
+          normalizedTitle: normalizeMediaTitle(trimmedTitle),
           type: row.type,
           dateWatched: row.date,
           wishlistedAt: row.wishlistedAt,
@@ -252,6 +261,9 @@ export const importMediaRows = mutation({
           notes: row.notes,
           posterUrl: row.posterUrl,
           isFavorite: row.isFavorite === true ? true : undefined,
+          favoritedAt: row.isFavorite === true
+            ? (row.date > 0 ? row.date : Date.now())
+            : undefined,
           tags: cleanTags,
           relogs: row.relogs && row.relogs.length > 0 ? row.relogs : undefined,
           catalogId: resolvedCatalogId,

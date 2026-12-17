@@ -2,13 +2,15 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { convexTest } from "convex-test";
 import schema from "../../convex/schema";
-import { api } from "../../convex/_generated/api";
+import { api, internal } from "../../convex/_generated/api";
 
 async function setup() {
   const t = convexTest(schema, {
     "./_generated/api.js": () => import("../../convex/_generated/api"),
     "./users.ts": () => import("../../convex/users"),
     "./mediaEntries.ts": () => import("../../convex/mediaEntries"),
+    "./mediaImport.ts": () => import("../../convex/mediaImport"),
+    "./currently.ts": () => import("../../convex/currently"),
   });
   const ids = await t.run(async (ctx) => {
     const viewer = await ctx.db.insert("users", {});
@@ -200,7 +202,11 @@ void test("friend feed includes new event types with current audience and minima
       userId: ids.friend, title: "Legacy Favourite", type: "movie", dateWatched: 9,
       isFavorite: true,
     });
-    return { wishlist, list, favorite };
+    const privateFavorite = await ctx.db.insert("mediaEntries", {
+      userId: ids.privateFriend, title: "Hidden Private Favourite", type: "movie",
+      dateWatched: 11, isFavorite: true, favoritedAt: 850,
+    });
+    return { wishlist, list, favorite, privateFavorite };
   });
   const feed = await viewer.query(api.users.getFriendActivity, {});
   assert.deepEqual(feed.slice(0, 4).map((e) => [e.kind, e.title]), [
@@ -209,6 +215,24 @@ void test("friend feed includes new event types with current audience and minima
   ]);
   assert.equal(feed.find((e) => e.title === "Public Picks")?.listId, records.list);
   assert.equal(feed.find((e) => e.title === "Next Book")?.date, 600);
+  // A private profile hides profile/journal/wishlist/favourites, while an
+  // explicitly public list remains discoverable in the feed.
+  assert.equal(feed.some((e) => e.title === "Hidden Private Favourite"), false);
+  assert.equal(feed.some((e) => e.title === "Hidden Wishlist"), false);
+  const privateProfile = await viewer.query(api.users.getProfileByUsername, { username: "private" });
+  assert.equal(privateProfile.found, true);
+  if (privateProfile.found) {
+    assert.equal(privateProfile.isSelf, false);
+    assert.equal(privateProfile.relation, "accepted");
+    assert.equal(privateProfile.canViewFull, false);
+    assert.deepEqual(privateProfile.library, []);
+    assert.deepEqual(privateProfile.settings.profileVisibility, {
+      showTopMovies: false,
+      showJournalStats: false,
+      showContributionGraph: false,
+      showHeatmapAndScatter: false,
+    });
+  }
   for (const event of feed) {
     for (const field of ["notes", "creator", "description", "userId", "catalogId", "favoritedAt"]) {
       assert.equal(field in event, false);
@@ -313,4 +337,400 @@ void test("friend title ratings prefer catalogue identity and never conflate lin
   assert.equal(matches[0].score, 2);
   assert.deepEqual(await viewer.query(api.users.getFriendsWhoRated, { title: "Same Title", type: "movie" }), []);
   assert.deepEqual(await viewer.query(api.users.getFriendsWhoRated, { catalogId, title: "Same Title", type: "book" }), []);
+});
+
+void test("imported favourites record favoritedAt and updates backfill legacy flags", async () => {
+  const { t, ids } = await setup();
+  const owner = t.withIdentity({ subject: ids.friend });
+  await owner.mutation(api.mediaImport.importMediaRows, {
+    mode: "add",
+    rows: [
+      { status: "library", title: "Imported Favourite", type: "movie", date: 1234, isFavorite: true },
+      { status: "library", title: "Imported Plain", type: "movie", date: 1234 },
+    ],
+  });
+  const importedPlain = await t.run(async (ctx) => {
+    const rows = await ctx.db.query("mediaEntries")
+      .withIndex("by_user", (q) => q.eq("userId", ids.friend)).collect();
+    const importedFavourite = rows.find((entry) => entry.title === "Imported Favourite")!;
+    const plain = rows.find((entry) => entry.title === "Imported Plain")!;
+    assert.equal(importedFavourite.favoritedAt, 1234);
+    assert.equal(importedFavourite.normalizedTitle, "imported favourite");
+    assert.equal(plain.favoritedAt, undefined);
+    assert.equal(plain.normalizedTitle, "imported plain");
+    return plain;
+  });
+
+  const updateResult = await owner.mutation(api.mediaImport.importMediaRows, {
+    mode: "add",
+    duplicateStrategy: "update",
+    rows: [{ status: "library", title: "Imported Plain", type: "movie", date: 2345, isFavorite: true }],
+  });
+  assert.equal(updateResult.updated, 1);
+  const promoted = await t.run((ctx) => ctx.db.get("mediaEntries", importedPlain._id));
+  assert.equal(promoted?.isFavorite, true);
+  assert.equal(promoted?.favoritedAt, 2345);
+
+  const legacyImportFavourite = await t.run((ctx) => ctx.db.insert("mediaEntries", {
+    userId: ids.friend,
+    title: "Legacy Imported Favourite",
+    type: "movie",
+    dateWatched: 345,
+    isFavorite: true,
+  }));
+  await owner.mutation(api.mediaImport.importMediaRows, {
+    mode: "add",
+    duplicateStrategy: "update",
+    rows: [{
+      status: "library", title: "Legacy Imported Favourite", type: "movie",
+      date: 9999, isFavorite: true,
+    }],
+  });
+  const legacyUpdated = await t.run((ctx) => ctx.db.get("mediaEntries", legacyImportFavourite));
+  assert.equal(legacyUpdated?.favoritedAt, 345);
+  assert.equal(legacyUpdated?.normalizedTitle, "legacy imported favourite");
+});
+
+void test("legacy favourites backfill favoritedAt historically without flooding feeds", async () => {
+  const { t, ids } = await setup();
+  const owner = t.withIdentity({ subject: ids.friend });
+  const entries = await t.run(async (ctx) => {
+    const viaUpdate = await ctx.db.insert("mediaEntries", {
+      userId: ids.friend, title: "Legacy Update Fav", type: "movie", dateWatched: 50,
+      isFavorite: true,
+    });
+    const viaToggle = await ctx.db.insert("mediaEntries", {
+      userId: ids.friend, title: "Legacy Toggle Fav", type: "movie", dateWatched: 60,
+      isFavorite: true,
+    });
+    const viaBackfill = await ctx.db.insert("mediaEntries", {
+      userId: ids.friend, title: "Legacy Backfill Fav", type: "movie", dateWatched: 70,
+      isFavorite: true,
+    });
+    const viaCreation = await ctx.db.insert("mediaEntries", {
+      userId: ids.friend, title: "Legacy Creation Fav", type: "movie", dateWatched: 0,
+      isFavorite: true,
+    });
+    const notFavourite = await ctx.db.insert("mediaEntries", {
+      userId: ids.friend, title: "Not Fav", type: "movie", dateWatched: 80,
+    });
+    return { viaUpdate, viaToggle, viaBackfill, viaCreation, notFavourite };
+  });
+
+  await owner.mutation(api.mediaEntries.updateMediaEntry, { id: entries.viaUpdate, isFavorite: true });
+  const updated = await t.run((ctx) => ctx.db.get("mediaEntries", entries.viaUpdate));
+  assert.ok(updated?.favoritedAt && updated.favoritedAt > 50);
+  await owner.mutation(api.mediaEntries.updateMediaEntry, { id: entries.viaUpdate, isFavorite: true });
+  assert.equal(
+    (await t.run((ctx) => ctx.db.get("mediaEntries", entries.viaUpdate)))?.favoritedAt,
+    updated.favoritedAt
+  );
+
+  await owner.mutation(api.mediaEntries.toggleFavorite, { id: entries.viaToggle, isFavorite: true });
+  const toggled = await t.run((ctx) => ctx.db.get("mediaEntries", entries.viaToggle));
+  assert.ok(toggled?.favoritedAt && toggled.favoritedAt > 60);
+
+  const firstRun = await t.mutation(internal.mediaEntries.backfillFavoritedAt, { batchSize: 100 });
+  assert.equal(firstRun.updated, 2);
+  const backfilled = await t.run((ctx) => ctx.db.get("mediaEntries", entries.viaBackfill));
+  const creationBackfilled = await t.run((ctx) => ctx.db.get("mediaEntries", entries.viaCreation));
+  assert.equal(backfilled?.favoritedAt, 70);
+  assert.equal(creationBackfilled?.favoritedAt, creationBackfilled?._creationTime);
+  assert.equal(
+    (await t.run((ctx) => ctx.db.get("mediaEntries", entries.notFavourite)))?.favoritedAt,
+    undefined
+  );
+  assert.equal((await t.mutation(internal.mediaEntries.backfillFavoritedAt, {})).updated, 0);
+});
+
+void test("backfillNormalizedTitle is cursor-paginated and fills legacy rows", async () => {
+  const { t, ids } = await setup();
+  const rows = await t.run(async (ctx) => {
+    const matrix = await ctx.db.insert("mediaEntries", {
+      userId: ids.friend, title: "  The   Matrix ", type: "movie", dateWatched: 1,
+    });
+    const dune = await ctx.db.insert("mediaEntries", {
+      userId: ids.friend, title: "Dune", normalizedTitle: "dune", type: "movie", dateWatched: 2,
+    });
+    const another = await ctx.db.insert("mediaEntries", {
+      userId: ids.friend, title: "Another  Film", type: "movie", dateWatched: 3,
+    });
+    return { matrix, dune, another };
+  });
+
+  let patched = 0;
+  let cursor: string | undefined;
+  for (let i = 0; i < 20; i++) {
+    const page = await t.mutation(internal.mediaEntries.backfillNormalizedTitle, {
+      cursor,
+      batchSize: 1,
+    });
+    patched += page.patched;
+    if (page.isDone) break;
+    cursor = page.continueCursor;
+  }
+  assert.ok(patched >= 2);
+  assert.equal(
+    (await t.run((ctx) => ctx.db.get("mediaEntries", rows.matrix)))?.normalizedTitle,
+    "the matrix"
+  );
+  assert.equal(
+    (await t.run((ctx) => ctx.db.get("mediaEntries", rows.dune)))?.normalizedTitle,
+    "dune"
+  );
+  assert.equal(
+    (await t.run((ctx) => ctx.db.get("mediaEntries", rows.another)))?.normalizedTitle,
+    "another film"
+  );
+});
+
+void test("friends who rated resolves catalog, normalized-title, and legacy matches without remakes", async () => {
+  const { t, ids, viewer } = await setup();
+  const catalog = await t.run(async (ctx) => {
+    const original = await ctx.db.insert("catalog", {
+      title: "Arrival", type: "movie", providerId: "arrival-original", fetchedAt: 1,
+    });
+    const remake = await ctx.db.insert("catalog", {
+      title: "Arrival", type: "movie", providerId: "arrival-remake", fetchedAt: 1,
+    });
+    const addFriend = async (username: string, displayName: string) => {
+      const userId = await ctx.db.insert("users", {});
+      await ctx.db.insert("userSettings", {
+        userId, username, displayName, ratingSystem: "head_heart", profilePrivacy: "friends",
+      });
+      await ctx.db.insert("friendships", {
+        requesterId: userId, addresseeId: ids.viewer, status: "accepted", createdAt: 1,
+      });
+      return userId;
+    };
+    const catalogFriend = await addFriend("catalogfriend", "Catalog Friend");
+    const unlinkedFriend = await addFriend("unlinkedfriend", "Unlinked Friend");
+    const legacyFriend = await addFriend("legacyfriend", "Legacy Friend");
+    const remakeFriend = await addFriend("remakefriend", "Remake Friend");
+
+    await ctx.db.insert("mediaEntries", {
+      userId: catalogFriend, title: "Arrival", normalizedTitle: "arrival", catalogId: original,
+      type: "movie", dateWatched: 100, rating: 4, ratingSystem: "stars_5",
+    });
+    await ctx.db.insert("mediaEntries", {
+      userId: unlinkedFriend, title: "  ARRIVAL  ", normalizedTitle: "arrival", type: "movie",
+      dateWatched: 50, rating: 1, ratingSystem: "stars_5",
+    });
+    await ctx.db.insert("mediaEntries", {
+      userId: unlinkedFriend, title: "arrival", normalizedTitle: "arrival", type: "movie",
+      dateWatched: 200, rating: 3, ratingSystem: "stars_5",
+    });
+    await ctx.db.insert("mediaEntries", {
+      userId: legacyFriend, title: "Arrival", type: "movie", dateWatched: 300,
+      rating: 4.5, ratingSystem: "stars_5",
+    });
+    await ctx.db.insert("mediaEntries", {
+      userId: remakeFriend, title: "Arrival", normalizedTitle: "arrival", catalogId: remake,
+      type: "movie", dateWatched: 400, rating: 5, ratingSystem: "stars_5",
+    });
+    return original;
+  });
+
+  const catalogMatches = await viewer.query(api.users.getFriendsWhoRated, {
+    catalogId: catalog, title: "Arrival", type: "movie",
+  });
+  assert.deepEqual(
+    catalogMatches.map((row) => [row.displayName, row.score]),
+    [["Catalog Friend", 4], ["Legacy Friend", 4.5], ["Unlinked Friend", 3]]
+  );
+  const unlinkedMatches = await viewer.query(api.users.getFriendsWhoRated, {
+    title: "  aRRiVaL ", type: "movie",
+  });
+  assert.deepEqual(
+    unlinkedMatches.map((row) => [row.displayName, row.score]),
+    [["Legacy Friend", 4.5], ["Unlinked Friend", 3]]
+  );
+});
+
+void test("friends who rated handles popular titles via per-friend lookups", async () => {
+  const { t, ids, viewer } = await setup();
+  const { catalog, friendId } = await t.run(async (ctx) => {
+    const catalogId = await ctx.db.insert("catalog", {
+      title: "Popular Work", type: "movie", providerId: "popular-work", fetchedAt: 1,
+    });
+    const noisyUser = await ctx.db.insert("users", {});
+    const acceptedFriend = await ctx.db.insert("users", {});
+    await ctx.db.insert("userSettings", {
+      userId: acceptedFriend,
+      username: "popularfriend",
+      displayName: "Popular Friend",
+      ratingSystem: "head_heart",
+      profilePrivacy: "friends",
+    });
+    await ctx.db.insert("friendships", {
+      requesterId: acceptedFriend, addresseeId: ids.viewer, status: "accepted", createdAt: 1,
+    });
+    for (let i = 0; i < 70; i++) {
+      await ctx.db.insert("mediaEntries", {
+        userId: noisyUser,
+        title: "Popular Work",
+        normalizedTitle: "popular work",
+        catalogId,
+        type: "movie",
+        dateWatched: i + 1,
+        rating: 4,
+        ratingSystem: "stars_5",
+      });
+      await ctx.db.insert("mediaEntries", {
+        userId: noisyUser,
+        title: "Popular Unlinked",
+        normalizedTitle: "popular unlinked",
+        type: "book",
+        dateWatched: i + 1,
+        rating: 4,
+        ratingSystem: "stars_5",
+      });
+    }
+    await ctx.db.insert("mediaEntries", {
+      userId: acceptedFriend,
+      title: "Popular Work",
+      normalizedTitle: "popular work",
+      catalogId,
+      type: "movie",
+      dateWatched: 500,
+      rating: 5,
+      ratingSystem: "stars_5",
+    });
+    await ctx.db.insert("mediaEntries", {
+      userId: acceptedFriend,
+      title: "Popular Unlinked",
+      normalizedTitle: "popular unlinked",
+      type: "book",
+      dateWatched: 400,
+      rating: 4,
+      ratingSystem: "stars_5",
+    });
+    return { catalog: catalogId, friendId: acceptedFriend };
+  });
+  assert.ok(friendId);
+
+  const catalogMatches = await viewer.query(api.users.getFriendsWhoRated, {
+    catalogId: catalog, title: "Popular Work", type: "movie",
+  });
+  assert.deepEqual(
+    catalogMatches.map((row) => [row.displayName, row.score]),
+    [["Popular Friend", 5]]
+  );
+  const unlinkedMatches = await viewer.query(api.users.getFriendsWhoRated, {
+    title: "Popular Unlinked", type: "book",
+  });
+  assert.deepEqual(
+    unlinkedMatches.map((row) => [row.displayName, row.score]),
+    [["Popular Friend", 4]]
+  );
+});
+
+void test("friend feed includes started events ordered by dateStarted with minimal projection and privacy filtering", async () => {
+  const { t, ids, viewer } = await setup();
+  const { rawIds } = await t.run(async (ctx) => {
+    const catalogId = await ctx.db.insert("catalog", {
+      title: "Started Work", type: "book", providerId: "started-work", fetchedAt: 1,
+    });
+    const older = await ctx.db.insert("currentlyItems", {
+      userId: ids.friend,
+      title: "Older Start",
+      type: "book",
+      dateStarted: 610,
+      progress: 42,
+      creator: "Private Author",
+      notes: "Private notes",
+      totalPages: 300,
+      catalogId,
+    });
+    const newer = await ctx.db.insert("currentlyItems", {
+      userId: ids.friend,
+      title: "Newer Start",
+      type: "book",
+      dateStarted: 620,
+      progress: 10,
+      totalPages: 200,
+      posterUrl: "https://example.com/newer.jpg",
+    });
+    const privateStarted = await ctx.db.insert("currentlyItems", {
+      userId: ids.privateFriend,
+      title: "Hidden Private Start",
+      type: "movie",
+      dateStarted: 1000,
+      progress: 25,
+    });
+    const pendingStarted = await ctx.db.insert("currentlyItems", {
+      userId: ids.pending,
+      title: "Pending Start",
+      type: "movie",
+      dateStarted: 1000,
+      progress: 25,
+    });
+    return {
+      rawIds: [older, newer, privateStarted, pendingStarted].map((id) => id as string),
+    };
+  });
+
+  const feed = await viewer.query(api.users.getFriendActivity, {});
+  const started = feed.filter((event) => event.kind === "started");
+  assert.deepEqual(started.map((event) => [event.title, event.date]), [
+    ["Newer Start", 620],
+    ["Older Start", 610],
+  ]);
+  assert.equal(started[0].type, "book");
+  assert.equal(started[0].posterUrl, "https://example.com/newer.jpg");
+  assert.equal(started[0].score, null);
+  assert.equal(feed.some((event) => event.title === "Hidden Private Start"), false);
+  assert.equal(feed.some((event) => event.title === "Pending Start"), false);
+  for (const event of started) {
+    for (const field of ["notes", "creator", "progress", "totalPages", "totalEpisodes", "catalogId", "userId", "_id"]) {
+      assert.equal(field in event, false);
+    }
+    for (const rawId of rawIds) {
+      assert.equal(event.id.includes(rawId), false);
+    }
+  }
+});
+
+void test("friend feed event IDs are opaque, deterministic, and unique per event", async () => {
+  const { t, ids, viewer } = await setup();
+  const { rawIds, listId } = await t.run(async (ctx) => {
+    await ctx.db.insert("wishlistItems", {
+      userId: ids.friend, title: "Opaque Wishlist", type: "book", dateAdded: 300,
+    });
+    const list = await ctx.db.insert("lists", {
+      userId: ids.friend, name: "Opaque List", isRanked: false,
+      visibility: "public", createdAt: 400, updatedAt: 400,
+    });
+    await ctx.db.insert("mediaEntries", {
+      userId: ids.friend, title: "Opaque Favourite", type: "movie",
+      dateWatched: 10, isFavorite: true, favoritedAt: 500,
+    });
+    const [entries, wishlist, lists] = await Promise.all([
+      ctx.db.query("mediaEntries").collect(),
+      ctx.db.query("wishlistItems").collect(),
+      ctx.db.query("lists").collect(),
+    ]);
+    return {
+      listId: list,
+      rawIds: [
+        ...entries.map((entry) => entry._id as string),
+        ...wishlist.map((item) => item._id as string),
+        ...lists.map((row) => row._id as string),
+      ],
+    };
+  });
+
+  const feed = await viewer.query(api.users.getFriendActivity, {});
+  assert.deepEqual(new Set(feed.map((event) => event.kind)), new Set(["finished", "wishlist", "favorite", "list"]));
+  assert.equal(new Set(feed.map((event) => event.id)).size, feed.length);
+  assert.equal(feed.find((event) => event.kind === "list")?.listId, listId);
+  for (const event of feed) {
+    for (const rawId of rawIds) {
+      assert.equal(event.id.includes(rawId), false);
+    }
+  }
+  assert.deepEqual(
+    feed.map((event) => event.id),
+    (await viewer.query(api.users.getFriendActivity, {})).map((event) => event.id)
+  );
 });

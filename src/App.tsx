@@ -10,6 +10,7 @@ import {
 import { ConvexError } from "convex/values";
 import { useModalDialog } from "./modalA11y";
 import { useOptionalQuery } from "./useOptionalQuery";
+import { sortFriendsByRatingDifference, type FriendRatingRow } from "./friendRatings";
 import { handleRadioGroupKeyDown, handleTabListKeyDown } from "./filterNav";
 import { BrandEmblem, HeadHeartDial } from "./HeadHeartDial";
 import { api } from "../convex/_generated/api";
@@ -903,12 +904,17 @@ function providerName(type: MediaType) {
   return type === "book" ? "Open Library" : type === "movie" || type === "tvshow" ? "TMDB" : "Wikipedia";
 }
 
-function MediaPage({ id, workspace, onToast }: {
+function MediaPage({ id, workspace, onToast, onOpenUsernameProfile }: {
   id: string;
   workspace?: WorkspaceData | null;
   onToast: (message: string) => void;
+  onOpenUsernameProfile?: (username: string) => void;
 }) {
   const page = useCatalogPage(id);
+  const { data: friendsWhoRated, error: friendRatingsError } = useOptionalQuery(
+    api.users.getFriendsWhoRated,
+    workspace && page ? { catalogId: page._id, title: page.title, type: page.type } : "skip"
+  );
   const updateEntry = useMutation(api.mediaEntries.updateMediaEntry);
   const updateCurrently = useMutation(api.currently.updateCurrentlyItem);
   const updateWishlist = useMutation(api.wishlist.updateWishlistItem);
@@ -927,6 +933,15 @@ function MediaPage({ id, workspace, onToast }: {
   const legacy = own ? null : findLegacyMediaMatch(workspace, page.title, page.type, page._id);
   const journalEntry = own ?? legacy;
   const score = journalEntry?.status === "library" ? getNormalizedScore(journalEntry) : null;
+  const hasEntryRating =
+    journalEntry?.status === "library" &&
+    (score !== null || isHeadHeartEntry(journalEntry));
+  const viewerRef = journalEntry?.status === "library"
+    ? { headRating: journalEntry.headRating, heartRating: journalEntry.heartRating, score }
+    : null;
+  const sortedFriendsWhoRated = friendsWhoRated
+    ? sortFriendsByRatingDifference(friendsWhoRated, viewerRef)
+    : [];
   const linkLegacy = async (entry: UnifiedMedia) => {
     if (linking) return;
     setLinking(true);
@@ -1015,11 +1030,10 @@ function MediaPage({ id, workspace, onToast }: {
       {journalEntry && (
         <section className="catalog-journal">
           <h2 className="text-2xl">Your journal</h2>
-          <p>{statusLabel(journalEntry.status)} · {new Date(journalEntry.activityDate).toLocaleDateString()}{score !== null && ` · ${score}/5`}</p>
-          {journalEntry.status === "library" && journalEntry.headRating != null && journalEntry.heartRating != null && (
+          <p className="catalog-journal-meta">{statusLabel(journalEntry.status)} · {new Date(journalEntry.activityDate).toLocaleDateString()}</p>
+          {journalEntry.status === "library" && hasEntryRating && (
             <div className="detail-entry-rating">
-              <HeadHeartDial head={journalEntry.headRating} heart={journalEntry.heartRating} size={44} />
-              <span>Head {journalEntry.headRating}/5 · Heart {journalEntry.heartRating}/5</span>
+              <RatingBadge entry={journalEntry} size={44} />
             </div>
           )}
           {journalEntry.notes && <p className="whitespace-pre-wrap mt-2">{journalEntry.notes}</p>}
@@ -1035,6 +1049,23 @@ function MediaPage({ id, workspace, onToast }: {
           )}
           {linkError && <p role="alert" className="text-sm mt-2">{linkError}</p>}
           <a className="underline block mt-2" href={journalUrl(journalEntry.status, journalEntry._id)}>Open entry →</a>
+        </section>
+      )}
+      {workspace && (
+        <section className="catalog-friends" aria-label="Friends who rated this">
+          <h2 className="text-2xl m-0">Friends who rated this</h2>
+          {friendRatingsError ? (
+            <p role="status" className="margin-note mt-2 mb-0">Friend ratings are unavailable right now.</p>
+          ) : friendsWhoRated === undefined ? (
+            <p role="status" className="margin-note mt-2 mb-0">Loading friend ratings…</p>
+          ) : sortedFriendsWhoRated.length === 0 ? (
+            <p className="margin-note mt-2 mb-0">No friends have rated this.</p>
+          ) : (
+            <FriendRatingsList
+              friends={sortedFriendsWhoRated}
+              onOpenProfile={onOpenUsernameProfile}
+            />
+          )}
         </section>
       )}
       {logging && workspace && <MediaModal initialPick={item} workspace={workspace}
@@ -1069,6 +1100,58 @@ function SidebarAvatar({ name, avatarUrl }: { name: string; avatarUrl?: string }
   return (
     <div className="friend-avatar-placeholder home-sidebar-avatar" aria-hidden="true">
       {initials}
+    </div>
+  );
+}
+
+function FriendRatingsList({
+  friends,
+  onOpenProfile,
+}: {
+  friends: FriendRatingRow[];
+  onOpenProfile?: (username: string) => void;
+}) {
+  return (
+    <div className="friend-ratings-list" aria-live="polite">
+      {friends.map((friend, index) => (
+        <div className="friend-rating-row" key={friend.username ?? index}>
+          <SidebarAvatar name={friend.displayName} avatarUrl={friend.avatarUrl} />
+          <div className="friend-rating-person">
+            {friend.username ? (
+              <a
+                href={`/u/${encodeURIComponent(friend.username)}`}
+                onClick={(event) => {
+                  if (!onOpenProfile) return;
+                  if (
+                    event.defaultPrevented ||
+                    event.button !== 0 ||
+                    event.metaKey ||
+                    event.altKey ||
+                    event.ctrlKey ||
+                    event.shiftKey
+                  ) return;
+                  event.preventDefault();
+                  onOpenProfile(friend.username!);
+                }}
+              >
+                {friend.displayName}
+              </a>
+            ) : (
+              <strong>{friend.displayName}</strong>
+            )}
+            {friend.username && <span>@{friend.username}</span>}
+          </div>
+          {friend.headRating != null && friend.heartRating != null ? (
+            <HeadHeartDial head={friend.headRating} heart={friend.heartRating} size={46} />
+          ) : (
+            <span className="friend-rating-score">
+              {friend.ratingSystem === "thumbs"
+                ? friend.rating === 1 ? "Liked" : "Disliked"
+                : `${friend.score.toFixed(1)} / 5`}
+            </span>
+          )}
+        </div>
+      ))}
     </div>
   );
 }
@@ -1181,10 +1264,10 @@ function HomeSidebar({
         {activity === undefined ? (
           <p className="home-sidebar-empty" role="status">Loading activity…</p>
         ) : activity.length === 0 ? (
-          <p className="home-sidebar-empty">Friends’ finishes, wishlist additions, favourites, and public lists will show up here.</p>
+          <p className="home-sidebar-empty">Friends’ finishes, starts, wishlist additions, favourites, and public lists will show up here.</p>
         ) : (
           <div className="home-sidebar-activity">
-            {activity.slice(0, 6).map((event) => {
+            {activity.map((event) => {
               const media = event.type ? MEDIA_TYPE_MAP.get(event.type) : undefined;
               return (
                 <button
@@ -1203,7 +1286,7 @@ function HomeSidebar({
                   <span className="min-w-0 flex-1 text-left">
                     <span className="home-sidebar-activity-text">
                       <strong>{event.friend.displayName}</strong>{" "}
-                      {event.kind === "list" ? "created a new list called " : event.kind === "finished" ? "finished " : "added "}
+                      {event.kind === "list" ? "created a new list called " : event.kind === "finished" ? "finished " : event.kind === "started" ? "started " : "added "}
                       <span>{event.title}</span>
                       {event.kind === "wishlist" ? " to Wishlist" : event.kind === "favorite" ? " to favourites" : ""}
                     </span>
@@ -2262,7 +2345,13 @@ export default function App() {
           </ViewErrorBoundary>
         ) : route.kind === "media" ? (
           <ViewErrorBoundary>
-            <MediaPage key={route.id} id={route.id} workspace={liveWorkspace} onToast={setToast} />
+            <MediaPage
+              key={route.id}
+              id={route.id}
+              workspace={liveWorkspace}
+              onToast={setToast}
+              onOpenUsernameProfile={(handle) => navigate(`/u/${encodeURIComponent(handle)}`)}
+            />
           </ViewErrorBoundary>
         ) : route.kind === "compare" ? (
           <ViewErrorBoundary>
@@ -2333,6 +2422,10 @@ export default function App() {
                       inspectingKey={inspectingKey}
                       onInspectKeyChange={handleInspectKeyChange}
                       onToast={setToast}
+                      onOpenUsernameProfile={(handle) => {
+                        setProfileBackView("home");
+                        navigate(`/u/${encodeURIComponent(handle)}`);
+                      }}
                     />
                   </div>
                   <HomeSidebar
@@ -2688,28 +2781,32 @@ function Header({
           </nav>
         )}
 
-        {isEffectivelyAuthenticated && route.kind === "home" && currentView === "home" && (
-          <div className="header-search hidden md:flex">
-            <span className="search-icon" aria-hidden="true">{Icons.search}</span>
-            <input
-              ref={desktopSearchRef}
-              type="text"
-              className="search-input"
-              placeholder="Search titles or notes… (/)"
-              value={searchQuery}
-              onChange={(e) => onSearchChange(e.target.value)}
-            />
-            {searchQuery && (
-              <button
-                type="button"
-                className="search-clear"
-                aria-label="Clear search"
-                onClick={() => onSearchChange("")}
-              >
-                {Icons.close}
-              </button>
-            )}
-          </div>
+        {isEffectivelyAuthenticated && (
+          route.kind === "home" && currentView === "home" ? (
+            <div className="header-search hidden md:flex">
+              <span className="search-icon" aria-hidden="true">{Icons.search}</span>
+              <input
+                ref={desktopSearchRef}
+                type="text"
+                className="search-input"
+                placeholder="Search titles or notes… (/)"
+                value={searchQuery}
+                onChange={(e) => onSearchChange(e.target.value)}
+              />
+              {searchQuery && (
+                <button
+                  type="button"
+                  className="search-clear"
+                  aria-label="Clear search"
+                  onClick={() => onSearchChange("")}
+                >
+                  {Icons.close}
+                </button>
+              )}
+            </div>
+          ) : (
+            <div className="header-search header-search-placeholder hidden md:flex" aria-hidden="true" />
+          )
         )}
 
         {!isEffectivelyAuthenticated && (
@@ -3135,6 +3232,7 @@ function Content({
   inspectingKey,
   onInspectKeyChange,
   onToast,
+  onOpenUsernameProfile,
 }: {
   workspace: WorkspaceData | null;
   statusFilter: StatusFilter;
@@ -3158,6 +3256,7 @@ function Content({
   inspectingKey: InspectingKey | null;
   onInspectKeyChange: (next: InspectingKey | null) => void;
   onToast: (msg: string) => void;
+  onOpenUsernameProfile?: (username: string) => void;
 }) {
   const [editingItem, setEditingItem] = useState<UnifiedMedia | null>(null);
   const [completingItem, setCompletingItem] = useState<CurrentlyItem | null>(null);
@@ -3534,6 +3633,7 @@ function Content({
             onInspectKeyChange(null);
           }}
           onToast={onToast}
+          onOpenUsernameProfile={onOpenUsernameProfile}
         />
       )}
 
@@ -4017,6 +4117,7 @@ function MediaDetailModal({
   onReexperience,
   onSelectTag,
   onToast,
+  onOpenUsernameProfile,
 }: {
   item: UnifiedMedia;
   readOnly?: boolean;
@@ -4027,6 +4128,7 @@ function MediaDetailModal({
   onReexperience?: () => void;
   onSelectTag?: (tag: string) => void;
   onToast?: (message: string) => void;
+  onOpenUsernameProfile?: (username: string) => void;
 }) {
   const deleteEntry = useMutation(api.mediaEntries.deleteMediaEntry);
   const deleteWishlistItem = useMutation(api.wishlist.deleteWishlistItem);
@@ -4048,7 +4150,7 @@ function MediaDetailModal({
   );
 
   const { data: friendsWhoRated, error: friendRatingsError } = useOptionalQuery(api.users.getFriendsWhoRated,
-    !readOnly ? { title: item.title, type: item.type, catalogId: item.catalogId } : "skip");
+    !readOnly && item.status === "library" ? { title: item.title, type: item.type, catalogId: item.catalogId } : "skip");
   const [showFriendRatings, setShowFriendRatings] = useState(false);
   const friendRatingsBackRef = useRef<HTMLButtonElement>(null);
   const friendRatingsTriggerRef = useRef<HTMLButtonElement>(null);
@@ -4088,6 +4190,16 @@ function MediaDetailModal({
   const dnf = item.status === "dnf" ? item : null;
   const typeInfo = MEDIA_TYPES.find((t) => t.value === item.type);
   const normalizedScore = entry ? getNormalizedScore(entry) : null;
+  const viewerRef = entry
+    ? {
+        headRating: entry.headRating,
+        heartRating: entry.heartRating,
+        score: normalizedScore,
+      }
+    : null;
+  const sortedFriendsWhoRated = friendsWhoRated
+    ? sortFriendsByRatingDifference(friendsWhoRated, viewerRef)
+    : [];
   const { hasProgress, isSeasonEpisodeTracked, progressPct, progressLabel } = getProgressDisplay(
     currently ?? dnf
   );
@@ -4241,33 +4353,33 @@ function MediaDetailModal({
               }}>← Back to entry</button>
               <button type="button" className="icon-close-btn" aria-label="Close" onClick={requestClose}>{Icons.close}</button>
             </div>
-            <p className="friend-ratings-eyebrow">A shared experience</p>
             <h2 id="media-detail-title" className="detail-title">Friends who rated it</h2>
             <div className="friend-ratings-title">
               {item.posterUrl && <img src={item.posterUrl} alt="" className="detail-poster" referrerPolicy="no-referrer" />}
-              <div><h3>{item.title}</h3><p>{friendsWhoRated?.length ?? 0} {(friendsWhoRated?.length ?? 0) === 1 ? "friend has" : "friends have"} rated this title</p></div>
+              <div>
+                <h3>{item.title}</h3>
+                {item.creator && <p>{item.creator}</p>}
+              </div>
             </div>
-            <div className="friend-ratings-list" aria-live="polite">
-              {friendRatingsError ? <p role="status" className="margin-note">Friend ratings are unavailable right now.</p> : friendsWhoRated === undefined ? <p role="status" className="margin-note">Loading friend ratings…</p> : friendsWhoRated.length === 0 && <p className="margin-note">No friend ratings are available right now.</p>}
-              {friendsWhoRated?.map((friend, index) => (
-                <div className="friend-rating-row" key={friend.username ?? index}>
-                  <SidebarAvatar name={friend.displayName} avatarUrl={friend.avatarUrl} />
-                  <div className="friend-rating-person">
-                    {friend.username ? <a href={`/u/${encodeURIComponent(friend.username)}`}>{friend.displayName} ↗</a> : <strong>{friend.displayName}</strong>}
-                    {friend.username && <span>@{friend.username}</span>}
-                  </div>
-                  {friend.headRating != null && friend.heartRating != null ? (
-                    <HeadHeartDial head={friend.headRating} heart={friend.heartRating} size={52} />
-                  ) : <span className="friend-rating-score">{friend.ratingSystem === "thumbs" ? (friend.rating === 1 ? "Liked" : "Disliked") : `${friend.score.toFixed(1)} / 5`}</span>}
-                </div>
-              ))}
-            </div>
-            <p className="friend-ratings-privacy">Only ratings your friends share with you appear here.</p>
+            {friendRatingsError ? (
+              <p role="status" className="margin-note">Friend ratings are unavailable right now.</p>
+            ) : friendsWhoRated === undefined ? (
+              <p role="status" className="margin-note">Loading friend ratings…</p>
+            ) : sortedFriendsWhoRated.length === 0 ? (
+              <p className="margin-note">No friends have rated this.</p>
+            ) : (
+              <FriendRatingsList
+                friends={sortedFriendsWhoRated}
+                onOpenProfile={onOpenUsernameProfile ? (username) => {
+                  onClose();
+                  onOpenUsernameProfile(username);
+                } : undefined}
+              />
+            )}
           </section>
         ) : (<>
         <div className="modal-header">
-          <div className="flex items-center gap-2 min-w-0 flex-wrap">
-            {entry && !isHeadHeartEntry(entry) && <RatingBadge entry={entry} size={34} />}
+          <div className="flex items-center gap-1.5 min-w-0 flex-wrap">
             {!entry && (
               <span className={`status-tag status-tag-${item.status}`}>
                 {statusLabel(item.status)}
@@ -4299,8 +4411,13 @@ function MediaDetailModal({
                 <span>Favourite</span>
               </button>
             )}
+            {item.catalogId && (
+              <a className="header-utility-link" href={mediaPageUrl(item.catalogId)}>
+                Title page →
+              </a>
+            )}
           </div>
-          <button type="button" className="icon-close-btn" onClick={requestClose} aria-label="Close">
+          <button type="button" className="icon-close-btn shrink-0 self-start" onClick={requestClose} aria-label="Close">
             {Icons.close}
           </button>
         </div>
@@ -4344,18 +4461,42 @@ function MediaDetailModal({
                   {formatShortDate(item.activityDate)} ({formatRelativeDate(item.activityDate)})
                 </span>
               </div>
-              {entry && (
-                <div className="detail-entry-rating">
-                  <RatingBadge entry={entry} size={44} />
-                  {!readOnly && (friendRatingsError ? <span role="status">Friend ratings are unavailable right now.</span> : friendsWhoRated === undefined ? <span role="status">Loading friend ratings…</span> : friendsWhoRated.length > 0 ? (
-                    <button ref={friendRatingsTriggerRef} type="button" className="friend-ratings-link" onClick={() => setShowFriendRatings(true)}>
-                      {friendsWhoRated.length} {friendsWhoRated.length === 1 ? "friend has" : "friends have"} rated this →
-                    </button>
-                  ) : <span>0 friends have rated this</span>)}
+            </div>
+          </div>
+
+          {entry && (!readOnly || normalizedScore !== null || isHeadHeartEntry(entry) || loadingGlobal || globalRating?.rating != null) && (
+            <div className="detail-scorecard">
+              <div className="detail-scorecard-main">
+                <RatingBadge entry={entry} size={44} />
+                {!readOnly && (friendRatingsError ? <span role="status">Friend ratings are unavailable right now.</span> : friendsWhoRated === undefined ? <span role="status">Loading friend ratings…</span> : friendsWhoRated.length > 0 ? (
+                  <button ref={friendRatingsTriggerRef} type="button" className="friend-ratings-link" onClick={() => setShowFriendRatings(true)}>
+                    {friendsWhoRated.length} {friendsWhoRated.length === 1 ? "friend has" : "friends have"} rated this →
+                  </button>
+                ) : <span>No friends have rated this</span>)}
+              </div>
+              {normalizedScore !== null && (loadingGlobal || globalRating?.rating != null) && (
+                <div className="detail-world-row">
+                  {globalRating?.rating != null ? (
+                    <>
+                      <span className="opacity-65">{globalRating.source}:</span>
+                      <strong>{globalRating.rating}/5</strong>
+                      {globalRating.votes != null && (
+                        <span className="opacity-60 text-xs">
+                          ({globalRating.votes.toLocaleString()})
+                        </span>
+                      )}
+                      <span className="ml-auto opacity-75">
+                        {normalizedScore - globalRating.rating > 0 ? "+" : ""}
+                        {(normalizedScore - globalRating.rating).toFixed(1)} vs world
+                      </span>
+                    </>
+                  ) : loadingGlobal ? (
+                    <span className="text-xs opacity-55">Checking global rating…</span>
+                  ) : null}
                 </div>
               )}
             </div>
-          </div>
+          )}
 
           {(currently || (dnf && hasProgress && (dnf.progress ?? 0) > 0)) && (
             <div className="entry-progress mt-3">
@@ -4382,7 +4523,7 @@ function MediaDetailModal({
           {item.notes ? (
             <p className={`detail-note type-${item.type}`}>{item.notes}</p>
           ) : (
-            !dnf?.reason && <p className="text-sm opacity-50 mt-3 mb-0">No notes yet.</p>
+            !dnf?.reason && <p className="text-xs opacity-45 mt-3 mb-0">No notes yet.</p>
           )}
 
           {item.tags && item.tags.length > 0 && (
@@ -4453,184 +4594,180 @@ function MediaDetailModal({
             </div>
           )}
 
-          {item.catalogId && (
-            <a className="catalog-link" href={mediaPageUrl(item.catalogId)}>View title page →</a>
-          )}
-          {normalizedScore !== null && (loadingGlobal || globalRating?.rating != null) && (
-            <div className="entry-expanded-meta">
-              {globalRating?.rating != null ? (
-                <a className="world-compare" href={item.catalogId ? mediaPageUrl(item.catalogId) : undefined}>
-                  <span className="opacity-65">{globalRating.source}:</span>
-                  <strong>{globalRating.rating}/5</strong>
-                  {globalRating.votes != null && (
-                    <span className="opacity-45 text-xs">
-                      ({globalRating.votes.toLocaleString()})
-                    </span>
-                  )}
-                  <span className="ml-auto opacity-75">
-                    {normalizedScore - globalRating.rating > 0 ? "+" : ""}
-                    {(normalizedScore - globalRating.rating).toFixed(1)} vs world
-                  </span>
-                </a>
-              ) : loadingGlobal ? (
-                <div className="text-xs opacity-50">Checking global rating…</div>
-              ) : null}
-            </div>
-          )}
         </div>
 
-        <div className="detail-footer">
-          {!readOnly && (
-            <div className="flex items-center justify-between gap-2 flex-wrap">
-              <button
-                type="button"
-                className="btn btn-ghost btn-sm"
-                aria-expanded={listsExpanded}
-                onClick={() => setListsExpanded((o) => !o)}
-              >
-                {Icons.list}
-                <span>
-                  {memberSet.size > 0 ? `In ${memberSet.size} list${memberSet.size === 1 ? "" : "s"}` : "Add to list"}
-                </span>
-              </button>
-              {confirmDelete ? (
-                <div className="flex items-center gap-2 flex-wrap">
-                  <span className="text-sm opacity-75">Delete?</span>
-                  <button
-                    type="button"
-                    className="btn btn-danger btn-sm"
-                    onClick={() => void handleDelete()}
-                    disabled={busy}
-                  >
-                    {busy ? "…" : "Confirm"}
-                  </button>
-                  <button
-                    type="button"
-                    className="btn btn-ghost btn-sm"
-                    onClick={() => setConfirmDelete(false)}
-                  >
-                    Cancel
-                  </button>
-                </div>
-              ) : (
-                <button
-                  type="button"
-                  className="btn btn-ghost btn-sm detail-delete"
-                  onClick={() => setConfirmDelete(true)}
-                  aria-label={`Delete ${item.title}`}
-                >
-                  {Icons.trash}
-                  <span>Delete</span>
-                </button>
-              )}
-              {listsExpanded && (
-                <div className="list-picker-box w-full">
-                  {listMembership && listMembership.lists.length > 0 ? (
-                    <div className="flex flex-col gap-1.5 mb-2">
-                      {listMembership.lists.map((l) => {
-                        const checked = memberSet.has(l._id);
-                        return (
-                          <label key={l._id} className="flex items-center justify-between gap-2 text-sm cursor-pointer">
-                            <span className="truncate">
-                              {l.name}
-                              {l.isRanked && <span className="text-xs opacity-55 ml-1.5">Ranked</span>}
-                            </span>
-                            <span className="ml-auto text-xs capitalize">{l.visibility}</span>
-                            <input
-                              type="checkbox"
-                              checked={checked}
-                              onChange={() => void handleToggleList(l._id, checked)}
-                            />
-                          </label>
-                        );
-                      })}
-                    </div>
-                  ) : (
-                    <p className="text-xs opacity-65 mb-2">{listError ? "Lists are unavailable right now." : "No lists yet — create your first one below."}</p>
-                  )}
+        {!readOnly && (
+          <div className="detail-footer">
+            {listsExpanded && (
+              <div className="list-picker-box w-full">
+                {listMembership && listMembership.lists.length > 0 ? (
+                  <div className="flex flex-col gap-1.5 mb-2">
+                    {listMembership.lists.map((l) => {
+                      const checked = memberSet.has(l._id);
+                      return (
+                        <label key={l._id} className="flex items-center justify-between gap-2 text-sm cursor-pointer">
+                          <span className="truncate">
+                            {l.name}
+                            {l.isRanked && <span className="text-xs opacity-55 ml-1.5">Ranked</span>}
+                          </span>
+                          <span className="ml-auto text-xs capitalize">{l.visibility}</span>
+                          <input
+                            type="checkbox"
+                            checked={checked}
+                            onChange={() => void handleToggleList(l._id, checked)}
+                          />
+                        </label>
+                      );
+                    })}
+                  </div>
+                ) : (
+                  <p className="text-xs opacity-65 mb-2">{listError ? "Lists are unavailable right now." : "No lists yet — create your first one below."}</p>
+                )}
 
-                  <form onSubmit={(e) => void handleQuickCreateList(e)} className="flex gap-1.5">
-                    <input
-                      type="text"
-                      className="input text-xs min-w-0 flex-1 !py-1.5"
-                      placeholder="New private list…"
-                      value={quickListName}
-                      onChange={(e) => setQuickListName(e.target.value)}
-                    />
-                    <button
-                      type="submit"
-                      className="btn btn-primary btn-sm"
-                      disabled={!quickListName.trim()}
-                    >
-                      + Add
-                    </button>
-                  </form>
-                </div>
-              )}
-            </div>
-          )}
+                <form onSubmit={(e) => void handleQuickCreateList(e)} className="flex gap-1.5">
+                  <input
+                    type="text"
+                    className="input text-xs min-w-0 flex-1 !py-1.5"
+                    placeholder="New private list…"
+                    value={quickListName}
+                    onChange={(e) => setQuickListName(e.target.value)}
+                  />
+                  <button
+                    type="submit"
+                    className="btn btn-primary btn-sm"
+                    disabled={!quickListName.trim()}
+                  >
+                    + Add
+                  </button>
+                </form>
+              </div>
+            )}
 
-          <div className="flex items-center justify-end gap-2 flex-wrap">
-            {!readOnly && wishlist && (
-              <button
-                type="button"
-                className="btn btn-accent btn-sm"
-                onClick={() => void handleStart()}
-                disabled={busy}
-              >
-                {Icons.play}
-                <span>Start</span>
-              </button>
-            )}
-            {!readOnly && currently && onDrop && (
-              <button type="button" className="btn btn-ghost btn-sm" onClick={onDrop}>
-                Drop (DNF)
-              </button>
-            )}
-            {!readOnly && currently && onComplete && (
-              <button type="button" className="btn btn-accent btn-sm" onClick={onComplete}>
-                {Icons.check}
-                <span>Finish</span>
-              </button>
-            )}
-            {!readOnly && dnf && (
-              <>
+            <div className="detail-footer-row">
+              <div className="detail-footer-left">
                 <button
                   type="button"
                   className="btn btn-ghost btn-sm"
-                  onClick={() => void handleDnfToWishlist()}
-                  disabled={busy}
+                  aria-expanded={listsExpanded}
+                  onClick={() => setListsExpanded((o) => !o)}
                 >
-                  To Wishlist
+                  {Icons.list}
+                  <span>
+                    {memberSet.size > 0 ? `In ${memberSet.size} list${memberSet.size === 1 ? "" : "s"}` : "Add to list"}
+                  </span>
                 </button>
-                <button
-                  type="button"
-                  className="btn btn-accent btn-sm"
-                  onClick={() => void handleResumeDnf()}
-                  disabled={busy}
-                >
-                  {Icons.play}
-                  <span>Pick back up</span>
-                </button>
-              </>
-            )}
-            {!readOnly && entry && onReexperience && (
-              <button type="button" className="btn btn-ghost btn-sm" onClick={onReexperience}>
-                {Icons.repeat}
-                <span>{reexperienceVerb(entry.type)}</span>
-              </button>
-            )}
-            {!readOnly && (
-              <button type="button" className="btn btn-ghost btn-sm" onClick={onEdit}>
-                {Icons.edit}
-                <span>Edit</span>
-              </button>
-            )}
-            <button type="button" className="btn btn-primary btn-sm" onClick={requestClose}>
-              Close
-            </button>
+                {confirmDelete ? (
+                  <div className="flex items-center gap-2 flex-wrap">
+                    <span className="text-sm opacity-75">Delete?</span>
+                    <button
+                      type="button"
+                      className="btn btn-danger btn-sm"
+                      onClick={() => void handleDelete()}
+                      disabled={busy}
+                    >
+                      {busy ? "…" : "Confirm"}
+                    </button>
+                    <button
+                      type="button"
+                      className="btn btn-ghost btn-sm"
+                      onClick={() => setConfirmDelete(false)}
+                    >
+                      Cancel
+                    </button>
+                  </div>
+                ) : (
+                  <button
+                    type="button"
+                    className="btn btn-ghost btn-sm detail-delete"
+                    onClick={() => setConfirmDelete(true)}
+                    aria-label={`Delete ${item.title}`}
+                  >
+                    {Icons.trash}
+                    <span>Delete</span>
+                  </button>
+                )}
+              </div>
+
+              <div className="detail-footer-right">
+                {entry && (
+                  <>
+                    {onReexperience && (
+                      <button type="button" className="btn btn-ghost btn-sm" onClick={onReexperience}>
+                        {Icons.repeat}
+                        <span>{reexperienceVerb(entry.type)}</span>
+                      </button>
+                    )}
+                    <button type="button" className="btn btn-primary btn-sm" onClick={onEdit}>
+                      {Icons.edit}
+                      <span>Edit</span>
+                    </button>
+                  </>
+                )}
+                {currently && (
+                  <>
+                    {onDrop && (
+                      <button type="button" className="btn btn-ghost btn-sm" onClick={onDrop}>
+                        Drop
+                      </button>
+                    )}
+                    <button type="button" className="btn btn-ghost btn-sm" onClick={onEdit}>
+                      {Icons.edit}
+                      <span>Edit</span>
+                    </button>
+                    {onComplete && (
+                      <button type="button" className="btn btn-accent btn-sm" onClick={onComplete}>
+                        {Icons.check}
+                        <span>Finish</span>
+                      </button>
+                    )}
+                  </>
+                )}
+                {wishlist && (
+                  <>
+                    <button type="button" className="btn btn-ghost btn-sm" onClick={onEdit}>
+                      {Icons.edit}
+                      <span>Edit</span>
+                    </button>
+                    <button
+                      type="button"
+                      className="btn btn-accent btn-sm"
+                      onClick={() => void handleStart()}
+                      disabled={busy}
+                    >
+                      {Icons.play}
+                      <span>Start</span>
+                    </button>
+                  </>
+                )}
+                {dnf && (
+                  <>
+                    <button
+                      type="button"
+                      className="btn btn-ghost btn-sm"
+                      onClick={() => void handleDnfToWishlist()}
+                      disabled={busy}
+                    >
+                      Wishlist
+                    </button>
+                    <button type="button" className="btn btn-ghost btn-sm" onClick={onEdit}>
+                      {Icons.edit}
+                      <span>Edit</span>
+                    </button>
+                    <button
+                      type="button"
+                      className="btn btn-accent btn-sm"
+                      onClick={() => void handleResumeDnf()}
+                      disabled={busy}
+                    >
+                      {Icons.play}
+                      <span>Pick back up</span>
+                    </button>
+                  </>
+                )}
+              </div>
+            </div>
           </div>
-        </div>
+        )}
         </>)}
       </div>
     </dialog>

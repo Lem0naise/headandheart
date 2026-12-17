@@ -61,3 +61,12 @@ convex/
 ## Environment
 
 The TMDB API key is `TMDB_API_KEY` in `.env.local`, consumed by the Convex backend (not Vite). Other media lookup providers include OpenLibrary and RAWG.
+
+## Deployment (Cloudflare Pages + Convex)
+
+- Cloudflare Pages project serves `headandheart.app` from the production branch `main`.
+- Build command: `npm run build:pages`
+- Output directory: `dist`
+- Required Production environment variable: `CONVEX_DEPLOY_KEY` (generate it in the Convex dashboard under Production deployment → Settings → Deploy Key). With this key set, the Pages build runs `npx convex deploy --cmd "npm run build"` so Convex functions/schema deploy before the frontend builds. A production build on `main` without the key fails loudly instead of shipping a frontend-only deploy.
+- Optional Preview environment variable: a Convex Preview Deploy Key, if preview branches should deploy isolated Convex preview deployments. Preview branches without a deploy key skip `npx convex deploy` and only run `npm run build`.
+- Local `npm run build` stays fast and local-safe: it never runs `convex deploy`.

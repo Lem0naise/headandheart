@@ -195,6 +195,12 @@ textarea:focus-visible {
   align-items: center;
 }
 
+.header-search-placeholder {
+  visibility: hidden;
+  pointer-events: none;
+  user-select: none;
+}
+
 .header-search-mobile {
   max-width: 48rem;
   margin: 0.5rem auto 0;
@@ -973,7 +979,38 @@ dialog.modal-overlay::backdrop { background: transparent; }
   border-top: 1px solid var(--app-rule);
 }
 
-.detail-footer .detail-delete { color: var(--color-negative); }
+.detail-footer-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+}
+
+.detail-footer-left,
+.detail-footer-right {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0.45rem;
+}
+
+.detail-footer-right {
+  margin-left: auto;
+}
+
+.detail-footer .detail-delete {
+  color: var(--color-negative);
+  border-color: transparent;
+  background: transparent;
+  opacity: 0.85;
+}
+
+.detail-footer .detail-delete:hover {
+  opacity: 1;
+  background: color-mix(in srgb, var(--color-negative) 12%, transparent);
+  border-color: color-mix(in srgb, var(--color-negative) 30%, transparent);
+}
 
 @media (max-width: 420px) {
   .modal-content.detail-modal-content { padding: 1rem; }
@@ -1032,18 +1069,83 @@ dialog.modal-overlay::backdrop { background: transparent; }
   color: var(--app-muted);
 }
 
+.detail-scorecard {
+  margin-top: 0.9rem;
+  border-top: 1px solid var(--app-rule);
+}
+
+.detail-scorecard:not(:last-child) {
+  border-bottom: 1px solid var(--app-rule);
+}
+
+.detail-scorecard-main {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0.55rem 0.75rem;
+  padding: 0.6rem 0;
+  font-size: 0.88rem;
+  color: var(--app-muted);
+}
+
+.detail-scorecard-main .friend-ratings-link {
+  min-height: 44px;
+  display: inline-flex;
+  align-items: center;
+}
+
+.detail-world-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.45rem;
+  padding: 0.5rem 0;
+  border-top: 1px solid var(--app-rule);
+  font-size: 0.8rem;
+  color: var(--app-text);
+}
+
 .modal-content.detail-modal-content .icon-close-btn {
-  width: 50px;
-  height: 50px;
+  width: 2.15rem;
+  height: 2.15rem;
+  padding: 0;
   flex-shrink: 0;
+  margin-inline-start: auto;
+  align-self: flex-start;
   align-items: center;
   justify-content: center;
-  border: 2px solid var(--color-primary);
-  border-radius: 10px;
+  border: 1px solid var(--app-border);
+  border-radius: 999px;
+  background: transparent;
+  color: var(--app-muted);
+  transition: background-color 0.12s ease, border-color 0.12s ease, color 0.12s ease;
+}
+
+.modal-content.detail-modal-content .icon-close-btn:hover {
+  background: var(--tape);
+  border-color: color-mix(in srgb, var(--app-text) 24%, var(--app-border));
+  color: var(--app-text);
+}
+
+.modal-content.detail-modal-content .icon-close-btn:focus-visible {
+  color: var(--app-text);
+  outline: 2px solid var(--color-primary);
+  outline-offset: 2px;
 }
 
 .detail-modal-content .detail-footer .btn {
-  min-height: 44px;
+  min-height: 38px;
+}
+
+@media (max-width: 767px) {
+  .modal-content.detail-modal-content .icon-close-btn {
+    width: 44px;
+    height: 44px;
+  }
+
+  .detail-modal-content .detail-footer .btn {
+    min-height: 44px;
+  }
 }
 
 .detail-note {
@@ -1052,8 +1154,6 @@ dialog.modal-overlay::backdrop { background: transparent; }
   line-height: 1.42;
   color: var(--app-text);
   margin: 0.9rem 0 0;
-  padding-left: 0.85rem;
-  border-left: 2px solid color-mix(in srgb, var(--type-accent, var(--color-primary)) 45%, transparent);
   white-space: pre-wrap;
   overflow-wrap: break-word;
 }
@@ -1948,13 +2048,6 @@ dialog.modal-overlay::backdrop { background: transparent; }
   padding: 3rem 1.25rem;
   max-width: 28rem;
   margin: 0 auto;
-  background: var(--paper-surface);
-  border: 1px solid var(--app-border);
-  border-radius: 12px;
-  box-shadow: 0 2px 12px var(--app-shadow);
-}
-
-.page-sheet .empty-state:not(.page-sheet) {
   background: transparent;
   border: none;
   border-radius: 0;
@@ -2583,16 +2676,42 @@ dialog.modal-overlay::backdrop { background: transparent; }
   border-color: color-mix(in srgb, var(--color-primary) 35%, var(--app-border));
 }
 
-.maker-collaborator {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 0.5rem 0.75rem;
-  margin-top: 1rem;
+.maker-collaborators {
+  margin-top: 1.25rem;
+  padding-top: 1rem;
+  border-top: 1px solid var(--app-rule);
 }
 
-.maker-collaborator h2 {
+.maker-collaborators h3 {
+  font-size: 1.35rem;
+  margin: 0 0 0.65rem;
+  color: var(--app-text);
+}
+
+.maker-collaborators-list {
+  list-style: none;
   margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+}
+
+.maker-collaborator-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 0.4rem 0.75rem;
+  padding: 0.5rem 0.75rem;
+  border-radius: 10px;
+  background: var(--paper-raised);
+  border: 1px solid var(--app-border);
+}
+
+.maker-collaborator-name {
+  font-size: 1.08rem;
+  color: var(--app-text);
 }
 
 .faq-list {
@@ -3214,17 +3333,39 @@ dialog.modal-overlay::backdrop { background: transparent; }
   font-weight: 600;
 }
 
+/* Top utility bar links in detail modals */
+.header-utility-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.25rem;
+  padding: 0.24rem 0.55rem;
+  border-radius: 999px;
+  border: 1px solid var(--app-border);
+  background: transparent;
+  font-size: 0.8rem;
+  line-height: 1.2;
+  color: var(--color-primary);
+  text-decoration: none;
+  transition: background-color 0.12s ease, border-color 0.12s ease;
+}
+
+.header-utility-link:hover {
+  background: var(--tape);
+  border-color: color-mix(in srgb, var(--color-primary) 50%, var(--app-border));
+}
+
 /* Favourite button on cards and modals */
 .fav-btn {
   display: inline-flex;
   align-items: center;
   gap: 0.25rem;
-  padding: 0.2rem 0.45rem;
+  padding: 0.24rem 0.55rem;
   border-radius: 999px;
   border: 1px solid var(--app-border);
   background: transparent;
   color: var(--app-muted);
   font-size: 0.8rem;
+  line-height: 1.2;
   cursor: pointer;
   transition: color 0.12s ease, border-color 0.12s ease, background-color 0.12s ease;
 }
@@ -4377,6 +4518,177 @@ dialog.modal-overlay::backdrop { background: transparent; }
   gap: 0.75rem;
 }
 
+/* Taste Check slides mirror .wrapped-story viewport lock (slides mode only). */
+#root:has(.compare-story) {
+  height: 100dvh;
+}
+
+#root:has(.compare-story) > .mobile-bottom-nav {
+  position: static;
+  flex: none;
+}
+
+.app-main:has(.compare-story) {
+  min-height: 0;
+  padding-block: 0.5rem;
+}
+
+.collection-content:has(.compare-story),
+.compare-story {
+  height: 100%;
+  min-height: 0;
+}
+
+.compare-story {
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr) auto;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 0.5rem;
+  padding-bottom: 0;
+}
+
+.compare-story .compare-toolbar .btn,
+.compare-story .compare-nav .btn {
+  min-height: 2.5rem;
+  padding-inline: 0.75rem;
+}
+
+.compare-story .compare-nav {
+  margin-top: 0;
+}
+
+.compare-story .compare-nav .btn {
+  min-width: 6.5rem;
+  justify-content: center;
+}
+
+.compare-story .compare-slide {
+  height: 100%;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: clamp(0.85rem, 2.2dvh, 1.45rem);
+  gap: clamp(0.55rem, 1.5dvh, 0.9rem);
+}
+
+/* Slide 1: Cover */
+.compare-story .compare-cover-grid {
+  margin-block: auto;
+  gap: clamp(0.75rem, 2dvh, 1.25rem);
+}
+
+.compare-story .compare-heading {
+  font-size: clamp(1.75rem, 4.5dvh, 2.75rem);
+}
+
+.compare-story .compare-lead {
+  margin-top: 0.35rem;
+  font-size: 0.95rem;
+}
+
+.compare-story .compare-avatars-row {
+  margin-top: 0.65rem;
+}
+
+.compare-story .compare-match-ring {
+  width: clamp(6.75rem, 17dvh, 9rem);
+  height: clamp(6.75rem, 17dvh, 9rem);
+  padding: 0.45rem;
+}
+
+.compare-story .compare-match-inner strong {
+  font-size: clamp(1.6rem, 4dvh, 2.1rem);
+}
+
+/* Slide 2: Overlap stats & media mix */
+.compare-story .compare-stat-card {
+  padding: 0.5rem 0.7rem;
+}
+
+.compare-story .compare-stat-card strong {
+  font-size: clamp(1.25rem, 3.2dvh, 1.55rem);
+}
+
+.compare-story .compare-section-block {
+  margin-top: 0.15rem;
+}
+
+/* Slides 3 & 4: Title lists (up to 3 cards) */
+.compare-story .compare-title-list {
+  gap: 0.5rem;
+}
+
+.compare-story .compare-title-card {
+  padding: 0.55rem 0.65rem;
+  gap: 0.65rem;
+  align-items: center;
+}
+
+.compare-story .compare-poster-wrap,
+.compare-story .compare-poster,
+.compare-story .compare-poster-fallback {
+  width: 2.5rem;
+  height: 3.6rem;
+}
+
+.compare-story .compare-title-list.compact .compare-poster-wrap,
+.compare-story .compare-title-list.compact .compare-poster,
+.compare-story .compare-title-list.compact .compare-poster-fallback {
+  width: 2.25rem;
+  height: 3.2rem;
+}
+
+.compare-story .compare-title-info {
+  gap: 0.2rem;
+}
+
+.compare-story .compare-title {
+  font-size: 1.12rem;
+}
+
+.compare-story .compare-creator {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.compare-story .compare-score-box {
+  padding: 0.3rem 0.45rem;
+}
+
+.compare-story .compare-score-box strong {
+  font-size: 1.15rem;
+}
+
+.compare-story .compare-fav-chip {
+  padding: 0.15rem 0.45rem;
+  font-size: 0.75rem;
+}
+
+/* Slide 5: Worth trying (up to 3 cards) */
+.compare-story .compare-recs {
+  gap: 0.5rem;
+}
+
+.compare-story .compare-rec-card {
+  padding: 0.5rem 0.6rem;
+  gap: 0.55rem;
+  align-items: center;
+}
+
+.compare-story .compare-rec-poster,
+.compare-story .compare-rec-poster img {
+  width: 2.4rem;
+  height: 3.4rem;
+}
+
+/* Short viewports / mobile landscape: hide secondary score caption inside cards */
+@media (max-height: 700px) {
+  .compare-story .compare-score-detail {
+    display: none;
+  }
+}
+
 /* Wrapped story reserves the actual header and navigation heights, including safe areas. */
 #root:has(.wrapped-story) {
   height: 100dvh;
@@ -4785,6 +5097,20 @@ a.world-compare:hover {
   margin-block: .35rem;
 }
 .catalog-journal { border-top: 1px solid var(--app-rule); padding-top: 1rem; }
+.catalog-journal-meta {
+  margin: 0.25rem 0 0;
+  font-size: 0.92rem;
+  color: var(--app-muted);
+}
+
+.catalog-friends {
+  border-top: 1px solid var(--app-rule);
+  padding-top: 1rem;
+}
+
+.catalog-friends .friend-ratings-list {
+  margin-top: 0.35rem;
+}
 .catalog-page .world-compare { font-size: 1rem; padding: .75rem; }
 
 /* =========================================================
@@ -4803,7 +5129,7 @@ a.world-compare:hover {
 }
 
 @media (min-width: 1024px) {
-  body:has(.home-layout) .header-inner {
+  body:has(.header-primary-nav) .header-inner {
     max-width: 68.25rem;
   }
 
@@ -5555,16 +5881,103 @@ div.home-sidebar-avatar {
   }
 }
 
-/* Friend ratings drill-in inside the entry dialog. */
-.friend-ratings-link { color: var(--color-primary); text-decoration: underline; text-underline-offset: 3px; cursor: pointer; text-align: left; min-height: 44px; }
-.friend-ratings-eyebrow { color: var(--color-primary); font-size: .82rem; margin: 0 0 .35rem; }
-.friend-ratings-title { display: flex; align-items: center; gap: 1rem; margin: 1.25rem 0; padding-bottom: 1.25rem; border-bottom: 1px solid var(--app-rule); }
-.friend-ratings-title h3 { font-size: 1.4rem; line-height: 1.2; }
-.friend-ratings-title p, .friend-ratings-privacy { color: var(--app-muted); font-size: .88rem; }
-.friend-rating-row { display: flex; align-items: center; gap: .75rem; padding: .85rem 0; border-bottom: 1px solid var(--app-rule); }
-.friend-rating-person { flex: 1; min-width: 0; overflow-wrap: anywhere; }
-.friend-rating-person a, .friend-rating-person strong { display: block; font-size: 1.15rem; }
-.friend-rating-person a { color: var(--color-primary); }
-.friend-rating-person span { display: block; color: var(--app-muted); font-size: .82rem; }
-.friend-rating-score { white-space: nowrap; font-size: 1.1rem; }
-.friend-ratings-privacy { margin: 1.25rem 0 0; }
+/* Friend ratings drill-in inside the entry dialog and on title pages. */
+.friend-ratings-link {
+  color: var(--color-primary);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  cursor: pointer;
+  text-align: left;
+  min-height: 44px;
+}
+
+.friend-ratings-title {
+  display: flex;
+  align-items: center;
+  gap: 0.85rem;
+  margin: 0.75rem 0 0.25rem;
+  padding-bottom: 0.85rem;
+  border-bottom: 1px solid var(--app-rule);
+}
+
+.friend-ratings-title .detail-poster {
+  width: 3rem;
+  height: 4.3rem;
+  border-radius: 6px;
+}
+
+.friend-ratings-title h3 {
+  font-family: var(--font-hand);
+  font-size: 1.35rem;
+  line-height: 1.15;
+  margin: 0;
+  color: var(--app-text);
+}
+
+.friend-ratings-title p {
+  margin: 0.15rem 0 0;
+  color: var(--app-muted);
+  font-size: 0.85rem;
+}
+
+.friend-rating-row {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+  padding: 0.7rem 0.15rem;
+  border-bottom: 1px solid var(--app-rule);
+}
+
+.friend-rating-row:last-child {
+  border-bottom: none;
+  padding-bottom: 0.15rem;
+}
+
+.friend-rating-row .home-sidebar-avatar {
+  width: 2.5rem;
+  height: 2.5rem;
+  font-size: 0.95rem;
+}
+
+.friend-rating-person {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 0.05rem;
+  overflow-wrap: anywhere;
+}
+
+.friend-rating-person a,
+.friend-rating-person strong {
+  display: block;
+  font-family: var(--font-hand);
+  font-size: 1.18rem;
+  line-height: 1.15;
+  color: var(--app-text);
+  text-decoration: none;
+}
+
+.friend-rating-person a:hover {
+  color: var(--color-primary);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+.friend-rating-person span {
+  display: block;
+  color: var(--app-muted);
+  font-size: 0.8rem;
+}
+
+.friend-rating-score {
+  white-space: nowrap;
+  font-family: var(--font-hand);
+  font-size: 1.1rem;
+  line-height: 1.1;
+  padding: 0.18rem 0.55rem;
+  border-radius: 999px;
+  background: var(--paper-raised);
+  border: 1px solid var(--app-border);
+  color: var(--app-text);
+}

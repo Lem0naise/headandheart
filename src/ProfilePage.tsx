@@ -102,7 +102,7 @@ function mediaFallbackEmoji(type: MediaType): string {
   }
 }
 
-function CompactPosterRating({ entry }: { entry: MediaEntry }) {
+function CompactPosterRating({ entry, showFavorite = true }: { entry: MediaEntry; showFavorite?: boolean }) {
   const score = getNormalizedScore(entry);
   const sys =
     entry.ratingSystem ??
@@ -112,7 +112,7 @@ function CompactPosterRating({ entry }: { entry: MediaEntry }) {
     return (
       <span className="lb-rating-row">
         <span className="opacity-40">—</span>
-        {entry.isFavorite && <span className="lb-fav-star" title="Favourite">★</span>}
+        {showFavorite && entry.isFavorite && <span className="lb-fav-star" title="Favourite">★</span>}
       </span>
     );
   }
@@ -121,7 +121,7 @@ function CompactPosterRating({ entry }: { entry: MediaEntry }) {
     return (
       <span className="lb-rating-row" title={entry.rating === 1 ? "Liked" : "Disliked"}>
         <span>{entry.rating === 1 ? "👍" : "👎"}</span>
-        {entry.isFavorite && <span className="lb-fav-star" title="Favourite">★</span>}
+        {showFavorite && entry.isFavorite && <span className="lb-fav-star" title="Favourite">★</span>}
       </span>
     );
   }
@@ -130,7 +130,7 @@ function CompactPosterRating({ entry }: { entry: MediaEntry }) {
     return (
       <span className="lb-rating-row">
         <HeadHeartDial head={entry.headRating} heart={entry.heartRating} size={48} />
-        {entry.isFavorite && <span className="lb-fav-star" title="Favourite">★</span>}
+        {showFavorite && entry.isFavorite && <span className="lb-fav-star" title="Favourite">★</span>}
       </span>
     );
   }
@@ -146,7 +146,7 @@ function CompactPosterRating({ entry }: { entry: MediaEntry }) {
         {"★".repeat(fullStars)}
         {hasHalf ? "½" : ""}
       </span>
-      {entry.isFavorite && <span className="lb-fav-star" title="Favourite">★</span>}
+      {showFavorite && entry.isFavorite && <span className="lb-fav-star" title="Favourite">★</span>}
     </span>
   );
 }
@@ -175,13 +175,22 @@ function ProfileEntryModal({
         onClick={(e) => e.stopPropagation()}
       >
         <div className="modal-header">
-          <div className="flex items-center gap-2 min-w-0 flex-wrap">
-            {!isHeadHeartEntry(entry) && <CompactPosterRating entry={entry} />}
-            {entry.isFavorite && <span className="fav-btn is-fav">★ Favourite</span>}
+          <div className="flex items-center gap-1.5 min-w-0 flex-wrap">
+            {relogCount > 0 && (
+              <span className="relog-pill" title={`${1 + relogCount} logs (${reexperienceVerb(entry.type)} ×${relogCount})`}>
+                ↻ {1 + relogCount}×
+              </span>
+            )}
+            {entry.isFavorite && <span className="fav-btn is-fav cursor-default">★ Favourite</span>}
+            {entry.catalogId && (
+              <a className="header-utility-link" href={mediaPageUrl(entry.catalogId)}>
+                Title page →
+              </a>
+            )}
           </div>
           <button
             type="button"
-            className="icon-close-btn"
+            className="icon-close-btn shrink-0 self-start"
             onClick={onClose}
             aria-label="Close"
           >
@@ -199,44 +208,31 @@ function ProfileEntryModal({
                 {friendlyType(entry.type)}
                 {entry.creator ? ` · ${entry.creator}` : ""}
               </p>
-              {relogCount > 0 && (
-                <span className="relog-pill" title={`${1 + relogCount} logs (${reexperienceVerb(entry.type)} ×${relogCount})`}>
-                  ↻ {1 + relogCount}×
-                </span>
-              )}
               <p className="detail-dates">
                 Logged {new Date(entry.dateWatched).toLocaleDateString(undefined, {
                   month: "short", day: "numeric", year: "numeric",
                 })}
               </p>
-              <div className="detail-entry-rating">
-                {isHeadHeartEntry(entry) ? (
-                  <>
-                    <HeadHeartDial head={entry.headRating} heart={entry.heartRating} size={44} />
-                    <span>Head {entry.headRating}/5 · Heart {entry.heartRating}/5</span>
-                  </>
-                ) : <CompactPosterRating entry={entry} />}
-              </div>
+            </div>
+          </div>
+          <div className="detail-scorecard">
+            <div className="detail-scorecard-main">
+              {isHeadHeartEntry(entry) ? (
+                <HeadHeartDial head={entry.headRating} heart={entry.heartRating} size={44} />
+              ) : (
+                <CompactPosterRating entry={entry} showFavorite={false} />
+              )}
             </div>
           </div>
           {entry.notes && (
-            <p className="entry-note mt-2">{entry.notes}</p>
-          )}
-          {(entry.catalogId || actions) && (
-            <div className="profile-entry-actions">
-              {actions}
-              {entry.catalogId && (
-                <a
-                  href={mediaPageUrl(entry.catalogId)}
-                  className="text-sm font-medium"
-                  style={{ color: "var(--color-accent)" }}
-                >
-                  View media page <span aria-hidden="true">→</span>
-                </a>
-              )}
-            </div>
+            <p className={`detail-note type-${entry.type}`}>{entry.notes}</p>
           )}
         </div>
+        {actions && (
+          <div className="detail-footer">
+            <div className="profile-entry-actions">{actions}</div>
+          </div>
+        )}
       </div>
     </div>
   );

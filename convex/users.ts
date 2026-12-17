@@ -11,6 +11,7 @@ import {
   type StoredRatingSystem,
   type StoredRelog,
 } from "./ratingHelpers";
+import { normalizeMediaTitle } from "./validation";
 
 export const ratingSystemValidator = activeRatingSystemValidator;
 
@@ -587,9 +588,37 @@ export const getFriendsData = query({
   },
 });
 
+/**
+ * Deterministic, non-reversible opaque event ID: a dual 32-bit FNV-1a digest of
+ * `${kind}:${rawId}`. Keeps feed IDs stable for deterministic tie-breaking and
+ * unique per event without exposing raw internal Convex document IDs on the wire.
+ */
+function opaqueFeedEventId(kind: string, rawId: string): string {
+  const input = `${kind}:${rawId}`;
+  let h1 = 0x811c9dc5;
+  let h2 = 0x9e3779b9;
+  for (let i = 0; i < input.length; i++) {
+    const code = input.charCodeAt(i);
+    h1 = Math.imul(h1 ^ code, 0x01000193);
+    h2 = Math.imul(h2 ^ code, 0x01000193);
+    h2 = ((h2 << 13) | (h2 >>> 19)) >>> 0;
+  }
+  h1 ^= h2 >>> 16;
+  h1 = Math.imul(h1, 0x85ebca6b);
+  h1 ^= h1 >>> 13;
+  h2 ^= h1 >>> 16;
+  h2 = Math.imul(h2, 0xc2b2ae35);
+  h2 ^= h2 >>> 16;
+  return `${(h1 >>> 0).toString(16).padStart(8, "0")}${(h2 >>> 0).toString(16).padStart(8, "0")}`;
+}
+
 /** Recent activity from accepted friends, projected without notes or owner IDs.
  * Current privacy, list visibility and favourite-sharing settings are evaluated
  * on every read, so changing them immediately removes affected feed events.
+ * Privacy: `profilePrivacy: "private"` keeps the owner's profile, journal,
+ * wishlist, favourites and friend-rating comparisons hidden from everyone else.
+ * Explicitly `"public"` lists follow their own list visibility and may still
+ * appear here for shared-list discoverability.
  */
 export const getFriendActivity = query({
   args: {},
@@ -613,17 +642,24 @@ export const getFriendActivity = query({
         avatarUrl: summary.avatarUrl,
       };
       // Each indexed category is bounded independently before the global cap.
-      const [entries, wishlist, lists, favorites] = await Promise.all([
+      const [entries, wishlist, lists, favorites, currently] = await Promise.all([
         canViewJournal ? ctx.db.query("mediaEntries").withIndex("by_user_and_date", (q) => q.eq("userId", friendId)).order("desc").take(2) : Promise.resolve([]),
         canViewJournal ? ctx.db.query("wishlistItems").withIndex("by_user_and_date", (q) => q.eq("userId", friendId)).order("desc").take(2) : Promise.resolve([]),
         ctx.db.query("lists").withIndex("by_user_visibility_created", (q) => q.eq("userId", friendId).eq("visibility", "public")).order("desc").take(2),
         canViewJournal && (settings?.profileVisibility ?? DEFAULT_PROFILE_VISIBILITY).showTopMovies
           ? ctx.db.query("mediaEntries").withIndex("by_user_and_favorited", (q) => q.eq("userId", friendId).gt("favoritedAt", 0)).order("desc").take(2)
           : Promise.resolve([]),
+        canViewJournal
+          ? ctx.db
+              .query("currentlyItems")
+              .withIndex("by_user_and_date", (q) => q.eq("userId", friendId))
+              .order("desc")
+              .take(2)
+          : Promise.resolve([]),
       ]);
       type Event = {
         id: string;
-        kind: "finished" | "wishlist" | "favorite" | "list";
+        kind: "finished" | "started" | "wishlist" | "favorite" | "list";
         friend: typeof friend;
         title: string;
         date: number;
@@ -638,7 +674,7 @@ export const getFriendActivity = query({
       const events: Event[] = entries.map((entry) => {
         const rating = normalizeMediaEntryRating(entry);
         return {
-          id: `finished:${entry._id}`, kind: "finished", friend,
+          id: `finished:${opaqueFeedEventId("finished", entry._id)}`, kind: "finished", friend,
           title: entry.title, type: entry.type, posterUrl: entry.posterUrl,
           date: entry.dateWatched, score: scoreOnFive(rating),
           headRating: rating.headRating, heartRating: rating.heartRating,
@@ -646,18 +682,28 @@ export const getFriendActivity = query({
         };
       });
       for (const item of wishlist) events.push({
-        id: `wishlist:${item._id}`, kind: "wishlist", friend,
+        id: `wishlist:${opaqueFeedEventId("wishlist", item._id)}`, kind: "wishlist", friend,
         title: item.title, type: item.type, posterUrl: item.posterUrl,
         date: item.dateAdded, score: null,
       });
+      for (const item of currently) events.push({
+        id: `started:${opaqueFeedEventId("started", item._id)}`,
+        kind: "started",
+        friend,
+        title: item.title,
+        type: item.type,
+        posterUrl: item.posterUrl,
+        date: item.dateStarted,
+        score: null,
+      });
       for (const list of lists) events.push({
-        id: `list:${list._id}`, kind: "list", friend,
+        id: `list:${opaqueFeedEventId("list", list._id)}`, kind: "list", friend,
         title: list.name, listId: list._id, date: list.createdAt, score: null,
       });
       for (const entry of favorites) {
         if (!entry.isFavorite || entry.favoritedAt === undefined) continue;
         events.push({
-          id: `favorite:${entry._id}`, kind: "favorite", friend,
+          id: `favorite:${opaqueFeedEventId("favorite", entry._id)}`, kind: "favorite", friend,
           title: entry.title, type: entry.type, posterUrl: entry.posterUrl,
           date: entry.favoritedAt, score: null,
         });
@@ -670,40 +716,148 @@ export const getFriendActivity = query({
 
 /** Ratings of a work from accepted friends whose journals are currently visible.
  * Explicit projection keeps private notes, tags and owner/entry IDs off the wire.
+ *
+ * Queries work-first (`catalogId` or normalized title) instead of loading every
+ * friend's entire journal, then resolves only accepted friends. Unlinked title
+ * matching ignores catalog-linked entries so remakes are never conflated.
+ * A friend's private profile (`profilePrivacy: "private"`) excludes them from
+ * friend-ratings visibility.
  */
 export const getFriendsWhoRated = query({
   args: { catalogId: v.optional(v.id("catalog")), title: v.string(), type: v.union(v.literal("movie"), v.literal("book"), v.literal("tvshow"), v.literal("videogame"), v.literal("boardgame")) },
   handler: async (ctx, args) => {
     const userId = await getAuthUserId(ctx);
     if (!userId) return [];
-    const normalizeTitle = (title: string) => title.trim().normalize("NFKC").toLowerCase().replace(/\s+/g, " ");
-    const title = normalizeTitle(args.title);
-    if (!title || title.length > 500) return [];
+    const normalizedTitle = normalizeMediaTitle(args.title);
+    if (!normalizedTitle || normalizedTitle.length > 500) return [];
     const [outgoing, incoming] = await getFriendshipRows(ctx, userId);
     const friendIds = [...new Set([
       ...outgoing.filter((row) => row.status === "accepted").map((row) => row.addresseeId),
       ...incoming.filter((row) => row.status === "accepted").map((row) => row.requesterId),
     ])];
-    const results = await Promise.all(friendIds.map(async (friendId) => {
+    const friendIdSet = new Set(friendIds);
+    if (friendIdSet.size === 0) return [];
+
+    const addMatch = (
+      map: Map<Id<"users">, Doc<"mediaEntries">[]>,
+      entry: Doc<"mediaEntries">
+    ) => {
+      const existing = map.get(entry.userId);
+      if (existing) existing.push(entry);
+      else map.set(entry.userId, [entry]);
+    };
+
+    const SAMPLE_LIMIT = 64;
+    const FRIEND_MATCH_LIMIT = 5;
+    const LEGACY_TITLE_LIMIT = 200;
+
+    // Step A: catalog match, querying by work first then restricting to friends.
+    const catalogMatches = new Map<Id<"users">, Doc<"mediaEntries">[]>();
+    if (args.catalogId) {
+      const catalogId = args.catalogId;
+      const sample = await ctx.db
+        .query("mediaEntries")
+        .withIndex("by_catalog_and_user", (q) => q.eq("catalogId", catalogId))
+        .take(SAMPLE_LIMIT);
+      if (sample.length < SAMPLE_LIMIT) {
+        for (const entry of sample) {
+          if (entry.type === args.type && friendIdSet.has(entry.userId)) {
+            addMatch(catalogMatches, entry);
+          }
+        }
+      } else {
+        await Promise.all(friendIds.map(async (friendId) => {
+          const entries = await ctx.db
+            .query("mediaEntries")
+            .withIndex("by_catalog_and_user", (q) =>
+              q.eq("catalogId", catalogId).eq("userId", friendId)
+            )
+            .take(FRIEND_MATCH_LIMIT);
+          for (const entry of entries) {
+            if (entry.type === args.type) addMatch(catalogMatches, entry);
+          }
+        }));
+      }
+    }
+
+    const remainingFriendIds = new Set(
+      friendIds.filter((friendId) => !catalogMatches.has(friendId))
+    );
+
+    // Step B: unlinked title fallback for friends without a catalog match.
+    const titleMatches = new Map<Id<"users">, Doc<"mediaEntries">[]>();
+    if (remainingFriendIds.size > 0) {
+      const sample = await ctx.db
+        .query("mediaEntries")
+        .withIndex("by_type_normalized_title_user", (q) =>
+          q.eq("type", args.type).eq("normalizedTitle", normalizedTitle)
+        )
+        .take(SAMPLE_LIMIT);
+      if (sample.length < SAMPLE_LIMIT) {
+        for (const entry of sample) {
+          if (!entry.catalogId && remainingFriendIds.has(entry.userId)) {
+            addMatch(titleMatches, entry);
+          }
+        }
+      } else {
+        await Promise.all([...remainingFriendIds].map(async (friendId) => {
+          const entries = await ctx.db
+            .query("mediaEntries")
+            .withIndex("by_type_normalized_title_user", (q) =>
+              q.eq("type", args.type)
+                .eq("normalizedTitle", normalizedTitle)
+                .eq("userId", friendId)
+            )
+            .take(FRIEND_MATCH_LIMIT);
+          for (const entry of entries) {
+            if (!entry.catalogId) addMatch(titleMatches, entry);
+          }
+        }));
+      }
+
+      // Legacy unmigrated docs (no normalizedTitle) still match by raw title,
+      // but only for friends not already matched above. Backfilled docs return 0.
+      const legacyCandidateFriendIds = [...remainingFriendIds].filter(
+        (friendId) => !titleMatches.has(friendId)
+      );
+      await Promise.all(legacyCandidateFriendIds.map(async (friendId) => {
+        const entries = await ctx.db
+          .query("mediaEntries")
+          .withIndex("by_user_catalog_normalized_type", (q) =>
+            q.eq("userId", friendId)
+              .eq("catalogId", undefined)
+              .eq("normalizedTitle", undefined)
+              .eq("type", args.type)
+          )
+          .take(LEGACY_TITLE_LIMIT);
+        for (const entry of entries) {
+          if (!entry.catalogId && normalizeMediaTitle(entry.title) === normalizedTitle) {
+            addMatch(titleMatches, entry);
+          }
+        }
+      }));
+    }
+
+    const matched = friendIds.flatMap((friendId) => {
+      const matching = catalogMatches.get(friendId) ?? titleMatches.get(friendId) ?? [];
+      const rated = matching
+        .map(normalizeMediaEntryRating)
+        .filter((entry) => scoreOnFive(entry) !== null)
+        .sort((a, b) => b.dateWatched - a.dateWatched || b._creationTime - a._creationTime)[0];
+      return rated ? [{ friendId, rated }] : [];
+    });
+
+    const results = await Promise.all(matched.map(async ({ friendId, rated }) => {
       const settings = await ctx.db.query("userSettings")
         .withIndex("by_user", (q) => q.eq("userId", friendId)).first();
       if ((settings?.profilePrivacy ?? "friends") === "private") return null;
-      // Read only this friend's media type, using the existing compound index.
-      // Do not cap: a cap could silently report that an older matching rating is absent.
-      const entries = await ctx.db.query("mediaEntries")
-        .withIndex("by_user_and_type", (q) => q.eq("userId", friendId).eq("type", args.type)).collect();
-      const exact = args.catalogId ? entries.filter((entry) => entry.catalogId === args.catalogId) : [];
-      const matching = exact.length ? exact : entries.filter((entry) =>
-        !entry.catalogId && normalizeTitle(entry.title) === title);
-      const rated = matching.map(normalizeMediaEntryRating)
-        .filter((entry) => scoreOnFive(entry) !== null)
-        .sort((a, b) => b.dateWatched - a.dateWatched || b._creationTime - a._creationTime)[0];
-      if (!rated) return null;
+      const score = scoreOnFive(rated);
+      if (score === null) return null;
       const summary = await buildUserSummary(ctx, friendId, settings);
       return {
         displayName: summary.displayName, username: summary.username, avatarUrl: summary.avatarUrl,
         headRating: rated.headRating, heartRating: rated.heartRating,
-        rating: rated.rating, ratingSystem: rated.ratingSystem, score: scoreOnFive(rated)!,
+        rating: rated.rating, ratingSystem: rated.ratingSystem, score,
       };
     }));
     return results.filter((row) => row !== null)
