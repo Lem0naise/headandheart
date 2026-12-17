@@ -636,6 +636,29 @@ textarea:focus-visible {
   }
 }
 
+.entry-layout:has(> .entry-rating) {
+  grid-template-columns: minmax(0, 1fr) auto;
+  grid-template-areas:
+    "summary rating"
+    "note note"
+    "tags tags"
+    "controls controls";
+}
+
+.entry-layout:has(> .entry-cover):has(> .entry-rating) {
+  grid-template-columns: 2.75rem minmax(0, 1fr) auto;
+  grid-template-areas:
+    "cover summary rating"
+    "note note note"
+    "tags tags tags"
+    "controls controls controls";
+}
+
+.entry-rating {
+  grid-area: rating;
+  align-self: center;
+}
+
 .entry-cover {
   grid-area: cover;
   display: block;
@@ -992,10 +1015,35 @@ dialog.modal-overlay::backdrop { background: transparent; }
   color: var(--app-muted);
 }
 
-.detail-hh-rating {
-  display: inline-flex;
+.detail-rating {
+  display: flex;
+  justify-content: center;
   align-items: center;
+  margin: 1rem 0;
+}
+
+.detail-entry-rating {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
   gap: 0.5rem;
+  margin-top: 0.5rem;
+  font-size: 0.88rem;
+  color: var(--app-muted);
+}
+
+.modal-content.detail-modal-content .icon-close-btn {
+  width: 50px;
+  height: 50px;
+  flex-shrink: 0;
+  align-items: center;
+  justify-content: center;
+  border: 2px solid var(--color-primary);
+  border-radius: 10px;
+}
+
+.detail-modal-content .detail-footer .btn {
+  min-height: 44px;
 }
 
 .detail-note {
@@ -2533,6 +2581,18 @@ dialog.modal-overlay::backdrop { background: transparent; }
 
 .maker-card {
   border-color: color-mix(in srgb, var(--color-primary) 35%, var(--app-border));
+}
+
+.maker-collaborator {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0.5rem 0.75rem;
+  margin-top: 1rem;
+}
+
+.maker-collaborator h2 {
+  margin: 0;
 }
 
 .faq-list {
@@ -5000,7 +5060,10 @@ div.home-sidebar-avatar {
 }
 
 .home-sidebar-activity-meta {
-  display: block;
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0.25rem;
   margin-top: 0.12rem;
   font-size: 0.68rem;
   color: var(--app-muted);

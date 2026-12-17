@@ -127,6 +127,17 @@ export default function AboutPage({
             Visit indigo.spot
           </a>
         </div>
+        <div className="maker-collaborator">
+          <h2>Collaborated with Kai Patel</h2>
+          <a
+            href="https://kaipatel.me"
+            target="_blank"
+            rel="noopener noreferrer"
+            className="btn btn-ghost btn-sm"
+          >
+            Visit kaipatel.me
+          </a>
+        </div>
       </section>
 
       <section className="page-sheet about-section">

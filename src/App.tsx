@@ -1015,7 +1015,7 @@ function MediaPage({ id, workspace, onToast }: {
           <h2 className="text-2xl">Your journal</h2>
           <p>{statusLabel(journalEntry.status)} · {new Date(journalEntry.activityDate).toLocaleDateString()}{score !== null && ` · ${score}/5`}</p>
           {journalEntry.status === "library" && journalEntry.headRating != null && journalEntry.heartRating != null && (
-            <p className="margin-note">Head {journalEntry.headRating}/5 · Heart {journalEntry.heartRating}/5</p>
+            <div className="detail-rating"><HeadHeartDial head={journalEntry.headRating} heart={journalEntry.heartRating} size={64} /></div>
           )}
           {journalEntry.notes && <p className="whitespace-pre-wrap mt-2">{journalEntry.notes}</p>}
           {journalEntry.status === "library" && !!journalEntry.relogs?.length && <p>{journalEntry.relogs.length} earlier logs</p>}
@@ -1074,12 +1074,14 @@ function HomeSidebar({
   onOpenProfile,
   onOpenFriends,
   onOpenUsernameProfile,
+  onOpenList,
 }: {
   workspace: WorkspaceData | null;
   active: boolean;
   onOpenProfile: () => void;
   onOpenFriends: () => void;
   onOpenUsernameProfile: (username: string) => void;
+  onOpenList: (listId: string) => void;
 }) {
   const friendsData = useQuery(api.users.getFriendsData, active ? {} : "skip");
   const activity = useQuery(api.users.getFriendActivity, active ? {} : "skip");
@@ -1174,33 +1176,37 @@ function HomeSidebar({
         {activity === undefined ? (
           <p className="home-sidebar-empty" role="status">Loading activity…</p>
         ) : activity.length === 0 ? (
-          <p className="home-sidebar-empty">When friends finish something, it’ll show up here.</p>
+          <p className="home-sidebar-empty">Friends’ finishes, wishlist additions, favourites, and public lists will show up here.</p>
         ) : (
           <div className="home-sidebar-activity">
-            {activity.slice(0, 6).map((event, index) => {
-              const media = MEDIA_TYPE_MAP.get(event.type);
+            {activity.slice(0, 6).map((event) => {
+              const media = event.type ? MEDIA_TYPE_MAP.get(event.type) : undefined;
               return (
                 <button
-                  key={`${event.friend.username ?? event.friend.displayName}-${event.title}-${event.date}-${index}`}
+                  key={event.id}
                   type="button"
                   className="home-sidebar-activity-item"
-                  onClick={() => openFriend(event.friend)}
+                  onClick={() => event.kind === "list" && event.listId ? onOpenList(event.listId) : openFriend(event.friend)}
                 >
                   {event.posterUrl ? (
                     <img src={event.posterUrl} alt="" className="home-sidebar-activity-poster" loading="lazy" referrerPolicy="no-referrer" />
                   ) : (
                     <span className="home-sidebar-activity-placeholder" aria-hidden="true">
-                      {media?.icon}
+                      {media?.icon ?? Icons.list}
                     </span>
                   )}
                   <span className="min-w-0 flex-1 text-left">
                     <span className="home-sidebar-activity-text">
-                      <strong>{event.friend.displayName}</strong> finished{" "}
+                      <strong>{event.friend.displayName}</strong>{" "}
+                      {event.kind === "list" ? "created a new list called " : event.kind === "finished" ? "finished " : "added "}
                       <span>{event.title}</span>
+                      {event.kind === "wishlist" ? " to Wishlist" : event.kind === "favorite" ? " to favourites" : ""}
                     </span>
                     <span className="home-sidebar-activity-meta">
-                      {media?.label} · {formatRelativeDate(event.date)}
-                      {event.score != null ? ` · ${event.score.toFixed(1)}/5` : ""}
+                      {media ? `${media.label} · ` : "Public list · "}{formatRelativeDate(event.date)}
+                      {event.headRating != null && event.heartRating != null ? (
+                        <HeadHeartDial head={event.headRating} heart={event.heartRating} size={36} />
+                      ) : event.score != null ? ` · ${event.score.toFixed(1)}/5` : ""}
                     </span>
                   </span>
                 </button>
@@ -1391,6 +1397,7 @@ function UsernameProfileRoute({
   const sendFriendRequest = useMutation(api.users.sendFriendRequest);
   const respondToFriendRequest = useMutation(api.users.respondToFriendRequest);
   const removeFriend = useMutation(api.users.removeFriend);
+  const [confirmRemovalId, setConfirmRemovalId] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
 
   const normalizedHandle = username.trim().toLowerCase().replace(/^@+/, "");
@@ -1480,6 +1487,7 @@ function UsernameProfileRoute({
     setBusy(true);
     try {
       await removeFriend({ friendshipId });
+      setConfirmRemovalId(null);
       onToast(label);
     } catch (err) {
       console.error("Failed to remove friend:", err);
@@ -1504,14 +1512,20 @@ function UsernameProfileRoute({
               Compare tastes
             </button>
           )}
-          <button
-            type="button"
-            className="btn btn-ghost btn-sm"
-            disabled={busy}
-            onClick={() => void handleRemove()}
-          >
-            Friends ✓ · Remove
-          </button>
+          {confirmRemovalId === friendshipId ? (
+            <div className="flex items-center gap-2 flex-wrap" role="group" aria-label="Remove friend?">
+              <span className="text-sm opacity-75">Remove {profile.settings.displayName ?? "friend"}?</span>
+              <button type="button" className="btn btn-danger btn-sm" disabled={busy}
+                onClick={() => void handleRemove()}>{busy ? "…" : "Confirm removal"}</button>
+              <button type="button" className="btn btn-ghost btn-sm" disabled={busy}
+                onClick={() => setConfirmRemovalId(null)}>Cancel</button>
+            </div>
+          ) : (
+            <button type="button" className="btn btn-ghost btn-sm" disabled={busy}
+              onClick={() => setConfirmRemovalId(friendshipId ?? null)}>
+              Friends ✓ · Remove
+            </button>
+          )}
         </>
       );
     } else if (relation === "pending_outgoing") {
@@ -2312,6 +2326,7 @@ export default function App() {
                   <HomeSidebar
                     workspace={workspace}
                     active={isDesktopSidebar}
+                    onOpenList={(listId) => navigate(`/lists/${encodeURIComponent(listId)}`)}
                     onOpenProfile={() => openHomeView("profile")}
                     onOpenFriends={() => openHomeView("friends")}
                     onOpenUsernameProfile={(handle) => {
@@ -3649,9 +3664,11 @@ function Content({
 function RatingBadge({
   entry,
   activeRatingSort,
+  size = 34,
 }: {
   entry: MediaEntry;
   activeRatingSort?: SortOption;
+  size?: number;
 }) {
   if (isHeadHeartEntry(entry)) {
     const highlightAxis =
@@ -3664,7 +3681,7 @@ function RatingBadge({
       <HeadHeartDial
         head={entry.headRating}
         heart={entry.heartRating}
-        size={34}
+        size={size}
         highlightAxis={highlightAxis}
       />
     );
@@ -3860,7 +3877,7 @@ const MediaCard = memo(function MediaCard({
                 ↻ {1 + relogCount}×
               </span>
             )}
-            {entry && <RatingBadge entry={entry} activeRatingSort={activeRatingSort} />}
+            {entry && !isHeadHeartEntry(entry) && <RatingBadge entry={entry} activeRatingSort={activeRatingSort} />}
           </div>
 
           <div className="entry-meta">
@@ -3904,6 +3921,12 @@ const MediaCard = memo(function MediaCard({
             <p className="dnf-reason-line">Reason: {dnf.reason}</p>
           )}
         </div>
+
+        {entry && isHeadHeartEntry(entry) && (
+          <div className="entry-rating">
+            <RatingBadge entry={entry} activeRatingSort={activeRatingSort} size={64} />
+          </div>
+        )}
 
         {/* Review / Note */}
         {item.notes && (
@@ -4190,12 +4213,12 @@ function MediaDetailModal({
       <div className="modal-content detail-modal-content" onClick={(e) => e.stopPropagation()}>
         <div className="modal-header">
           <div className="flex items-center gap-2 min-w-0 flex-wrap">
+            {entry && !isHeadHeartEntry(entry) && <RatingBadge entry={entry} size={34} />}
             {!entry && (
               <span className={`status-tag status-tag-${item.status}`}>
                 {statusLabel(item.status)}
               </span>
             )}
-            {entry && <RatingBadge entry={entry} />}
             {entry && relogCount > 0 && (
               <span className="relog-pill">↻ {1 + relogCount}×</span>
             )}
@@ -4266,13 +4289,15 @@ function MediaDetailModal({
                     : "Added"}{" "}
                   {formatShortDate(item.activityDate)} ({formatRelativeDate(item.activityDate)})
                 </span>
-                {entry && isHeadHeartEntry(entry) && (
-                  <span className="detail-hh-rating">
-                    <HeadHeartDial head={entry.headRating} heart={entry.heartRating} size={44} />
-                    <span>Head {entry.headRating}/5 · Heart {entry.heartRating}/5</span>
-                  </span>
-                )}
               </div>
+              {entry && (
+                <div className="detail-entry-rating">
+                  <RatingBadge entry={entry} size={44} />
+                  {isHeadHeartEntry(entry) && (
+                    <span>Head {entry.headRating}/5 · Heart {entry.heartRating}/5</span>
+                  )}
+                </div>
+              )}
             </div>
           </div>
 
@@ -4342,11 +4367,6 @@ function MediaDetailModal({
                         <div className="flex items-center gap-2">
                           <span className="text-xs opacity-75">{formatShortDate(r.date)}</span>
                           <RatingBadge entry={prevEntry} />
-                          {r.headRating != null && r.heartRating != null && (
-                            <span className="text-xs opacity-60">
-                              Head {r.headRating} · Heart {r.heartRating}
-                            </span>
-                          )}
                         </div>
                         {!readOnly && (
                           <button
@@ -6815,7 +6835,7 @@ function RatingGrid({
       </div>
       <div className="rating-display">
         {headRating !== null && heartRating !== null
-          ? `Head ${headRating}/5 · Heart ${heartRating}/5`
+          ? <HeadHeartDial head={headRating} heart={heartRating} size={64} />
           : "Tap a square to rate, or leave blank"}
       </div>
     </div>

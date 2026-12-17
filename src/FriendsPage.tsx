@@ -56,6 +56,7 @@ export default function FriendsPage({
   const searchNeedle = debouncedSearch.replace(/^@+/, "");
   const searchActive = searchNeedle.length >= SEARCH_MIN_CHARS;
   const [viewedUserId, setViewedUserId] = useState<string | null>(null);
+  const [confirmRemovalId, setConfirmRemovalId] = useState<string | null>(null);
   const [busyId, setBusyId] = useState<string | null>(null);
 
   const liveFriendsData = useQuery(api.users.getFriendsData, {});
@@ -133,6 +134,7 @@ export default function FriendsPage({
     try {
       if (!friendshipId) return;
       await removeFriend({ friendshipId: friendshipId as Id<"friendships"> });
+      setConfirmRemovalId(null);
       onToast(label);
     } catch (err) {
       console.error("Failed to remove friend:", err);
@@ -141,6 +143,25 @@ export default function FriendsPage({
       setBusyId(null);
     }
   };
+
+  const removalAction = (userId: string, friendshipId: string | undefined, name: string) => (
+    confirmRemovalId === friendshipId ? (
+      <div className="flex items-center gap-2 flex-wrap" role="group" aria-label={`Remove ${name} as a friend?`}>
+        <span className="text-sm opacity-75">Remove {name}?</span>
+        <button type="button" className="btn btn-danger btn-sm" disabled={busyId !== null}
+          onClick={() => void handleRemove(userId, friendshipId)}>
+          {busyId === userId ? "…" : "Confirm removal"}
+        </button>
+        <button type="button" className="btn btn-ghost btn-sm" disabled={busyId !== null}
+          onClick={() => setConfirmRemovalId(null)}>Cancel</button>
+      </div>
+    ) : (
+      <button type="button" className="btn btn-ghost btn-sm" disabled={busyId !== null || !friendshipId}
+        aria-label={`Remove ${name}`} onClick={() => setConfirmRemovalId(friendshipId ?? null)}>
+        Remove
+      </button>
+    )
+  );
 
   // Viewing another person's profile
   if (viewedUserId) {
@@ -172,17 +193,7 @@ export default function FriendsPage({
     const renderProfileRelationAction = (rel: FriendRelation) => {
       const disabled = busyId === profile.userId;
       if (rel === "accepted") {
-        return (
-          <button
-            type="button"
-            className="btn btn-ghost btn-sm"
-            disabled={disabled}
-            aria-label={`Remove ${profile.settings.displayName ?? "friend"}`}
-            onClick={() => void handleRemove(profile.userId, profile.friendshipId)}
-          >
-            Friends ✓ · Remove
-          </button>
-        );
+        return removalAction(profile.userId, profile.friendshipId, profile.settings.displayName ?? "friend");
       }
       if (rel === "pending_outgoing") {
         return (
@@ -489,15 +500,7 @@ export default function FriendsPage({
                   >
                     View Profile
                   </button>
-                  <button
-                    type="button"
-                    className="btn btn-ghost btn-sm"
-                    aria-label={`Remove ${friend.displayName}`}
-                    disabled={busyId === friend.userId}
-                    onClick={() => void handleRemove(friend.userId, friend.friendshipId)}
-                  >
-                    Remove
-                  </button>
+                  {removalAction(friend.userId, friend.friendshipId, friend.displayName)}
                 </div>
               </div>
             ))}

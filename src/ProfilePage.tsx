@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { useMutation, useQuery } from "convex/react";
 import { ConvexError } from "convex/values";
 import { useModalDialog } from "./modalA11y";
+import { HeadHeartDial } from "./HeadHeartDial";
 import { mediaPageUrl } from "./urlState";
 import { api } from "../convex/_generated/api";
 import { handleTabListKeyDown } from "./filterNav";
@@ -124,14 +125,19 @@ function CompactPosterRating({ entry }: { entry: MediaEntry }) {
     );
   }
 
-  // For stars_5 and head_heart, display compact Letterboxd-style stars (with ½) + numeric tooltip
+  if (isHeadHeartEntry(entry)) {
+    return (
+      <span className="lb-rating-row">
+        <HeadHeartDial head={entry.headRating} heart={entry.heartRating} size={48} />
+        {entry.isFavorite && <span className="lb-fav-star" title="Favourite">★</span>}
+      </span>
+    );
+  }
+
   const roundedHalf = Math.round(score * 2) / 2;
   const fullStars = Math.floor(roundedHalf);
   const hasHalf = roundedHalf - fullStars === 0.5;
-  const tooltip =
-    sys === "head_heart" && entry.headRating != null && entry.heartRating != null
-      ? `Head ${entry.headRating} · Heart ${entry.heartRating} (${score.toFixed(1)}/5)`
-      : `${score.toFixed(1)}/5`;
+  const tooltip = `${score.toFixed(1)}/5`;
 
   return (
     <span className="lb-rating-row" title={tooltip}>
@@ -139,9 +145,6 @@ function CompactPosterRating({ entry }: { entry: MediaEntry }) {
         {"★".repeat(fullStars)}
         {hasHalf ? "½" : ""}
       </span>
-      {sys === "head_heart" && (
-        <span className="lb-score-num">{score.toFixed(1)}</span>
-      )}
       {entry.isFavorite && <span className="lb-fav-star" title="Favourite">★</span>}
     </span>
   );
@@ -162,7 +165,7 @@ function ProfileEntryModal({
   return (
     <div className="modal-overlay" onClick={onClose}>
       <div
-        className="modal-content"
+        className="modal-content detail-modal-content"
         ref={dialogRef}
         role="dialog"
         aria-modal="true"
@@ -171,7 +174,10 @@ function ProfileEntryModal({
         onClick={(e) => e.stopPropagation()}
       >
         <div className="modal-header">
-          <h2 className="truncate">{entry.title}</h2>
+          <div className="flex items-center gap-2 min-w-0 flex-wrap">
+            {!isHeadHeartEntry(entry) && <CompactPosterRating entry={entry} />}
+            {entry.isFavorite && <span className="fav-btn is-fav">★ Favourite</span>}
+          </div>
           <button
             type="button"
             className="icon-close-btn"
@@ -181,66 +187,54 @@ function ProfileEntryModal({
             ✕
           </button>
         </div>
-        <div className="flex gap-4 items-start">
-          {entry.posterUrl && (
-            <img
-              src={entry.posterUrl}
-              alt={entry.title}
-              className="w-24 rounded-lg border shrink-0"
-              style={{ aspectRatio: "2 / 3", objectFit: "cover", borderColor: "var(--app-border)" }}
-            />
-          )}
-          <div className="min-w-0 flex-1 flex flex-col gap-1.5">
-            <p className="text-sm opacity-75 capitalize">
-              {friendlyType(entry.type)}
-              {entry.creator ? ` · ${entry.creator}` : ""}
-            </p>
-            <div className="text-base flex flex-wrap items-center gap-2">
-              <CompactPosterRating entry={entry} />
+        <div className="detail-body">
+          <div className="detail-head">
+            {entry.posterUrl && (
+              <img src={entry.posterUrl} alt="" className="detail-poster" referrerPolicy="no-referrer" />
+            )}
+            <div className="min-w-0 flex-1">
+              <h2 className="detail-title">{entry.title}</h2>
+              <p className="text-sm opacity-75 capitalize">
+                {friendlyType(entry.type)}
+                {entry.creator ? ` · ${entry.creator}` : ""}
+              </p>
               {relogCount > 0 && (
-                <span
-                  className="inline-flex items-center px-2 py-0.5 rounded-full text-xs"
-                  style={{
-                    background: "var(--paper-raised)",
-                    border: "1px solid var(--app-border)",
-                    color: "var(--app-muted)",
-                  }}
-                  title={`${1 + relogCount} logs (${reexperienceVerb(entry.type)} ×${relogCount})`}
-                >
+                <span className="relog-pill" title={`${1 + relogCount} logs (${reexperienceVerb(entry.type)} ×${relogCount})`}>
                   ↻ {1 + relogCount}×
                 </span>
               )}
-            </div>
-            {entry.headRating != null && entry.heartRating != null && (
-              <p className="text-xs opacity-70">
-                Head {entry.headRating}/5 · Heart {entry.heartRating}/5
+              <p className="detail-dates">
+                Logged {new Date(entry.dateWatched).toLocaleDateString(undefined, {
+                  month: "short", day: "numeric", year: "numeric",
+                })}
               </p>
-            )}
-            <p className="text-xs opacity-60">
-              Logged {new Date(entry.dateWatched).toLocaleDateString(undefined, {
-                month: "short",
-                day: "numeric",
-                year: "numeric",
-              })}
-            </p>
-            {entry.notes && (
-              <p className="entry-note mt-2">{entry.notes}</p>
-            )}
-            {(entry.catalogId || actions) && (
-              <div className="profile-entry-actions">
-                {actions}
-                {entry.catalogId && (
-                  <a
-                    href={mediaPageUrl(entry.catalogId)}
-                    className="text-sm font-medium"
-                    style={{ color: "var(--color-accent)" }}
-                  >
-                    View media page <span aria-hidden="true">→</span>
-                  </a>
-                )}
+              <div className="detail-entry-rating">
+                {isHeadHeartEntry(entry) ? (
+                  <>
+                    <HeadHeartDial head={entry.headRating} heart={entry.heartRating} size={44} />
+                    <span>Head {entry.headRating}/5 · Heart {entry.heartRating}/5</span>
+                  </>
+                ) : <CompactPosterRating entry={entry} />}
               </div>
-            )}
+            </div>
           </div>
+          {entry.notes && (
+            <p className="entry-note mt-2">{entry.notes}</p>
+          )}
+          {(entry.catalogId || actions) && (
+            <div className="profile-entry-actions">
+              {actions}
+              {entry.catalogId && (
+                <a
+                  href={mediaPageUrl(entry.catalogId)}
+                  className="text-sm font-medium"
+                  style={{ color: "var(--color-accent)" }}
+                >
+                  View media page <span aria-hidden="true">→</span>
+                </a>
+              )}
+            </div>
+          )}
         </div>
       </div>
     </div>
@@ -693,6 +687,7 @@ export default function ProfilePage({
           <ProfileEntryModal
             entry={selectedEntry}
             onClose={() => setSelectedEntry(null)}
+            actions={entryActions?.(selectedEntry)}
           />
         )}
       </div>
@@ -955,7 +950,7 @@ export default function ProfilePage({
             </p>
           ) : (
             <div className="top-movies-row">
-              {showcaseItems.map(({ entry, score }, index) => (
+              {showcaseItems.map(({ entry }, index) => (
                 <button
                   type="button"
                   className="top-movie-card lb-recent-btn"
@@ -984,9 +979,7 @@ export default function ProfilePage({
                   <p className="top-movie-title" title={entry.title}>
                     {entry.title}
                   </p>
-                  {score !== null && (
-                    <span className="top-movie-score">{score.toFixed(1)}</span>
-                  )}
+                  <CompactPosterRating entry={entry} />
                 </button>
               ))}
             </div>
