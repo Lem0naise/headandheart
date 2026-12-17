@@ -272,8 +272,8 @@ function VisibilityField({
         {value === "private"
           ? "Only you can see this list."
           : value === "friends"
-            ? "Your friends can see this list on your profile, even if your journal is private."
-            : "Anyone can see this list on your profile or via its link, even without an account."}
+            ? "Your friends can see this list via its link, even if your journal is private."
+            : "Anyone with the link can see this list, even without an account."}
         {value !== "private" && " The list includes its description and titles. Notes and ratings stay private here."}
       </p>
     </div>
@@ -331,6 +331,7 @@ export default function ListsPage({
   const [newDescription, setNewDescription] = useState("");
   const [newIsRanked, setNewIsRanked] = useState(false);
   const [newVisibility, setNewVisibility] = useState<ListVisibility>("private");
+  const [newShowUsername, setNewShowUsername] = useState(true);
   const [createError, setCreateError] = useState<string | null>(null);
   const [savingCreate, setSavingCreate] = useState(false);
 
@@ -340,6 +341,7 @@ export default function ListsPage({
   const [editDescription, setEditDescription] = useState("");
   const [editIsRanked, setEditIsRanked] = useState(false);
   const [editVisibility, setEditVisibility] = useState<ListVisibility>("private");
+  const [editShowUsername, setEditShowUsername] = useState(true);
   const [editError, setEditError] = useState<string | null>(null);
   const [savingEdit, setSavingEdit] = useState(false);
   const [confirmingDelete, setConfirmingDelete] = useState(false);
@@ -389,6 +391,7 @@ export default function ListsPage({
     setNewDescription("");
     setNewIsRanked(false);
     setNewVisibility("private");
+    setNewShowUsername(true);
     setCreateError(null);
     setCreating(true);
   };
@@ -408,12 +411,14 @@ export default function ListsPage({
         description: newDescription.trim() || undefined,
         isRanked: newIsRanked,
         visibility: newVisibility,
+        showUsername: newShowUsername,
       });
       setCreating(false);
       setNewName("");
       setNewDescription("");
       setNewIsRanked(false);
       setNewVisibility("private");
+      setNewShowUsername(true);
       onToast(`Created "${trimmed}".`);
     } catch (err) {
       console.error("Failed to create list:", err);
@@ -434,6 +439,7 @@ export default function ListsPage({
     setEditDescription(list.description ?? "");
     setEditIsRanked(list.isRanked);
     setEditVisibility(list.visibility ?? "private");
+    setEditShowUsername(list.showUsername ?? true);
     setEditError(null);
     setConfirmingDelete(false);
     setEditingList(true);
@@ -455,6 +461,7 @@ export default function ListsPage({
         description: editDescription.trim(),
         isRanked: editIsRanked,
         visibility: editVisibility,
+        showUsername: editShowUsername,
       });
       setEditingList(false);
       setConfirmingDelete(false);
@@ -765,6 +772,20 @@ export default function ListsPage({
               </label>
 
               <VisibilityField value={editVisibility} onChange={setEditVisibility} />
+
+              <div>
+                <label className="inline-flex items-center gap-2 text-sm cursor-pointer select-none w-fit">
+                  <input
+                    type="checkbox"
+                    checked={editShowUsername}
+                    onChange={(e) => setEditShowUsername(e.target.checked)}
+                  />
+                  <span>Show my username on this list</span>
+                </label>
+                <p className="margin-note mt-1">
+                  Uncheck to make this list anonymous. Anonymous lists are hidden from your profile and friend activity.
+                </p>
+              </div>
 
               {editError && <div className="error-banner">{editError}</div>}
 
@@ -1237,6 +1258,20 @@ export default function ListsPage({
             </label>
 
             <VisibilityField value={newVisibility} onChange={setNewVisibility} />
+
+            <div>
+              <label className="inline-flex items-center gap-2 text-sm cursor-pointer select-none w-fit">
+                <input
+                  type="checkbox"
+                  checked={newShowUsername}
+                  onChange={(e) => setNewShowUsername(e.target.checked)}
+                />
+                <span>Show my username on this list</span>
+              </label>
+              <p className="margin-note mt-1">
+                Uncheck to make this list anonymous. Anonymous lists are hidden from your profile and friend activity.
+              </p>
+            </div>
 
             {createError && <div className="error-banner">{createError}</div>}
 

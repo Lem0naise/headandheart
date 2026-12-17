@@ -10,7 +10,7 @@ const ratingSystemValidator = v.union(
     v.literal("none")
 );
 
-const mediaTypeValidator = v.union(
+export const mediaTypeValidator = v.union(
     v.literal("movie"),
     v.literal("book"),
     v.literal("tvshow"),
@@ -110,6 +110,7 @@ export default defineSchema({
         discoverable: v.optional(v.boolean()),
         shareTags: v.optional(v.boolean()),
         shareNotes: v.optional(v.boolean()),
+        publicReviewArchive: v.optional(v.boolean()),
         shareWishlist: v.optional(v.boolean()),
         bio: v.optional(v.string()),
         avatarStorageId: v.optional(v.id("_storage")),
@@ -164,6 +165,29 @@ export default defineSchema({
     })
         .index("by_provider", ["type", "providerId"])
         .searchIndex("by_title", { searchField: "title", filterFields: ["type"] }),
+
+    reviewPublications: defineTable({
+        userId: v.id("users"),
+        entryId: v.id("mediaEntries"),
+        showUsername: v.boolean(),
+        snapshot: v.object({
+            catalogId: v.optional(v.id("catalog")),
+            title: v.string(),
+            type: mediaTypeValidator,
+            headRating: v.optional(v.number()),
+            heartRating: v.optional(v.number()),
+            rating: v.optional(v.number()),
+            ratingSystem: v.optional(ratingSystemValidator),
+            dateWatched: v.number(),
+            creator: v.optional(v.string()),
+            notes: v.optional(v.string()),
+            notesSpoiler: v.optional(v.boolean()),
+            releaseYear: v.optional(v.number()),
+            posterUrl: v.optional(v.string()),
+        }),
+    }).index("by_entry", ["entryId"]).index("by_user", ["userId"])
+      .index("by_author", ["userId", "showUsername"])
+      .index("by_author_type", ["userId", "showUsername", "snapshot.type"]),
 
     // Media entries for finished movies, books, TV shows, video games, board games
     mediaEntries: defineTable({
@@ -301,6 +325,7 @@ export default defineSchema({
         description: v.optional(v.string()),
         isRanked: v.boolean(),
         visibility: v.optional(listVisibilityValidator),
+        showUsername: v.optional(v.boolean()),
         createdAt: v.number(),
         updatedAt: v.number(),
     })

@@ -15,6 +15,7 @@ export type AppRoute =
   | { kind: "import" }
   | { kind: "manualreview" }
   | { kind: "profile"; username: string }
+  | { kind: "review"; reviewId: string }
   | { kind: "media"; id: string }
   | { kind: "list"; listId: string }
   | { kind: "friendWishlist"; friendshipId: string }
@@ -86,6 +87,8 @@ export function parseRoutePath(pathname: string): AppRoute {
   if (trimmed === "/about") return { kind: "about" };
   if (trimmed === "/import") return { kind: "import" };
   if (trimmed === "/manualreview") return { kind: "manualreview" };
+  const review = /^\/r\/([a-zA-Z0-9_-]{1,80})$/.exec(trimmed);
+  if (review) return { kind: "review", reviewId: review[1] };
   const media = /^\/media\/([a-zA-Z0-9_-]{1,80})$/.exec(trimmed);
   if (media) return { kind: "media", id: media[1] };
   const wishlist = /^\/lists\/wishlist-([a-zA-Z0-9_-]{1,80})$/.exec(trimmed);
@@ -263,6 +266,7 @@ export function routeToPath(route: AppRoute): RoutePath {
   if (route.kind === "import") return "/import";
   if (route.kind === "manualreview") return "/manualreview";
   if (route.kind === "profile") return `/u/${encodeURIComponent(route.username)}`;
+  if (route.kind === "review") return `/r/${route.reviewId}`;
   if (route.kind === "media") return `/media/${route.id}`;
   if (route.kind === "friendWishlist") return friendWishlistUrl(route.friendshipId);
   if (route.kind === "list") return `/lists/${route.listId}`;

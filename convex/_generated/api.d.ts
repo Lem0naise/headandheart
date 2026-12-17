@@ -23,6 +23,7 @@ import type * as lookup from "../lookup.js";
 import type * as mediaEntries from "../mediaEntries.js";
 import type * as mediaImport from "../mediaImport.js";
 import type * as ratingHelpers from "../ratingHelpers.js";
+import type * as reviews from "../reviews.js";
 import type * as users from "../users.js";
 import type * as validation from "../validation.js";
 import type * as wishlist from "../wishlist.js";
@@ -49,6 +50,7 @@ declare const fullApi: ApiFromModules<{
   mediaEntries: typeof mediaEntries;
   mediaImport: typeof mediaImport;
   ratingHelpers: typeof ratingHelpers;
+  reviews: typeof reviews;
   users: typeof users;
   validation: typeof validation;
   wishlist: typeof wishlist;
