@@ -463,8 +463,6 @@ export default function FriendsPage({
         </section>
       )}
 
-      {activitySection}
-
       {/* Accepted Friends */}
       <section className="page-sheet almanac-section">
         <h2 className="stats-section-title">
@@ -516,6 +514,8 @@ export default function FriendsPage({
           </div>
         )}
       </section>
+
+      {activitySection}
     </div>
   );
 }
