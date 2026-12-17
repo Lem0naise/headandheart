@@ -5554,3 +5554,17 @@ div.home-sidebar-avatar {
     display: none;
   }
 }
+
+/* Friend ratings drill-in inside the entry dialog. */
+.friend-ratings-link { color: var(--color-primary); text-decoration: underline; text-underline-offset: 3px; cursor: pointer; text-align: left; min-height: 44px; }
+.friend-ratings-eyebrow { color: var(--color-primary); font-size: .82rem; margin: 0 0 .35rem; }
+.friend-ratings-title { display: flex; align-items: center; gap: 1rem; margin: 1.25rem 0; padding-bottom: 1.25rem; border-bottom: 1px solid var(--app-rule); }
+.friend-ratings-title h3 { font-size: 1.4rem; line-height: 1.2; }
+.friend-ratings-title p, .friend-ratings-privacy { color: var(--app-muted); font-size: .88rem; }
+.friend-rating-row { display: flex; align-items: center; gap: .75rem; padding: .85rem 0; border-bottom: 1px solid var(--app-rule); }
+.friend-rating-person { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.friend-rating-person a, .friend-rating-person strong { display: block; font-size: 1.15rem; }
+.friend-rating-person a { color: var(--color-primary); }
+.friend-rating-person span { display: block; color: var(--app-muted); font-size: .82rem; }
+.friend-rating-score { white-space: nowrap; font-size: 1.1rem; }
+.friend-ratings-privacy { margin: 1.25rem 0 0; }

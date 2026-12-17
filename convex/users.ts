@@ -668,6 +668,49 @@ export const getFriendActivity = query({
   },
 });
 
+/** Ratings of a work from accepted friends whose journals are currently visible.
+ * Explicit projection keeps private notes, tags and owner/entry IDs off the wire.
+ */
+export const getFriendsWhoRated = query({
+  args: { catalogId: v.optional(v.id("catalog")), title: v.string(), type: v.union(v.literal("movie"), v.literal("book"), v.literal("tvshow"), v.literal("videogame"), v.literal("boardgame")) },
+  handler: async (ctx, args) => {
+    const userId = await getAuthUserId(ctx);
+    if (!userId) return [];
+    const normalizeTitle = (title: string) => title.trim().normalize("NFKC").toLowerCase().replace(/\s+/g, " ");
+    const title = normalizeTitle(args.title);
+    if (!title || title.length > 500) return [];
+    const [outgoing, incoming] = await getFriendshipRows(ctx, userId);
+    const friendIds = [...new Set([
+      ...outgoing.filter((row) => row.status === "accepted").map((row) => row.addresseeId),
+      ...incoming.filter((row) => row.status === "accepted").map((row) => row.requesterId),
+    ])];
+    const results = await Promise.all(friendIds.map(async (friendId) => {
+      const settings = await ctx.db.query("userSettings")
+        .withIndex("by_user", (q) => q.eq("userId", friendId)).first();
+      if ((settings?.profilePrivacy ?? "friends") === "private") return null;
+      // Read only this friend's media type, using the existing compound index.
+      // Do not cap: a cap could silently report that an older matching rating is absent.
+      const entries = await ctx.db.query("mediaEntries")
+        .withIndex("by_user_and_type", (q) => q.eq("userId", friendId).eq("type", args.type)).collect();
+      const exact = args.catalogId ? entries.filter((entry) => entry.catalogId === args.catalogId) : [];
+      const matching = exact.length ? exact : entries.filter((entry) =>
+        !entry.catalogId && normalizeTitle(entry.title) === title);
+      const rated = matching.map(normalizeMediaEntryRating)
+        .filter((entry) => scoreOnFive(entry) !== null)
+        .sort((a, b) => b.dateWatched - a.dateWatched || b._creationTime - a._creationTime)[0];
+      if (!rated) return null;
+      const summary = await buildUserSummary(ctx, friendId, settings);
+      return {
+        displayName: summary.displayName, username: summary.username, avatarUrl: summary.avatarUrl,
+        headRating: rated.headRating, heartRating: rated.heartRating,
+        rating: rated.rating, ratingSystem: rated.ratingSystem, score: scoreOnFive(rated)!,
+      };
+    }));
+    return results.filter((row) => row !== null)
+      .sort((a, b) => a.displayName.localeCompare(b.displayName) || (a.username ?? "").localeCompare(b.username ?? ""));
+  },
+});
+
 /** Cheap friend count for the signed-in user (used by the Profile header). */
 export const getMyFriendCount = query({
   args: {},

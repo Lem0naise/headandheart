@@ -268,3 +268,49 @@ void test("friend activity caps the merged categories at eight with deterministi
   assert.deepEqual(activity.map((e) => e.date), Array(8).fill(1000));
   assert.deepEqual(activity, await viewer.query(api.users.getFriendActivity, {}));
 });
+
+void test("friends who rated deduplicates visible accepted friends and excludes private notes", async () => {
+  const { t, ids, viewer } = await setup();
+  await t.run(async (ctx) => {
+    for (const userId of [ids.friend, ids.privateFriend, ids.pending]) {
+      await ctx.db.insert("mediaEntries", {
+        userId, title: "Shared Film", type: "movie", dateWatched: 100,
+        headRating: 2, heartRating: 5, notes: "Never expose this", ratingSystem: "head_heart",
+      });
+    }
+    await ctx.db.insert("mediaEntries", {
+      userId: ids.friend, title: "  SHARED   FILM  ", type: "movie", dateWatched: 200,
+      rating: 4.5, ratingSystem: "stars_5",
+    });
+  });
+  const args = { title: "Shared Film", type: "movie" as const };
+  assert.deepEqual(await t.query(api.users.getFriendsWhoRated, args), []);
+  const rows = await viewer.query(api.users.getFriendsWhoRated, args);
+  assert.equal(rows.length, 1);
+  assert.equal(rows[0].displayName, "Kai");
+  assert.equal(rows[0].score, 4.5);
+  assert.equal("notes" in rows[0], false);
+  assert.equal("userId" in rows[0], false);
+  assert.equal("_id" in rows[0], false);
+  await t.run(async (ctx) => {
+    const settings = await ctx.db.query("userSettings").withIndex("by_user", q => q.eq("userId", ids.friend)).first();
+    await ctx.db.patch("userSettings", settings!._id, { profilePrivacy: "private" });
+  });
+  assert.deepEqual(await viewer.query(api.users.getFriendsWhoRated, args), []);
+});
+
+void test("friend title ratings prefer catalogue identity and never conflate linked remakes", async () => {
+  const { t, ids, viewer } = await setup();
+  const catalogId = await t.run(async ctx => {
+    const original = await ctx.db.insert("catalog", { title: "Same Title", type: "movie", providerId: "one", fetchedAt: 1 });
+    const remake = await ctx.db.insert("catalog", { title: "Same Title", type: "movie", providerId: "two", fetchedAt: 1 });
+    await ctx.db.insert("mediaEntries", { userId: ids.friend, title: "Same Title", type: "movie", catalogId: original, dateWatched: 1, rating: 2, ratingSystem: "stars_5" });
+    await ctx.db.insert("mediaEntries", { userId: ids.friend, title: "Same Title", type: "movie", catalogId: remake, dateWatched: 2, rating: 5, ratingSystem: "stars_5" });
+    return original;
+  });
+  const matches = await viewer.query(api.users.getFriendsWhoRated, { catalogId, title: "Same Title", type: "movie" });
+  assert.equal(matches.length, 1);
+  assert.equal(matches[0].score, 2);
+  assert.deepEqual(await viewer.query(api.users.getFriendsWhoRated, { title: "Same Title", type: "movie" }), []);
+  assert.deepEqual(await viewer.query(api.users.getFriendsWhoRated, { catalogId, title: "Same Title", type: "book" }), []);
+});

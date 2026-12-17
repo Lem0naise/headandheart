@@ -4037,6 +4037,14 @@ function MediaDetailModal({
     !readOnly ? { itemId: item._id } : "skip"
   );
 
+  const friendsWhoRated = useQuery(api.users.getFriendsWhoRated,
+    !readOnly ? { title: item.title, type: item.type, catalogId: item.catalogId } : "skip");
+  const [showFriendRatings, setShowFriendRatings] = useState(false);
+  const friendRatingsBackRef = useRef<HTMLButtonElement>(null);
+  const friendRatingsTriggerRef = useRef<HTMLButtonElement>(null);
+  useEffect(() => {
+    if (showFriendRatings) friendRatingsBackRef.current?.focus();
+  }, [showFriendRatings]);
   const [busy, setBusy] = useState(false);
   const [closing, setClosing] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState(false);
@@ -4214,6 +4222,39 @@ function MediaDetailModal({
       }}
     >
       <div className="modal-content detail-modal-content" onClick={(e) => e.stopPropagation()}>
+        {showFriendRatings ? (
+          <section className="friend-ratings-view" aria-label={`Friends who rated ${item.title}`}>
+            <div className="modal-header">
+              <button ref={friendRatingsBackRef} type="button" className="btn btn-ghost btn-sm" onClick={() => {
+                setShowFriendRatings(false);
+                requestAnimationFrame(() => friendRatingsTriggerRef.current?.focus());
+              }}>← Back to entry</button>
+              <button type="button" className="icon-close-btn" aria-label="Close" onClick={requestClose}>{Icons.close}</button>
+            </div>
+            <p className="friend-ratings-eyebrow">A shared experience</p>
+            <h2 id="media-detail-title" className="detail-title">Friends who rated it</h2>
+            <div className="friend-ratings-title">
+              {item.posterUrl && <img src={item.posterUrl} alt="" className="detail-poster" referrerPolicy="no-referrer" />}
+              <div><h3>{item.title}</h3><p>{friendsWhoRated?.length ?? 0} {(friendsWhoRated?.length ?? 0) === 1 ? "friend has" : "friends have"} rated this title</p></div>
+            </div>
+            <div className="friend-ratings-list" aria-live="polite">
+              {friendsWhoRated?.length === 0 && <p className="margin-note">No friend ratings are available right now.</p>}
+              {friendsWhoRated?.map((friend, index) => (
+                <div className="friend-rating-row" key={friend.username ?? index}>
+                  <SidebarAvatar name={friend.displayName} avatarUrl={friend.avatarUrl} />
+                  <div className="friend-rating-person">
+                    {friend.username ? <a href={`/u/${encodeURIComponent(friend.username)}`}>{friend.displayName} ↗</a> : <strong>{friend.displayName}</strong>}
+                    {friend.username && <span>@{friend.username}</span>}
+                  </div>
+                  {friend.headRating != null && friend.heartRating != null ? (
+                    <HeadHeartDial head={friend.headRating} heart={friend.heartRating} size={52} />
+                  ) : <span className="friend-rating-score">{friend.ratingSystem === "thumbs" ? (friend.rating === 1 ? "Liked" : "Disliked") : `${friend.score.toFixed(1)} / 5`}</span>}
+                </div>
+              ))}
+            </div>
+            <p className="friend-ratings-privacy">Only ratings your friends share with you appear here.</p>
+          </section>
+        ) : (<>
         <div className="modal-header">
           <div className="flex items-center gap-2 min-w-0 flex-wrap">
             {entry && !isHeadHeartEntry(entry) && <RatingBadge entry={entry} size={34} />}
@@ -4296,9 +4337,11 @@ function MediaDetailModal({
               {entry && (
                 <div className="detail-entry-rating">
                   <RatingBadge entry={entry} size={44} />
-                  {isHeadHeartEntry(entry) && (
-                    <span>Head {entry.headRating}/5 · Heart {entry.heartRating}/5</span>
-                  )}
+                  {!readOnly && (friendsWhoRated === undefined ? <span role="status">Loading friend ratings…</span> : friendsWhoRated.length > 0 ? (
+                    <button ref={friendRatingsTriggerRef} type="button" className="friend-ratings-link" onClick={() => setShowFriendRatings(true)}>
+                      {friendsWhoRated.length} {friendsWhoRated.length === 1 ? "friend has" : "friends have"} rated this →
+                    </button>
+                  ) : <span>0 friends have rated this</span>)}
                 </div>
               )}
             </div>
@@ -4578,6 +4621,7 @@ function MediaDetailModal({
             </button>
           </div>
         </div>
+        </>)}
       </div>
     </dialog>
   );
