@@ -194,6 +194,9 @@ export const importMediaRows = mutation({
         .withIndex("by_user", (q) => q.eq("userId", userId))
         .collect();
       for (const item of existingListItems) await ctx.db.delete("listItems", item._id);
+      const publications = await ctx.db.query("reviewPublications")
+        .withIndex("by_user", q => q.eq("userId", userId)).collect();
+      for (const review of publications) await ctx.db.delete("reviewPublications", review._id);
       for (const item of existingLibrary) await ctx.db.delete("mediaEntries", item._id);
       for (const item of existingWishlist) await ctx.db.delete("wishlistItems", item._id);
       for (const item of existingCurrently) await ctx.db.delete("currentlyItems", item._id);

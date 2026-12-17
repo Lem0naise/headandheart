@@ -20,6 +20,7 @@ export interface ListStructureItem {
 
 export interface ListStructure {
   visibility?: HydratedList["visibility"];
+  showUsername?: HydratedList["showUsername"];
   _id: HydratedList["_id"];
   name: string;
   description?: string;
@@ -140,6 +141,7 @@ export function hydrateListsFromWorkspace(
       description: list.description,
       isRanked: list.isRanked,
       visibility: list.visibility ?? "private",
+      showUsername: list.showUsername ?? true,
       createdAt: list.createdAt,
       updatedAt: list.updatedAt,
       items,

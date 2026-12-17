@@ -1,4 +1,6 @@
 /* eslint-disable @typescript-eslint/no-floating-promises */
+import "./reviewPages.test.mjs";
+import "./reviews.test";
 import "./accountSafety.test";
 import "./catalog.test";
 import "./saveRecommendation.test";

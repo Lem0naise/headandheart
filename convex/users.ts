@@ -771,6 +771,7 @@ export const getFriendActivity = query({
             .withIndex("by_user_visibility_created", (q) =>
               q.eq("userId", friendId).eq("visibility", "public")
             )
+            .filter((q) => q.neq(q.field("showUsername"), false))
             .order("desc")
             .take(2),
         ]);

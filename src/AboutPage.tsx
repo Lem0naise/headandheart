@@ -34,7 +34,7 @@ const FAQS = [
   },
   {
     q: "Is my journal public or private?",
-    a: "Your choice, keep your journal private, share with friends, or publish a shareable /u/username profile. Personal notes stay private unless you opt in.",
+    a: "Choose a private, friends-only or public profile. You can publish individual reviews and public lists with or without your username, even with a private profile. Published reviews may appear in search results. Changing profile privacy does not remove them.",
   },
 ];
 

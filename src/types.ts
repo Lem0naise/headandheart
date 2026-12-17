@@ -4,7 +4,7 @@ export type MediaType = "movie" | "book" | "tvshow" | "videogame" | "boardgame";
 
 export type MediaTypeFilter = "all" | MediaType;
 
-export type RoutePath = "/" | "/about" | "/import" | "/manualreview" | `/u/${string}` | `/compare/${string}` | `/lists/${string}` | `/media/${string}`;
+export type RoutePath = "/" | "/about" | "/import" | "/manualreview" | `/u/${string}` | `/compare/${string}` | `/lists/${string}` | `/media/${string}` | `/r/${string}`;
 
 export type RatingSystem = "head_heart" | "stars_5" | "thumbs" | "none";
 
@@ -280,6 +280,7 @@ export type ListVisibility = "private" | "friends" | "public";
 
 export interface HydratedList {
   visibility?: ListVisibility;
+  showUsername?: boolean;
   _id: Id<"lists">;
   name: string;
   description?: string;

@@ -197,6 +197,7 @@ export const getLists = query({
         description: list.description,
         isRanked: list.isRanked,
         visibility: list.visibility ?? "private",
+        showUsername: list.showUsername ?? true,
         createdAt: list.createdAt,
         updatedAt: list.updatedAt,
         items,
@@ -224,6 +225,7 @@ export const getListsStructure = query({
       description: list.description,
       isRanked: list.isRanked,
       visibility: list.visibility ?? "private",
+      showUsername: list.showUsername ?? true,
       createdAt: list.createdAt,
       updatedAt: list.updatedAt,
       items: (itemsByList.get(list._id) ?? []).map((li) => ({
@@ -275,6 +277,7 @@ export const createList = mutation({
     description: v.optional(v.string()),
     isRanked: v.boolean(),
     visibility: v.optional(listVisibilityValidator),
+    showUsername: v.optional(v.boolean()),
   },
   handler: async (ctx, args) => {
     const userId = await getAuthUserId(ctx);
@@ -290,6 +293,7 @@ export const createList = mutation({
       description: args.description?.trim() || undefined,
       isRanked: args.isRanked,
       visibility: args.visibility ?? "private",
+      showUsername: args.showUsername ?? true,
       createdAt: now,
       updatedAt: now,
     });
@@ -303,6 +307,7 @@ export const updateList = mutation({
     description: v.optional(v.string()),
     isRanked: v.optional(v.boolean()),
     visibility: v.optional(listVisibilityValidator),
+    showUsername: v.optional(v.boolean()),
   },
   handler: async (ctx, args) => {
     const userId = await getAuthUserId(ctx);
@@ -326,6 +331,9 @@ export const updateList = mutation({
     }
     if (args.visibility !== undefined) {
       patch.visibility = args.visibility;
+    }
+    if (args.showUsername !== undefined) {
+      patch.showUsername = args.showUsername;
     }
     await ctx.db.patch("lists", args.id, patch);
   },
@@ -633,7 +641,7 @@ export const getProfileLists = query({
       .collect();
 
     return lists
-      .filter((list) => canViewList(list.visibility, isOwner, isFriend))
+      .filter((list) => list.showUsername !== false && canViewList(list.visibility, isOwner, isFriend))
       .sort((a, b) => b.updatedAt - a.updatedAt)
       .map((list) => ({
         _id: list._id,
@@ -667,15 +675,18 @@ export const getSharedList = query({
     );
     if (!canViewList(list.visibility, isOwner, isFriend)) return null;
 
+    const showUsername = list.showUsername !== false;
     const [rows, settings] = await Promise.all([
       ctx.db
         .query("listItems")
         .withIndex("by_list", (q) => q.eq("listId", normalizedId))
         .collect(),
-      ctx.db
-        .query("userSettings")
-        .withIndex("by_user", (q) => q.eq("userId", list.userId))
-        .first(),
+      showUsername
+        ? ctx.db
+            .query("userSettings")
+            .withIndex("by_user", (q) => q.eq("userId", list.userId))
+            .first()
+        : Promise.resolve(null),
     ]);
 
     const ordered = rows
@@ -702,7 +713,7 @@ export const getSharedList = query({
       description: list.description,
       isRanked: list.isRanked,
       visibility: list.visibility ?? "private",
-      username: settings?.username,
+      username: showUsername ? settings?.username : undefined,
       items,
     };
   },

@@ -1,3 +1,4 @@
+import { removePublication } from "./reviews";
 import { v } from "convex/values";
 import { query, mutation, internalMutation } from "./_generated/server";
 import type { Id } from "./_generated/dataModel";
@@ -465,6 +466,7 @@ export const deleteMediaEntry = mutation({
         }
 
         await removeListItemsForItem(ctx, userId, args.id);
+        await removePublication(ctx, args.id);
         await ctx.db.delete("mediaEntries", args.id);
     },
 });
@@ -533,6 +535,7 @@ export const moveItemStatus = mutation({
             preservedReleaseYear = existing.releaseYear;
             preservedCatalogId = existing.type === args.type ? existing.catalogId : undefined;
             oldItemId = args.libraryId;
+            await removePublication(ctx, args.libraryId);
             await ctx.db.delete("mediaEntries", args.libraryId);
         } else if (args.fromStatus === "currently") {
             if (!args.currentlyId) throw new Error("Missing currentlyId");

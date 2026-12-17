@@ -2223,6 +2223,9 @@ export default function App() {
       const handle = route.username.toLowerCase();
       title = `@${handle} — Head & Heart`;
       canonicalPath = `/u/${encodeURIComponent(handle)}`;
+    } else if (route.kind === "review") {
+      title = "Review — Head & Heart";
+      canonicalPath = `/r/${route.reviewId}`;
     } else if (route.kind === "media") {
       title = "Media — Head & Heart";
       canonicalPath = `/media/${route.id}`;
@@ -2237,7 +2240,7 @@ export default function App() {
       title = `Taste match with @${handle} — Head & Heart`;
       canonicalPath = `/compare/${encodeURIComponent(handle)}`;
     }
-    document.title = title;
+    if (route.kind !== "review") document.title = title;
 
     let canonical = document.querySelector<HTMLLinkElement>('link[rel="canonical"]');
     if (!canonical) {
@@ -2629,6 +2632,8 @@ export default function App() {
           <ViewErrorBoundary>
             <UserListRoute listId={route.listId} workspace={liveWorkspace} onToast={setToast} onOpenLists={() => openHomeView("lists")} />
           </ViewErrorBoundary>
+        ) : route.kind === "review" ? (
+          <ViewErrorBoundary><PublicReviewPage key={route.reviewId} reviewId={route.reviewId} /></ViewErrorBoundary>
         ) : route.kind === "media" ? (
           <ViewErrorBoundary>
             <MediaPage
@@ -4660,6 +4665,105 @@ const MediaCard = memo(function MediaCard({
 });
 
 /** Detail modal opened when clicking a card — preserves list scroll position on close. */
+function ReviewPublisher({ entry }: { entry: MediaEntry }) {
+  const entryId = entry._id;
+  const { data: review, error } = useOptionalQuery(api.reviews.getMyReview, { entryId });
+  const publish = useMutation(api.reviews.publish);
+  const unpublish = useMutation(api.reviews.unpublish);
+  const setAttribution = useMutation(api.reviews.setAttribution);
+  const [named, setNamed] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [message, setMessage] = useState("");
+  const canPublish = Boolean(entry.notes?.trim() || entry.rating != null || isHeadHeartEntry(entry));
+  if (error) return <p role="status">Publishing is unavailable right now.</p>;
+  if (review === undefined || (!canPublish && !review)) return null;
+  const showUsername = review?.showUsername ?? named;
+  const url = review ? new URL(`/r/${review.reviewId}`, window.location.origin).href : "";
+  async function run(action: () => Promise<unknown>, success: string) {
+    setBusy(true);
+    setMessage("");
+    try {
+      await action();
+      setMessage(success);
+    } catch {
+      setMessage("Couldn’t complete that action. Please try again.");
+    } finally {
+      setBusy(false);
+    }
+  }
+  return (
+    <details className="review-publisher">
+      <summary>{review ? "Published review" : "Publish review"}</summary>
+      <p>Anyone can read and search for this page, even if your profile is private. It includes the title, cover, creator, year, date logged, rating and main notes.</p>
+      <p>Later journal edits stay off this page until you update it. Other sites may keep previews after you unpublish.</p>
+      <label>
+        <input type="checkbox" disabled={busy} checked={showUsername} onChange={event => {
+          const checked = event.target.checked;
+          if (review) void run(() => setAttribution({ entryId, showUsername: checked }), "Byline updated.");
+          else setNamed(checked);
+        }} /> Show my username and profile link
+      </label>
+      <label>
+        <input type="checkbox" role="switch" checked={Boolean(review)} disabled={busy}
+          onChange={() => {
+            if (review) {
+              if (window.confirm("Unpublish this review? Its current link will stop working.")) {
+                void run(() => unpublish({ entryId }), "Review unpublished.");
+              }
+            } else void run(() => publish({ entryId, showUsername }), "Review published.");
+          }} /> Publish review
+      </label>
+      {review && <>
+        <a className="review-link" href={url} target="_blank" rel="noopener noreferrer">{url}</a>
+        <div className="flex flex-wrap gap-2">
+          <button type="button" className="btn btn-primary btn-sm" disabled={busy}
+            onClick={() => void run(() => navigator.clipboard.writeText(url), "Link copied.")}>Copy link</button>
+          {canPublish && <button type="button" className="btn btn-ghost btn-sm" disabled={busy}
+            onClick={() => void run(() => publish({ entryId, showUsername }), "Published review updated.")}>Update from entry</button>}
+        </div>
+      </>}
+      <span role="status">{message}</span>
+    </details>
+  );
+}
+
+function PublicReviewPage({ reviewId }: { reviewId: string }) {
+  const review = useQuery(api.reviews.getPublicReview, { reviewId });
+  useEffect(() => {
+    document.title = review ? `${review.title} — Review${review.username ? " by @" + review.username : ""} — Head & Heart` : "Review — Head & Heart";
+  }, [review]);
+  if (review === undefined) return <p className="collection-content" role="status">Loading review…</p>;
+  if (!review) return <section className="collection-content page-sheet empty-state">
+    <h1 className="text-3xl">Review unavailable</h1>
+    <p>This link may have been removed.</p><a className="btn btn-ghost" href="/">Go to Head &amp; Heart</a>
+  </section>;
+  const media = MEDIA_TYPE_MAP.get(review.type);
+  return (
+    <article className={`collection-content page-sheet review-sheet type-${review.type}`}>
+      <div className="review-byline">
+        {review.username && <a className="see-all-activity-btn" href={`/u/${encodeURIComponent(review.username)}`}>@{review.username}</a>}
+        <span>{media?.label} review · {formatShortDate(review.dateWatched)}</span>
+      </div>
+      <div className="review-work">
+        {review.posterUrl && <img alt="" src={review.posterUrl} referrerPolicy="no-referrer" />}
+        <div className="min-w-0">
+          <h1>{review.title}</h1>
+          <p>{[review.creator, review.releaseYear].filter(Boolean).join(" · ")}</p>
+          <div className="review-score">
+            <RatingBadge entry={review} size={62} />
+            {isHeadHeartEntry(review) && <span>Head {review.headRating} / 5<br />Heart {review.heartRating} / 5</span>}
+          </div>
+        </div>
+      </div>
+      {review.notes && <SpoilerNote text={review.notes} spoiler={review.notesSpoiler} className="review-body" />}
+      <footer>
+        {review.catalogId && <a href={mediaPageUrl(review.catalogId)}>View title →</a>}
+        <a href="/">Head &amp; Heart</a>
+      </footer>
+    </article>
+  );
+}
+
 function MediaDetailModal({
   item,
   readOnly,
@@ -5095,6 +5199,8 @@ function MediaDetailModal({
           ) : (
             !dnf?.reason && <p className="text-xs opacity-45 mt-3 mb-0">No notes yet.</p>
           )}
+
+          {entry && !readOnly && <ReviewPublisher key={`publish-${entry._id}`} entry={entry} />}
 
           {item.tags && item.tags.length > 0 && (
             <div className="entry-tags mt-3">
@@ -8812,7 +8918,7 @@ function ImportModal({
                     {importMode === "update" &&
                       `${newRows.length} new will be added and ${existingMatchCount} matching item${existingMatchCount === 1 ? "" : "s"} will be updated with missing ratings, notes, creators, or release years.`}
                     {importMode === "replace" &&
-                      "This will erase Done, In Progress, and Wishlist before importing."}
+                      "This will erase your journal and unpublish all review links before importing."}
                   </p>
 
                   {importMode === "replace" && (

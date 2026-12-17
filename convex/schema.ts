@@ -165,6 +165,27 @@ export default defineSchema({
         .index("by_provider", ["type", "providerId"])
         .searchIndex("by_title", { searchField: "title", filterFields: ["type"] }),
 
+    reviewPublications: defineTable({
+        userId: v.id("users"),
+        entryId: v.id("mediaEntries"),
+        showUsername: v.boolean(),
+        snapshot: v.object({
+            catalogId: v.optional(v.id("catalog")),
+            title: v.string(),
+            type: mediaTypeValidator,
+            headRating: v.optional(v.number()),
+            heartRating: v.optional(v.number()),
+            rating: v.optional(v.number()),
+            ratingSystem: v.optional(ratingSystemValidator),
+            dateWatched: v.number(),
+            creator: v.optional(v.string()),
+            notes: v.optional(v.string()),
+            notesSpoiler: v.optional(v.boolean()),
+            releaseYear: v.optional(v.number()),
+            posterUrl: v.optional(v.string()),
+        }),
+    }).index("by_entry", ["entryId"]).index("by_user", ["userId"]),
+
     // Media entries for finished movies, books, TV shows, video games, board games
     mediaEntries: defineTable({
         catalogId: v.optional(v.id("catalog")),
@@ -301,6 +322,7 @@ export default defineSchema({
         description: v.optional(v.string()),
         isRanked: v.boolean(),
         visibility: v.optional(listVisibilityValidator),
+        showUsername: v.optional(v.boolean()),
         createdAt: v.number(),
         updatedAt: v.number(),
     })

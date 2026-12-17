@@ -9,6 +9,7 @@ async function setup() {
   const t = convexTest(schema, {
     "./_generated/api.js": () => import("../../convex/_generated/api"),
     "./lists.ts": () => import("../../convex/lists"),
+    "./users.ts": () => import("../../convex/users"),
   });
   const ids = await t.run(async (ctx) => {
     const owner = await ctx.db.insert("users", {});
@@ -98,4 +99,60 @@ void test("shared rankings include only the owner's display metadata across all 
     _id: listId, name: "Ranked", username: "alex", visibility: "public", isRanked: true,
     items: ["D", "C", "B", "A"].map((title, i) => ({ title, type: "book", membershipId: result.items[i].membershipId })),
   });
+});
+
+void test("anonymous lists hide attribution, profiles and friend activity while legacy lists stay attributed", async () => {
+  const { t, ids, owner, visitor } = await setup();
+  await t.run(ctx => ctx.db.insert("friendships", {
+    requesterId: ids.owner, addresseeId: ids.visitor, status: "accepted", createdAt: 1,
+  }));
+  const legacyId = await t.run(ctx => ctx.db.insert("lists", {
+    userId: ids.owner, name: "Legacy", isRanked: false, visibility: "public",
+    createdAt: 1, updatedAt: 1,
+  }));
+  const defaultId = await owner.mutation(api.lists.createList, {
+    name: "Default", visibility: "public", isRanked: false,
+  });
+  const anonymousId = await owner.mutation(api.lists.createList, {
+    name: "Anonymous", visibility: "public", isRanked: false, showUsername: false,
+  });
+
+  await t.run(async (ctx) => {
+    await ctx.db.patch("lists", legacyId, { createdAt: 100 });
+    await ctx.db.patch("lists", defaultId, { createdAt: 200 });
+    await ctx.db.patch("lists", anonymousId, { createdAt: 300 });
+  });
+
+  const ownLists = await owner.query(api.lists.getLists, {});
+  const ownByName = new Map(ownLists.map(list => [list.name, list]));
+  assert.equal(ownByName.get("Legacy")?.showUsername, true);
+  assert.equal(ownByName.get("Default")?.showUsername, true);
+  assert.equal(ownByName.get("Anonymous")?.showUsername, false);
+
+  const profileIds = async (viewer: typeof visitor) =>
+    (await viewer.query(api.lists.getProfileLists, { username: "alex" }))
+      .map(list => list._id).sort();
+  const visibleIds = [legacyId, defaultId].sort();
+  assert.deepEqual(await profileIds(owner), visibleIds);
+  assert.deepEqual(await profileIds(visitor), visibleIds);
+
+  const shared = await visitor.query(api.lists.getSharedList, { listId: anonymousId });
+  assert.ok(shared);
+  assert.equal(shared.username, undefined);
+  const attributed = await visitor.query(api.lists.getSharedList, { listId: legacyId });
+  assert.equal(attributed?.username, "alex");
+
+  const listTitles = async () => (await visitor.query(api.users.getFriendActivity, {}))
+    .filter(event => event.kind === "list").map(event => event.title).sort();
+  assert.deepEqual(await listTitles(), ["Default", "Legacy"]);
+
+  await owner.mutation(api.lists.updateList, { id: anonymousId, showUsername: true });
+  assert.deepEqual(await profileIds(visitor), [legacyId, defaultId, anonymousId].sort());
+  assert.equal((await visitor.query(api.lists.getSharedList, { listId: anonymousId }))?.username, "alex");
+  assert.deepEqual(await listTitles(), ["Anonymous", "Default"]);
+
+  await owner.mutation(api.lists.updateList, { id: defaultId, showUsername: false });
+  assert.deepEqual(await profileIds(owner), [legacyId, anonymousId].sort());
+  assert.equal((await visitor.query(api.lists.getSharedList, { listId: defaultId }))?.username, undefined);
+  assert.deepEqual(await listTitles(), ["Anonymous", "Legacy"]);
 });
