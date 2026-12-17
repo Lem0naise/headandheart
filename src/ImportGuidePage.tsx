@@ -1,114 +1,13 @@
+import { IMPORT_SOURCES } from "./importSources";
 import type { RoutePath } from "./types";
 
 interface ImportGuidePageProps {
   isAuthenticated: boolean;
   onNavigate: (path: RoutePath, hash?: string) => void;
-  onStartImport: () => void;
+  onStartImport: (sourceId?: string) => void;
   theme: "light" | "dark";
   onThemeToggle: () => void;
 }
-
-interface SourceGuide {
-  id: string;
-  name: string;
-  format: string;
-  mediaLabel: string;
-  exportUrl?: string;
-  exportLabel?: string;
-  steps: string[];
-  imports: string;
-}
-
-const SOURCE_GUIDES: SourceGuide[] = [
-  {
-    id: "letterboxd",
-    name: "Letterboxd",
-    format: ".zip or .csv",
-    mediaLabel: "Movies",
-    exportUrl: "https://letterboxd.com/settings/data/",
-    exportLabel: "Open Letterboxd export →",
-    steps: [
-      "Sign in and open Settings → Data (or use the direct link).",
-      "Click Export Your Data to download your Letterboxd .zip archive.",
-      "Drop the entire .zip straight into Head & Heart — no unzipping needed (or upload any individual CSV like diary.csv, ratings.csv, reviews.csv, watched.csv, or watchlist.csv).",
-    ],
-    imports:
-      "Watched films, half-star ratings, written reviews/notes, tags, watchlist, and diary rewatch history.",
-  },
-  {
-    id: "goodreads",
-    name: "Goodreads",
-    format: ".csv",
-    mediaLabel: "Books",
-    exportUrl: "https://www.goodreads.com/review/import",
-    exportLabel: "Open Goodreads export →",
-    steps: [
-      "Open Goodreads Import / Export using the direct link.",
-      "Click Export Library at the top of the page and wait a few seconds for the download link to appear.",
-      "Download the CSV and drop it into Head & Heart.",
-    ],
-    imports:
-      "Read, currently-reading, and to-read shelves, star ratings, reviews & private notes, authors, page counts, and dates.",
-  },
-  {
-    id: "storygraph",
-    name: "The StoryGraph",
-    format: ".csv",
-    mediaLabel: "Books",
-    exportUrl: "https://app.thestorygraph.com/user-export",
-    exportLabel: "Open StoryGraph export →",
-    steps: [
-      "Go to Manage Account → Export (or use the direct link).",
-      "Generate your StoryGraph library export CSV and download it.",
-      "Upload the CSV to Head & Heart.",
-    ],
-    imports:
-      "Read, currently reading, to-read, and Did Not Finish (DNF) books, half-star ratings (quarter-stars round to the nearest half-star), reviews, tags, moods & pace notes, and read dates.",
-  },
-  {
-    id: "imdb",
-    name: "IMDb",
-    format: ".csv",
-    mediaLabel: "Movies · TV · Games",
-    exportUrl: "https://www.imdb.com/exports/",
-    exportLabel: "Open IMDb exports →",
-    steps: [
-      "Open IMDb Exports (or open Your Ratings / Watchlist and click Export in the menu).",
-      "Download the Ratings or Watchlist CSV once it finishes generating.",
-      "Drop the CSV into Head & Heart — you can import Ratings and Watchlist one after another.",
-    ],
-    imports:
-      "Movies, TV shows, and video games, directors, watchlist entries, notes, and 1–10 scores converted automatically to half-stars (0.5–5.0).",
-  },
-  {
-    id: "bgg",
-    name: "BoardGameGeek",
-    format: ".csv",
-    mediaLabel: "Board Games",
-    exportUrl: "https://boardgamegeek.com/",
-    exportLabel: "Open BoardGameGeek →",
-    steps: [
-      "Sign in on BoardGameGeek and open your Collection page.",
-      "Click the Download / menu button and select Download all items (.csv).",
-      "Drop the downloaded collection CSV into Head & Heart.",
-    ],
-    imports:
-      "Played and rated games into Done, want-to-play / wishlist / owned-unplayed items into Wishlist, comments, and 1–10 ratings converted to half-stars.",
-  },
-  {
-    id: "generic",
-    name: "Generic CSV & Head & Heart Backup",
-    format: ".csv",
-    mediaLabel: "All media types",
-    steps: [
-      "Export any spreadsheet (Notion, Google Sheets, Excel) as a CSV with at least a Title (or Name) column, or pick a previous Head & Heart CSV backup.",
-      "Drop the file into Import Journal — Head & Heart auto-detects Type, Status, Creator/Author/Director, Rating, Notes, and Date columns.",
-      "Pick a default media type and status if your spreadsheet doesn't have those columns, choose how to handle duplicates, and click Import.",
-    ],
-    imports:
-      "Any mix of movies, books, TV shows, video games, and board games, with automatic duplicate skipping/updating and optional cover art & creator backfill.",
-  },
-];
 
 const IMPORT_FAQS = [
   {
@@ -125,7 +24,7 @@ const IMPORT_FAQS = [
   },
   {
     q: "Will my imported movies and books have cover art?",
-    a: "Yes. Right after importing, Head & Heart offers a one-click cover and creator backfill powered by TMDB, OpenLibrary, and Wikipedia.",
+    a: "Yes. Head & Heart matches titles already in the app first, then automatically fetches missing covers, creators, and ratings in the background — you can close the import screen and keep journaling while it finishes.",
   },
 ];
 
@@ -159,28 +58,60 @@ export default function ImportGuidePage({
         </p>
       </header>
 
-      <section className="page-sheet about-section">
-        <div className="import-guide-jump-head">
-          <h2>Jump to your source</h2>
-          <button type="button" className="btn btn-primary btn-sm" onClick={onStartImport}>
-            {isAuthenticated ? "Open Import Modal" : "Start your journal & import →"}
+      <section className="page-sheet about-section import-guide-how">
+        <h2>How it works</h2>
+        <ol className="import-guide-how-steps">
+          <li>
+            <span className="import-guide-how-num">1</span>
+            <div>
+              <strong>Download your export</strong>
+              <p>Pick your app below and use its direct export link.</p>
+            </div>
+          </li>
+          <li>
+            <span className="import-guide-how-num">2</span>
+            <div>
+              <strong>{isAuthenticated ? "Open your journal" : "Create a free journal"}</strong>
+              <p>
+                {isAuthenticated
+                  ? "One click takes you straight to the import screen."
+                  : "It only takes a moment — then we’ll take you straight to the import screen."}
+              </p>
+            </div>
+          </li>
+          <li>
+            <span className="import-guide-how-num">3</span>
+            <div>
+              <strong>Drop your file</strong>
+              <p>We skip duplicates, keep your dates and notes, and add covers & details in the background.</p>
+            </div>
+          </li>
+        </ol>
+        <div className="import-guide-quickjump">
+          <span className="import-guide-quickjump-label">Jump to your source:</span>
+          <div className="import-guide-pills">
+            {IMPORT_SOURCES.map((source) => (
+              <a key={source.id} href={`#${source.id}`} className="import-guide-pill">
+                {source.shortName}
+              </a>
+            ))}
+          </div>
+        </div>
+        <p className="import-guide-how-note">
+          Imports skip duplicates by default and automatically add missing covers &amp; details after import.
+        </p>
+        <div className="import-guide-actions">
+          <button
+            type="button"
+            className="btn btn-primary btn-sm"
+            onClick={() => onStartImport()}
+          >
+            {isAuthenticated ? "Open Import" : "Create journal & import →"}
           </button>
         </div>
-        <div className="import-guide-pills">
-          {SOURCE_GUIDES.map((source) => (
-            <a key={source.id} href={`#${source.id}`} className="import-guide-pill">
-              {source.name}
-            </a>
-          ))}
-        </div>
-        <p className="mt-3">
-          Imports skip duplicates by default, preserve your original dates, notes, tags, and
-          ratings, and let you backfill missing cover art &amp; creators in one click via TMDB,
-          OpenLibrary, and Wikipedia.
-        </p>
       </section>
 
-      {SOURCE_GUIDES.map((source) => (
+      {IMPORT_SOURCES.map((source) => (
         <section key={source.id} id={source.id} className="page-sheet about-section">
           <div className="import-guide-card-head">
             <div>
@@ -211,6 +142,18 @@ export default function ImportGuidePage({
           <p className="import-guide-imports">
             <strong>What imports:</strong> {source.imports}
           </p>
+
+          <div className="import-guide-actions">
+            <button
+              type="button"
+              className="btn btn-primary btn-sm"
+              onClick={() => onStartImport(source.id)}
+            >
+              {isAuthenticated
+                ? `Import ${source.shortName} →`
+                : `Create journal & import ${source.shortName} →`}
+            </button>
+          </div>
         </section>
       ))}
 
@@ -227,8 +170,8 @@ export default function ImportGuidePage({
       </section>
 
       <div className="about-cta">
-        <button type="button" className="btn btn-primary" onClick={onStartImport}>
-          {isAuthenticated ? "Open Import Modal" : "Create your free journal & import"}
+        <button type="button" className="btn btn-primary" onClick={() => onStartImport()}>
+          {isAuthenticated ? "Open Import" : "Create your free journal & import"}
         </button>
       </div>
 

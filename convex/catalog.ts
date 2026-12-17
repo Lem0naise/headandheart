@@ -42,6 +42,11 @@ export const upsert = internalMutation({
   },
 });
 
+export const getInternal = internalQuery({
+  args: { id: v.id("catalog") },
+  handler: (ctx, args) => ctx.db.get("catalog", args.id),
+});
+
 export const get = query({
   args: { id: v.string() },
   handler: async (ctx, { id }) => {

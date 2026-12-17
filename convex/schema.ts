@@ -247,6 +247,34 @@ export default defineSchema({
         .index("by_user", ["userId"])
         .index("by_user_and_type", ["userId", "type"]),
 
+    // Background import metadata/backfill jobs (server-driven, one active per user)
+    importJobs: defineTable({
+        userId: v.id("users"),
+        status: v.union(
+            v.literal("pending"),
+            v.literal("running"),
+            v.literal("done"),
+            v.literal("cancelled")
+        ),
+        total: v.number(),
+        processed: v.number(),
+        enriched: v.number(),
+        currentTitle: v.optional(v.string()),
+        pending: v.array(v.object({
+            status: v.union(
+                v.literal("library"),
+                v.literal("currently"),
+                v.literal("wishlist"),
+                v.literal("dnf")
+            ),
+            id: v.string(),
+        })),
+        createdAt: v.number(),
+        updatedAt: v.number(),
+    })
+        .index("by_user", ["userId"])
+        .index("by_user_and_status", ["userId", "status"]),
+
     // Custom cross-media lists / collections
     lists: defineTable({
         userId: v.id("users"),

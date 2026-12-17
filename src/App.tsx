@@ -10,6 +10,7 @@ import {
 import { ConvexError } from "convex/values";
 import { useModalDialog } from "./modalA11y";
 import { useOptionalQuery } from "./useOptionalQuery";
+import { getImportSource, IMPORT_SOURCES } from "./importSources";
 import { sortFriendsByRatingDifference, type FriendRatingRow } from "./friendRatings";
 import { handleRadioGroupKeyDown, handleTabListKeyDown } from "./filterNav";
 import { BrandEmblem, HeadHeartDial } from "./HeadHeartDial";
@@ -98,7 +99,7 @@ const CompareView = lazy(() => import("./CompareView"));
 function scrollToElementById(id: string, attempts = 8) {
   const el = document.getElementById(id);
   if (el) {
-    el.scrollIntoView({ behavior: "smooth", block: id === "auth-card" ? "center" : "start" });
+    el.scrollIntoView({ behavior: "smooth", block: "start" });
     return;
   }
   if (attempts > 0) {
@@ -111,6 +112,7 @@ const LEGACY_WORKSPACE_CACHE_KEY = "headandheart_workspace_v3";
 const PENDING_RATING_SYSTEM_KEY = "headandheart_pending_rating_system";
 const PENDING_PROFILE_KEY = "headandheart_pending_profile";
 const PENDING_SAVE_KEY = "headandheart_pending_save";
+const PENDING_IMPORT_KEY = "headandheart_pending_import";
 const COLOR_THEME_STORAGE_KEY = "headandheart_color_theme";
 const LEGACY_CACHE_KEYS = [
   "headandheart_entries_cache_v2",
@@ -1754,6 +1756,15 @@ export default function App() {
   const [profileBackView, setProfileBackView] = useState<View | null>(null);
   const [theme, toggleTheme] = useTheme();
   const searchFocusRef = useRef<(() => void) | null>(null);
+  const [showImport, setShowImport] = useState(false);
+  const [importSourceHint, setImportSourceHint] = useState<string | null>(() => {
+    try {
+      const stored = sessionStorage.getItem(PENDING_IMPORT_KEY);
+      return stored && stored !== "any" ? stored : null;
+    } catch {
+      return null;
+    }
+  });
 
   const {
     view,
@@ -1839,6 +1850,27 @@ export default function App() {
     },
     []
   );
+
+  const handleSignedIn = useCallback(() => {
+    let pendingImport: string | null = null;
+    try {
+      pendingImport = sessionStorage.getItem(PENDING_IMPORT_KEY);
+      if (pendingImport) sessionStorage.removeItem(PENDING_IMPORT_KEY);
+    } catch {
+      /* ignore */
+    }
+    if (!pendingImport) return;
+    // Clear any "return to /import" destination so we land on the journal and
+    // open the import modal directly.
+    try {
+      sessionStorage.removeItem("headandheart_return_to");
+    } catch {
+      /* ignore */
+    }
+    setImportSourceHint(pendingImport === "any" ? null : pendingImport);
+    navigate("/");
+    setShowImport(true);
+  }, [navigate]);
 
   useEffect(() => {
     if (!isAuthenticated || route.kind !== "home") return;
@@ -1983,7 +2015,6 @@ export default function App() {
 
   // Global modals lifted to App so they work from any view (Journal or Stats)
   const [showAddModal, setShowAddModal] = useState(false);
-  const [showImport, setShowImport] = useState(false);
   const [showExport, setShowExport] = useState(false);
   const [recommendationLogItem, setRecommendationLogItem] = useState<Recommendation | null>(null);
 
@@ -2277,7 +2308,10 @@ export default function App() {
         isEffectivelyAuthenticated={hasWorkspaceShell}
         readOnly={isReadOnly}
         onAddClick={handleOpenAdd}
-        onOpenImport={() => setShowImport(true)}
+        onOpenImport={() => {
+          setImportSourceHint(null);
+          setShowImport(true);
+        }}
         onOpenExport={() => setShowExport(true)}
         onSignOut={() => {
           clearAllCaches();
@@ -2326,12 +2360,19 @@ export default function App() {
               <ImportGuidePage
                 isAuthenticated={hasWorkspaceShell}
                 onNavigate={navigate}
-                onStartImport={() => {
+                onStartImport={(sourceId) => {
+                  const hint = sourceId && sourceId !== "any" ? sourceId : null;
+                  setImportSourceHint(hint);
                   if (hasWorkspaceShell) {
                     navigate("/");
                     setShowImport(true);
                   } else {
-                    try { sessionStorage.setItem("headandheart_open_signup", "1"); } catch { /* ignore */ }
+                    try {
+                      sessionStorage.setItem("headandheart_open_signup", "1");
+                      sessionStorage.setItem(PENDING_IMPORT_KEY, hint ?? "any");
+                    } catch {
+                      /* ignore */
+                    }
                     navigate("/", "auth-card");
                   }
                 }}
@@ -2458,7 +2499,10 @@ export default function App() {
                     onThemeToggle={toggleTheme}
                     colorTheme={colorTheme}
                     onColorThemeChange={setColorTheme}
-                    onOpenImport={() => setShowImport(true)}
+                    onOpenImport={() => {
+                      setImportSourceHint(null);
+                      setShowImport(true);
+                    }}
                     onOpenExport={() => setShowExport(true)}
                     onToast={setToast}
                   />
@@ -2568,7 +2612,12 @@ export default function App() {
               <ViewErrorBoundary>
                 <Suspense fallback={<div className="collection-content"><LoadingSkeleton /></div>}>
                   <LandingPage
-                    authCard={<SignInForm />}
+                    authCard={(
+                      <SignInForm
+                        importSourceName={getImportSource(importSourceHint)?.name}
+                        onSignedIn={handleSignedIn}
+                      />
+                    )}
                     onNavigate={navigate}
                     theme={theme}
                     onThemeToggle={toggleTheme}
@@ -2628,9 +2677,14 @@ export default function App() {
       {!isReadOnly && showImport && (
         <ImportModal
           workspace={workspace}
-          onClose={() => setShowImport(false)}
+          sourceHint={importSourceHint}
+          onClose={() => {
+            setShowImport(false);
+            setImportSourceHint(null);
+          }}
           onOpenImportGuide={() => {
             setShowImport(false);
+            setImportSourceHint(null);
             navigate("/import");
           }}
           onToast={setToast}
@@ -2819,6 +2873,16 @@ function Header({
         {!isEffectivelyAuthenticated && (
           <nav className="header-actions" aria-label="Public navigation">
             <a
+              href="/import"
+              className={`header-nav-link ${route.kind === "import" ? "active" : ""}`}
+              onClick={(e) => {
+                e.preventDefault();
+                onNavigate("/import");
+              }}
+            >
+              Import
+            </a>
+            <a
               href="/about"
               className={`header-nav-link ${route.kind === "about" ? "active" : ""}`}
               onClick={(e) => {
@@ -2843,7 +2907,7 @@ function Header({
                 if (route.kind !== "home") {
                   onNavigate("/", "auth-card");
                 } else {
-                  document.getElementById("auth-card")?.scrollIntoView({ behavior: "smooth", block: "center" });
+                  document.getElementById("auth-card")?.scrollIntoView({ behavior: "smooth", block: "start" });
                 }
               }}
             >
@@ -3022,7 +3086,13 @@ function Header({
   );
 }
 
-function SignInForm() {
+function SignInForm({
+  importSourceName,
+  onSignedIn,
+}: {
+  importSourceName?: string;
+  onSignedIn?: () => void;
+}) {
   const { signIn } = useAuthActions();
   const [flow, setFlow] = useState<"signIn" | "signUp">(() => {
     try {
@@ -3040,6 +3110,7 @@ function SignInForm() {
   const [displayName, setDisplayName] = useState("");
   const [bio, setBio] = useState("");
   const [avatarDataUrl, setAvatarDataUrl] = useState<string | undefined>(undefined);
+  const [showOptionalProfile, setShowOptionalProfile] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
 
@@ -3058,6 +3129,16 @@ function SignInForm() {
       <h2 className="text-2xl mb-4 text-center">
         {flow === "signIn" ? "Sign in" : "Create your journal"}
       </h2>
+      {importSourceName && (
+        <div className="auth-import-banner" role="status">
+          <strong>Next: drop in your {importSourceName} export</strong>
+          <span>
+            {flow === "signUp"
+              ? "Create your free journal and we’ll take you straight to the import screen."
+              : "Sign in and we’ll take you straight to the import screen."}
+          </span>
+        </div>
+      )}
       <form
         className="flex flex-col gap-3"
         onSubmit={(e) => {
@@ -3083,6 +3164,9 @@ function SignInForm() {
           const formData = new FormData(e.target as HTMLFormElement);
           formData.set("flow", flow);
           void signIn("password", formData)
+            .then(() => {
+              onSignedIn?.();
+            })
             .catch((err: Error) => {
               const msg = err.message;
               if (msg === "InvalidAccountId" || msg.includes("Invalid credentials")) {
@@ -3099,87 +3183,109 @@ function SignInForm() {
         }}
       >
         {flow === "signUp" && (
-          <>
-            <input
-              className="input"
-              type="text"
-              placeholder="Your name *"
-              value={displayName}
-              onChange={(e) => setDisplayName(e.target.value)}
-              required
-            />
-            <div className="avatar-upload-row">
-              {avatarDataUrl ? (
-                <img src={avatarDataUrl} alt="Avatar preview" className="avatar-preview-sm" />
-              ) : (
-                <div
-                  className="profile-avatar-placeholder"
-                  style={{ width: "3rem", height: "3rem", fontSize: "1.1rem" }}
-                  aria-hidden="true"
-                >
-                  {displayName.trim() ? displayName.trim()[0].toUpperCase() : "?"}
-                </div>
-              )}
-              <div className="flex flex-wrap items-center gap-2">
-                <label className="btn btn-ghost btn-sm cursor-pointer">
-                  <span>{avatarDataUrl ? "Change photo" : "Profile photo (optional)"}</span>
-                  <input
-                    type="file"
-                    accept="image/*"
-                    className="hidden"
-                    onChange={(e) => void handleSignUpAvatar(e.target.files?.[0] ?? null)}
-                  />
-                </label>
-                {avatarDataUrl && (
-                  <button
-                    type="button"
-                    className="btn btn-ghost btn-sm"
-                    onClick={() => setAvatarDataUrl(undefined)}
-                  >
-                    Remove
-                  </button>
-                )}
-              </div>
-            </div>
-            <textarea
-              className="input resize-none"
-              rows={2}
-              placeholder="Short bio (optional)"
-              value={bio}
-              onChange={(e) => setBio(e.target.value)}
-            />
-          </>
+          <input
+            className="input"
+            type="text"
+            placeholder="Your name *"
+            value={displayName}
+            onChange={(e) => setDisplayName(e.target.value)}
+            required
+          />
         )}
 
         <input className="input" type="email" name="email" placeholder="Email" required />
         <input className="input" type="password" name="password" placeholder="Password" required />
 
         {flow === "signUp" && (
-          <div className="mt-1">
-            <label className="block text-xs opacity-70 mb-2">
-              How do you want to rate things? (Change anytime)
-            </label>
-            <div className="rating-system-grid">
-              {RATING_SYSTEM_OPTIONS.map((opt) => (
-                <button
-                  key={opt.value}
-                  type="button"
-                  className={`rating-system-option ${selectedSystem === opt.value ? "selected" : ""}`}
-                  onClick={() => setSelectedSystem(opt.value)}
-                >
-                  <span className="rso-preview">{opt.preview}</span>
-                  <span className="rso-text">
-                    <strong>{opt.label}</strong>
-                    <small>{opt.description}</small>
-                  </span>
-                </button>
-              ))}
+          <>
+            <div className="mt-1">
+              <label className="block text-xs opacity-70 mb-2">
+                How do you want to rate things? (Change anytime)
+              </label>
+              <div className="rating-system-grid">
+                {RATING_SYSTEM_OPTIONS.map((opt) => (
+                  <button
+                    key={opt.value}
+                    type="button"
+                    className={`rating-system-option ${selectedSystem === opt.value ? "selected" : ""}`}
+                    onClick={() => setSelectedSystem(opt.value)}
+                  >
+                    <span className="rso-preview">{opt.preview}</span>
+                    <span className="rso-text">
+                      <strong>{opt.label}</strong>
+                      <small>{opt.description}</small>
+                    </span>
+                  </button>
+                ))}
+              </div>
             </div>
-          </div>
+
+            <button
+              type="button"
+              className="btn btn-ghost btn-sm auth-optional-toggle"
+              aria-expanded={showOptionalProfile}
+              onClick={() => setShowOptionalProfile((open) => !open)}
+            >
+              {showOptionalProfile ? "Hide photo & bio" : "Add photo & bio (optional)"}
+            </button>
+
+            {showOptionalProfile && (
+              <>
+                <div className="avatar-upload-row">
+                  {avatarDataUrl ? (
+                    <img src={avatarDataUrl} alt="Avatar preview" className="avatar-preview-sm" />
+                  ) : (
+                    <div
+                      className="profile-avatar-placeholder"
+                      style={{ width: "3rem", height: "3rem", fontSize: "1.1rem" }}
+                      aria-hidden="true"
+                    >
+                      {displayName.trim() ? displayName.trim()[0].toUpperCase() : "?"}
+                    </div>
+                  )}
+                  <div className="flex flex-wrap items-center gap-2">
+                    <label className="btn btn-ghost btn-sm cursor-pointer">
+                      <span>{avatarDataUrl ? "Change photo" : "Profile photo"}</span>
+                      <input
+                        type="file"
+                        accept="image/*"
+                        className="hidden"
+                        onChange={(e) => void handleSignUpAvatar(e.target.files?.[0] ?? null)}
+                      />
+                    </label>
+                    {avatarDataUrl && (
+                      <button
+                        type="button"
+                        className="btn btn-ghost btn-sm"
+                        onClick={() => setAvatarDataUrl(undefined)}
+                      >
+                        Remove
+                      </button>
+                    )}
+                  </div>
+                </div>
+                <textarea
+                  className="input resize-none"
+                  rows={2}
+                  placeholder="Short bio (optional)"
+                  value={bio}
+                  onChange={(e) => setBio(e.target.value)}
+                />
+              </>
+            )}
+          </>
         )}
 
         <button className="btn btn-primary mt-1" type="submit" disabled={loading}>
-          {loading ? "..." : flow === "signIn" ? "Sign in" : "Start journal"}
+          {loading
+            ? "..."
+            : flow === "signIn"
+            ? importSourceName
+              ? "Sign in & continue to import"
+              : "Sign in"
+            : importSourceName
+            ? "Create journal & continue to import"
+            : "Start journal"}
         </button>
 
         <div className="text-center text-sm mt-1">
@@ -3195,6 +3301,7 @@ function SignInForm() {
                 if (next === "signIn") sessionStorage.removeItem("headandheart_open_signup");
               } catch { /* ignore */ }
               setFlow(next);
+              setShowOptionalProfile(false);
               setError(null);
             }}
           >
@@ -7093,16 +7200,7 @@ const SUPPORTED_IMPORT_SOURCES = [
   "StoryGraph",
   "IMDb",
   "BoardGameGeek",
-  "Head & Heart CSV",
-  "Any CSV",
-];
-
-const IMPORT_EXPORT_QUICK_LINKS: { label: string; href: string }[] = [
-  { label: "Letterboxd", href: "https://letterboxd.com/settings/data/" },
-  { label: "Goodreads", href: "https://www.goodreads.com/review/import" },
-  { label: "StoryGraph", href: "https://app.thestorygraph.com/user-export" },
-  { label: "IMDb", href: "https://www.imdb.com/exports/" },
-  { label: "BGG", href: "https://boardgamegeek.com/" },
+  "Any CSV / backup",
 ];
 
 function normalizeTitleKey(title: string): string {
@@ -7141,20 +7239,27 @@ function summarizeImportRows(rows: ImportedRow[]) {
 
 function ImportModal({
   workspace,
+  sourceHint,
   onClose,
   onOpenImportGuide,
   onToast,
 }: {
   workspace: WorkspaceData | null;
+  sourceHint?: string | null;
   onClose: () => void;
   onOpenImportGuide: () => void;
   onToast: (msg: string) => void;
 }) {
   const importRows = useMutation(api.mediaImport.importMediaRows);
-  const patchMetadata = useMutation(api.mediaImport.patchImportedMetadata);
-  const searchMedia = useAction(api.lookup.searchMedia);
-  const getMediaCreator = useAction(api.lookup.getMediaCreator);
-  const resolveCatalog = useAction(api.lookup.resolveCatalog);
+  const startBackfillJob = useMutation(api.mediaImport.startBackfillJob);
+  const cancelBackfillJob = useMutation(api.mediaImport.cancelBackfillJob);
+  const sourceMeta = getImportSource(sourceHint);
+  const quickLinks = sourceMeta?.exportUrl
+    ? [{ label: sourceMeta.shortName, href: sourceMeta.exportUrl }]
+    : IMPORT_SOURCES.filter((source) => source.exportUrl).map((source) => ({
+        label: source.shortName,
+        href: source.exportUrl!,
+      }));
 
   const [parsed, setParsed] = useState<ParseResult | null>(null);
   const [rawCsvText, setRawCsvText] = useState<string | null>(null);
@@ -7179,31 +7284,19 @@ function ImportModal({
     updated: number;
     skipped: number;
   } | null>(null);
-  const [backfillQueue, setBackfillQueue] = useState<BackfillTarget[]>([]);
-  const [backfilling, setBackfilling] = useState(false);
-  const [backfillProgress, setBackfillProgress] = useState<{
-    done: number;
-    total: number;
-    enriched: number;
-    currentTitle?: string;
-  } | null>(null);
-  const cancelBackfillRef = useRef(false);
-  const mountedRef = useRef(true);
+  const [activeBackfillJobId, setActiveBackfillJobId] = useState<Id<"importJobs"> | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const backfillJob = useQuery(
+    api.mediaImport.getBackfillJob,
+    activeBackfillJobId ? { jobId: activeBackfillJobId } : {}
+  );
+  const backfillActive =
+    backfillJob?.status === "pending" || backfillJob?.status === "running";
 
-  useEffect(() => {
-    mountedRef.current = true;
-    return () => {
-      mountedRef.current = false;
-      cancelBackfillRef.current = true;
-    };
-  }, []);
-
-  const isBusy = importing || backfilling;
+  const isBusy = importing;
 
   const handleClose = useCallback(() => {
     if (isBusy) return;
-    cancelBackfillRef.current = true;
     onClose();
   }, [isBusy, onClose]);
 
@@ -7341,11 +7434,9 @@ function ImportModal({
   const processFile = useCallback(
     async (file: File) => {
       if (isBusy) return;
-      cancelBackfillRef.current = true;
       setMessage(null);
       setCompletedStats(null);
-      setBackfillQueue([]);
-      setBackfillProgress(null);
+      setActiveBackfillJobId(null);
       setIncludeDnf(false);
       setConfirmedReplace(false);
       setFileName(file.name);
@@ -7408,6 +7499,35 @@ function ImportModal({
     if (file) void processFile(file);
   };
 
+  const enqueueBackfill = async (targets: BackfillTarget[]) => {
+    if (targets.length === 0) return null;
+    try {
+      const jobId = await startBackfillJob({
+        targets: targets.map((target) => ({ status: target.status, id: target.id })),
+      });
+      if (jobId) setActiveBackfillJobId(jobId);
+      return jobId;
+    } catch (error) {
+      console.error("Failed to start background backfill:", error);
+      setMessage(
+        error instanceof Error
+          ? `Could not start background linking: ${error.message}`
+          : "Could not start background linking."
+      );
+      return null;
+    }
+  };
+
+  const cancelBackfill = async () => {
+    if (!backfillJob) return;
+    try {
+      await cancelBackfillJob({ jobId: backfillJob._id });
+    } catch (error) {
+      console.error("Failed to cancel background backfill:", error);
+      setMessage("Could not stop background linking.");
+    }
+  };
+
   const handleImport = async () => {
     if (importMode === "replace" && !confirmedReplace) return;
     if (rowsToSend.length === 0) return;
@@ -7453,17 +7573,22 @@ function ImportModal({
       if (totalImported > 0) parts.push(`${totalImported} added`);
       if (totalUpdated > 0) parts.push(`${totalUpdated} updated`);
       if (totalSkipped > 0) parts.push(`${totalSkipped} skipped`);
-      onToast(`Import complete: ${parts.join(", ") || "0 changes"}.`);
+      const backgroundNote =
+        collectedBackfill.length > 0
+          ? " Adding covers & details in the background."
+          : "";
+      onToast(`Import complete: ${parts.join(", ") || "0 changes"}.${backgroundNote}`);
 
       setCompletedStats({
         imported: totalImported,
         updated: totalUpdated,
         skipped: totalSkipped,
       });
-      setBackfillQueue(collectedBackfill);
 
       if (collectedBackfill.length === 0) {
         onClose();
+      } else {
+        await enqueueBackfill(collectedBackfill);
       }
     } catch (error) {
       const baseMsg = error instanceof Error ? error.message : "Import failed.";
@@ -7481,167 +7606,63 @@ function ImportModal({
     }
   };
 
-  const runBackfill = async (targets: BackfillTarget[], pruneQueue = false) => {
-    if (targets.length === 0) return;
-    cancelBackfillRef.current = false;
-    setBackfilling(true);
-    setMessage(null);
-    setBackfillProgress({ done: 0, total: targets.length, enriched: 0 });
-
-    let enriched = 0;
-    const remaining: BackfillTarget[] = [];
-    let processedCount = 0;
-
-    for (let i = 0; i < targets.length; i++) {
-      if (cancelBackfillRef.current) {
-        remaining.push(...targets.slice(i));
-        break;
-      }
-      const item = targets[i];
-      setBackfillProgress({
-        done: i,
-        total: targets.length,
-        enriched,
-        currentTitle: item.title,
-      });
-
-      let stillNeedsPoster = item.needsPoster;
-      let stillNeedsCreator = item.needsCreator;
-      let stillNeedsCatalog = item.needsCatalog;
-
-      try {
-        const results = await searchMedia({ query: item.title, type: item.type });
-        if (cancelBackfillRef.current) {
-          remaining.push(...targets.slice(i));
-          break;
-        }
-        if (item.needsCatalog) stillNeedsCatalog = false;
-
-        if (results.length > 0) {
-          const targetKey = normalizeTitleKey(item.title);
-          const exactTitleMatches = results.filter(
-            (r) => normalizeTitleKey(r.title) === targetKey
-          );
-          const exactWithPoster = results.find(
-            (r) => normalizeTitleKey(r.title) === targetKey && Boolean(r.poster)
-          );
-          const exact = results.find((r) => normalizeTitleKey(r.title) === targetKey);
-          const firstWithPoster = results.find((r) => Boolean(r.poster));
-          const best = exactWithPoster ?? exact ?? firstWithPoster ?? results[0];
-
-          const posterUrl = item.needsPoster ? best.poster : undefined;
-          let creator = item.needsCreator ? best.creator : undefined;
-
-          if (
-            !creator &&
-            item.needsCreator &&
-            best.tmdbId &&
-            (item.type === "movie" || item.type === "tvshow")
-          ) {
-            try {
-              creator = (await getMediaCreator({ type: item.type, tmdbId: best.tmdbId })) ?? undefined;
-            } catch {
-              /* ignore creator lookup failure */
-            }
-          }
-
-          let catalogId: Id<"catalog"> | undefined;
-          if (
-            item.needsCatalog &&
-            best.providerId &&
-            exactTitleMatches.length === 1 &&
-            normalizeTitleKey(best.title) === targetKey &&
-            !cancelBackfillRef.current
-          ) {
-            try {
-              catalogId =
-                (await resolveCatalog({ type: item.type, providerId: best.providerId })) ?? undefined;
-            } catch {
-              /* catalog linking is best-effort; the entry is still saved */
-            }
-          }
-
-          if ((posterUrl || creator || catalogId) && !cancelBackfillRef.current) {
-            const targetArg =
-              item.status === "library"
-                ? { status: "library" as const, id: item.id as Id<"mediaEntries"> }
-                : item.status === "currently"
-                ? { status: "currently" as const, id: item.id as Id<"currentlyItems"> }
-                : item.status === "dnf"
-                ? { status: "dnf" as const, id: item.id as Id<"dnfItems"> }
-                : { status: "wishlist" as const, id: item.id as Id<"wishlistItems"> };
-            const changed = await patchMetadata({
-              target: targetArg,
-              posterUrl,
-              creator,
-              catalogId,
-            });
-            if (changed) {
-              enriched++;
-              if (posterUrl) stillNeedsPoster = false;
-              if (creator) stillNeedsCreator = false;
-              if (catalogId) stillNeedsCatalog = false;
-            }
-          }
-        }
-      } catch {
-        /* skip failed lookup and continue */
-      }
-
-      if (stillNeedsPoster || stillNeedsCreator || stillNeedsCatalog) {
-        remaining.push({
-          ...item,
-          needsPoster: stillNeedsPoster,
-          needsCreator: stillNeedsCreator,
-          needsCatalog: stillNeedsCatalog,
-        });
-      }
-      processedCount = i + 1;
-
-      if (mountedRef.current) {
-        setBackfillProgress({
-          done: processedCount,
-          total: targets.length,
-          enriched,
-          currentTitle: item.title,
-        });
-      }
-
-      if (i < targets.length - 1 && !cancelBackfillRef.current) {
-        await new Promise((r) => setTimeout(r, 550));
-      }
-    }
-
-    if (!mountedRef.current) return;
-    if (pruneQueue) {
-      setBackfillQueue(remaining);
-    }
-    setBackfilling(false);
-    if (!cancelBackfillRef.current) {
-      onToast(`Fetched details & title links for ${enriched} item${enriched === 1 ? "" : "s"}.`);
-    } else if (enriched > 0) {
-      onToast(`Stopped early — saved details & title links for ${enriched} item${enriched === 1 ? "" : "s"}.`);
-    }
-  };
-
   const resetImport = () => {
     setParsed(null);
     setRawCsvText(null);
     setFileName(null);
     setCompletedStats(null);
-    setBackfillQueue([]);
-    setBackfillProgress(null);
+    setActiveBackfillJobId(null);
     setMessage(null);
     setIncludeDnf(false);
     setConfirmedReplace(false);
     if (fileInputRef.current) fileInputRef.current.value = "";
   };
 
+  const backfillPercent = backfillJob
+    ? Math.round(
+        ((backfillActive || backfillJob.status === "cancelled"
+          ? backfillJob.processed
+          : backfillJob.enriched) /
+          Math.max(1, backfillJob.total)) *
+          100
+      )
+    : 0;
+  const backfillUnresolved = backfillJob
+    ? Math.max(0, backfillJob.processed - backfillJob.enriched)
+    : 0;
+  const backfillLabel = !backfillJob
+    ? "Getting started…"
+    : backfillActive
+    ? backfillJob.status === "pending"
+      ? "Getting started…"
+      : `Finding covers & details: ${backfillJob.processed} / ${backfillJob.total}${backfillJob.currentTitle ? ` · ${backfillJob.currentTitle}` : ""}`
+    : backfillJob.status === "cancelled"
+    ? `Stopped after ${backfillJob.processed} / ${backfillJob.total} · ${backfillJob.enriched} updated`
+    : `Finished ${backfillJob.processed} / ${backfillJob.total} · ${backfillJob.enriched} updated${backfillUnresolved > 0 ? ` · ${backfillUnresolved} still need details` : ""}`;
+
+  const renderBackfillProgress = () => (
+    <div className="flex flex-col gap-1">
+      <div
+        className={`import-progress-bar${
+          backfillJob?.status === "done" && backfillUnresolved > 0 ? " is-partial" : ""
+        }`}
+      >
+        <div
+          className="progress-fill"
+          style={{ width: `${backfillPercent}%` }}
+        />
+      </div>
+      <p className="text-xs opacity-70 truncate">{backfillLabel}</p>
+    </div>
+  );
+
+  const modalTitle = sourceMeta ? `Import from ${sourceMeta.name}` : "Import Journal";
+
   return (
     <div className="modal-overlay" onClick={handleClose}>
-      <div className="modal-content !max-w-xl" ref={dialogRef} role="dialog" aria-modal="true" aria-label="Import Journal" tabIndex={-1} onClick={(event) => event.stopPropagation()}>
+      <div className="modal-content !max-w-xl" ref={dialogRef} role="dialog" aria-modal="true" aria-label={modalTitle} tabIndex={-1} onClick={(event) => event.stopPropagation()}>
         <div className="modal-header">
-          <h2>Import Journal</h2>
+          <h2>{modalTitle}</h2>
           <button
             type="button"
             className="icon-close-btn"
@@ -7654,6 +7675,13 @@ function ImportModal({
         </div>
 
         <div className="flex flex-col gap-3">
+          {!completedStats && !parsed && (
+            <p className="import-modal-lead">
+              {sourceMeta
+                ? `Drop your ${sourceMeta.shortName === "CSV" ? "CSV or Head & Heart backup" : `${sourceMeta.shortName} export`} below. We’ll skip duplicates, keep your dates and notes, and add covers & details in the background.`
+                : "Drop one export file below. We’ll skip duplicates, keep your dates and notes, and add covers & details in the background."}
+            </p>
+          )}
           {completedStats ? (
             <>
               <div className="import-summary-card">
@@ -7665,54 +7693,51 @@ function ImportModal({
                 </p>
               </div>
 
-              {(backfillQueue.length > 0 || backfilling || backfillProgress !== null) && (
+              {(backfillJob || activeBackfillJobId) && (
                 <div className="import-summary-card flex flex-col gap-2.5">
                   <div>
-                    <div className="text-sm font-semibold">Fetch missing details &amp; link title pages</div>
+                    <div className="text-sm font-semibold">
+                      {backfillActive || !backfillJob
+                        ? "Adding covers & details in the background"
+                        : backfillJob.status === "cancelled"
+                        ? "Background details stopped"
+                        : "Covers & details finished"}
+                    </div>
                     <p className="text-xs opacity-70 mt-0.5">
-                      {backfillQueue.length > 0
-                        ? `${backfillQueue.length} imported item${backfillQueue.length === 1 ? "" : "s"} ${backfillQueue.length === 1 ? "doesn't" : "don't"} have cover art, creators, or a title-page link yet. We can look them up automatically from TMDB, OpenLibrary, and Wikipedia.`
-                        : "All imported items now have covers, creators, and title-page links."}
+                      {backfillActive || !backfillJob
+                        ? "We’re matching your imported titles to entries already in Head & Heart first, then fetching anything still missing — like covers, creators, and ratings. You can close this window and keep journaling; this keeps running in the background."
+                        : backfillJob.status === "cancelled"
+                        ? `Stopped after ${backfillJob.processed} / ${backfillJob.total}. You can reopen this screen to add any remaining details later.`
+                        : `${backfillJob.enriched} item${backfillJob.enriched === 1 ? "" : "s"} updated with covers or details.${backfillUnresolved > 0 ? ` ${backfillUnresolved} still need details — you can retry those below.` : ""}`}
                     </p>
                   </div>
 
-                  {backfillProgress && (
-                    <div className="flex flex-col gap-1">
-                      <div className="import-progress-bar">
-                        <div
-                          className="progress-fill"
-                          style={{
-                            width: `${Math.round((backfillProgress.done / Math.max(1, backfillProgress.total)) * 100)}%`,
-                          }}
-                        />
-                      </div>
-                      <p className="text-xs opacity-70 truncate">
-                        {backfilling
-                          ? `Looking up ${backfillProgress.done + 1} / ${backfillProgress.total}: ${backfillProgress.currentTitle ?? ""}`
-                          : `Finished ${backfillProgress.done} / ${backfillProgress.total} · ${backfillProgress.enriched} enriched`}
-                      </p>
-                    </div>
-                  )}
+                  {renderBackfillProgress()}
 
                   <div className="flex flex-wrap gap-2">
-                    {!backfilling && backfillQueue.length > 0 && (
+                    <button
+                      type="button"
+                      className="btn btn-primary btn-sm"
+                      onClick={handleClose}
+                    >
+                      View journal
+                    </button>
+                    {backfillJob?.status === "done" &&
+                      backfillUnresolved > 0 &&
+                      existingMissingCovers.length > 0 && (
+                        <button
+                          type="button"
+                          className="btn btn-secondary btn-sm"
+                          onClick={() => void enqueueBackfill(existingMissingCovers)}
+                        >
+                          Retry missing details ({existingMissingCovers.length})
+                        </button>
+                      )}
+                    {backfillActive && (
                       <button
                         type="button"
-                        className="btn btn-primary btn-sm"
-                        onClick={() => void runBackfill(backfillQueue, true)}
-                      >
-                        {backfillProgress
-                          ? `Retry remaining (${backfillQueue.length})`
-                          : `Fetch details (${backfillQueue.length})`}
-                      </button>
-                    )}
-                    {backfilling && (
-                      <button
-                        type="button"
-                        className="btn btn-danger btn-sm"
-                        onClick={() => {
-                          cancelBackfillRef.current = true;
-                        }}
+                        className="btn btn-ghost btn-sm"
+                        onClick={() => void cancelBackfill()}
                       >
                         Stop
                       </button>
@@ -7720,15 +7745,6 @@ function ImportModal({
                     <button
                       type="button"
                       className="btn btn-ghost btn-sm"
-                      disabled={backfilling}
-                      onClick={handleClose}
-                    >
-                      Done
-                    </button>
-                    <button
-                      type="button"
-                      className="btn btn-ghost btn-sm"
-                      disabled={backfilling}
                       onClick={resetImport}
                     >
                       Import another file
@@ -7740,8 +7756,10 @@ function ImportModal({
           ) : (
             <>
               <div className="import-quick-links" aria-label="Direct export links">
-                <span className="import-quick-links-label">Get your export file:</span>
-                {IMPORT_EXPORT_QUICK_LINKS.map((item, idx) => (
+                <span className="import-quick-links-label">
+                  {sourceMeta?.exportUrl ? `Get your ${sourceMeta.name} export:` : "Get your export file:"}
+                </span>
+                {quickLinks.map((item, idx) => (
                   <span key={item.label} className="inline-flex items-center gap-1">
                     {idx > 0 && <span aria-hidden="true">·</span>}
                     <a href={item.href} target="_blank" rel="noopener noreferrer">
@@ -7757,7 +7775,7 @@ function ImportModal({
                     onOpenImportGuide();
                   }}
                 >
-                  Full guide →
+                  Import guide →
                 </a>
               </div>
 
@@ -7790,14 +7808,24 @@ function ImportModal({
                   className="hidden"
                 />
                 <div className="text-sm font-semibold">
-                  {fileName ? fileName : "Drop a CSV or Letterboxd .zip here, or click to browse"}
+                  {fileName
+                    ? fileName
+                    : sourceMeta
+                    ? sourceMeta.dropHint
+                    : "Drop a CSV or Letterboxd .zip here, or click to browse"}
                 </div>
                 <div className="import-source-pills">
-                  {SUPPORTED_IMPORT_SOURCES.map((label) => (
-                    <span key={label} className="import-source-pill">
-                      {label}
+                  {sourceMeta ? (
+                    <span className="import-source-pill">
+                      {sourceMeta.name} · {sourceMeta.format}
                     </span>
-                  ))}
+                  ) : (
+                    SUPPORTED_IMPORT_SOURCES.map((label) => (
+                      <span key={label} className="import-source-pill">
+                        {label}
+                      </span>
+                    ))
+                  )}
                 </div>
               </div>
 
@@ -7924,8 +7952,15 @@ function ImportModal({
                     </button>
                   </div>
 
+                  {rowsToSend.length === 0 && dedupedRows.length > 0 && importMode === "skip" && (
+                    <p className="text-xs opacity-80">
+                      Everything in this file is already in your journal. Choose{" "}
+                      <strong>Add &amp; update matches</strong> to fill in anything missing.
+                    </p>
+                  )}
+
                   <p className="text-xs opacity-70">
-                    {dedupedRows.length} unique item{dedupedRows.length === 1 ? "" : "s"} found
+                    {dedupedRows.length} item{dedupedRows.length === 1 ? "" : "s"} found
                     {intraFileDupeCount > 0
                       ? ` (${intraFileDupeCount} duplicate${intraFileDupeCount === 1 ? "" : "s"} in file collapsed)`
                       : ""}
@@ -7933,7 +7968,7 @@ function ImportModal({
                     {importMode === "skip" &&
                       `${existingMatchCount} existing item${existingMatchCount === 1 ? "" : "s"} will be skipped.`}
                     {importMode === "update" &&
-                      `${newRows.length} new will be added and ${existingMatchCount} matching item${existingMatchCount === 1 ? "" : "s"} will be enriched with missing ratings, notes, or creators.`}
+                      `${newRows.length} new will be added and ${existingMatchCount} matching item${existingMatchCount === 1 ? "" : "s"} will be updated with missing ratings, notes, or creators.`}
                     {importMode === "replace" &&
                       "This will erase Done, In Progress, and Wishlist before importing."}
                   </p>
@@ -7987,52 +8022,34 @@ function ImportModal({
                 </>
               )}
 
-              {!parsed && (existingMissingCovers.length > 0 || backfilling || backfillProgress !== null) && (
+              {!parsed && (existingMissingCovers.length > 0 || backfillJob) && (
                 <div className="import-summary-card flex flex-col gap-2">
                   <div className="flex items-center justify-between gap-2 flex-wrap">
                     <span className="text-xs opacity-75">
                       {existingMissingCovers.length > 0
-                        ? `${existingMissingCovers.length} item${existingMissingCovers.length === 1 ? "" : "s"} in your journal ${existingMissingCovers.length === 1 ? "is" : "are"} missing a cover, creator, or title-page link.`
-                        : "All items in your journal now have covers, creators, and title-page links."}
+                        ? `${existingMissingCovers.length} item${existingMissingCovers.length === 1 ? "" : "s"} in your journal ${existingMissingCovers.length === 1 ? "is" : "are"} missing a cover, creator, or extra details.`
+                        : "All items in your journal have covers and details."}
                     </span>
-                    {!backfilling && existingMissingCovers.length > 0 && (
+                    {!backfillActive && existingMissingCovers.length > 0 && (
                       <button
                         type="button"
                         className="btn btn-ghost btn-sm"
-                        onClick={() => void runBackfill(existingMissingCovers)}
+                        onClick={() => void enqueueBackfill(existingMissingCovers)}
                       >
-                        Fetch missing details
+                        Add missing details
                       </button>
                     )}
-                    {backfilling && (
+                    {backfillActive && (
                       <button
                         type="button"
                         className="btn btn-danger btn-sm"
-                        onClick={() => {
-                          cancelBackfillRef.current = true;
-                        }}
+                        onClick={() => void cancelBackfill()}
                       >
                         Stop
                       </button>
                     )}
                   </div>
-                  {backfillProgress && (
-                    <div className="flex flex-col gap-1">
-                      <div className="import-progress-bar">
-                        <div
-                          className="progress-fill"
-                          style={{
-                            width: `${Math.round((backfillProgress.done / Math.max(1, backfillProgress.total)) * 100)}%`,
-                          }}
-                        />
-                      </div>
-                      <p className="text-xs opacity-70 truncate">
-                        {backfilling
-                          ? `Looking up ${backfillProgress.done + 1} / ${backfillProgress.total}: ${backfillProgress.currentTitle ?? ""}`
-                          : `Finished ${backfillProgress.done} / ${backfillProgress.total} · ${backfillProgress.enriched} enriched`}
-                      </p>
-                    </div>
-                  )}
+                  {backfillJob && renderBackfillProgress()}
                 </div>
               )}
             </>

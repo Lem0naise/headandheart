@@ -54,6 +54,7 @@ convex/
 - Home UI state (view, filters, search, sort, weight, selected item) is synced to validated URL query params via `src/urlState.ts`; use `history.pushState` for meaningful navigation and `replaceState` for transient input.
 - External lookup actions in `convex/lookup.ts` require auth, are per-instance rate limited, cached/coalesced, and support `TMDB_READ_ACCESS_TOKEN` (Bearer header) ahead of the legacy query-string `TMDB_API_KEY`.
 - Keep a single persistent `<Content>` tree across `authLoading` transitions so browser tab switches or Convex reconnects never unmount modals or reset state.
+- CSV imports reuse existing catalog links from the user's journal and existing `mediaEntries` matches by normalized title + type during import. Remaining metadata/backfill linking runs server-side in scheduled `importJobs` batches (see `convex/mediaImport.ts` + `lookup.processImportBackfill`) so closing the import modal does not stop it; provider lookups only run for items that still lack metadata after local matching.
 - All Convex functions authorize with `getAuthUserId(ctx)`. All `ctx.db.get`, `patch`, and `delete` calls require an explicit table name as the first argument.
 - Never hand-edit `convex/_generated/`; regenerate it with `npx convex codegen` after schema or Convex API changes.
 - `Stats.tsx` and `ExportModal.tsx` remain lazy-loaded.
