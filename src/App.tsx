@@ -7431,8 +7431,7 @@ function SettingsPage({
         <div className="rerate-settings-section">
           <h2 className="text-xl mb-1">Convert to Head &amp; Heart</h2>
           <p className="text-sm opacity-75 mb-3">
-            Single-score and imported entries keep their original stars, thumbs or 10-point scores.
-            Re-rate them one at a time in Head &amp; Heart — skip any you want to leave as they are.
+            Saving a Head &amp; Heart rating replaces the original score. Skip an entry to keep its current rating.
           </p>
           <div className="rerate-settings-card">
             <span className="rerate-settings-count">
@@ -7737,7 +7736,10 @@ function HeadHeartRerateModal({
             </div>
 
             {current.notes && (
-              <p className="rerate-entry-note">{current.notes}</p>
+              <details key={current._id} className="rerate-entry-note">
+                <summary>Show journal notes (may contain spoilers)</summary>
+                <p>{current.notes}</p>
+              </details>
             )}
 
             <div className="rating-picker-box rerate-picker">
