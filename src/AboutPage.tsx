@@ -34,7 +34,7 @@ const FAQS = [
   },
   {
     q: "Is my journal public or private?",
-    a: "Your choice — keep your journal private, share with friends, or publish a shareable /u/username profile. Personal notes stay private unless you opt in.",
+    a: "Your choice, keep your journal private, share with friends, or publish a shareable /u/username profile. Personal notes stay private unless you opt in.",
   },
 ];
 
@@ -89,29 +89,6 @@ export default function AboutPage({
         </p>
       </section>
 
-      <section className="page-sheet about-section">
-        <h2>Owning your data</h2>
-        <p>
-          The point of tracking isn&apos;t just to have a boring list.
-          The Stats view turns your journal into a 6×6 taste heatmap, histograms, logs over time,
-          Wrapped, and a comparison against wider crowd ratings (via TMDB and OpenLibrary).
-        </p>
-        <p>
-          And you can export to CSV at any time, or bring your history over from Letterboxd, Goodreads, The StoryGraph, IMDb, BoardGameGeek, or any CSV —{" "}
-          <a
-            href="/import"
-            className="underline"
-            onClick={(e) => {
-              e.preventDefault();
-              onNavigate("/import");
-            }}
-          >
-            see the 60-second import guide
-          </a>
-          .
-        </p>
-      </section>
-
       <section className="page-sheet about-section maker-card">
         <h2>Made by Indigo Nolan</h2>
         <p>
@@ -160,6 +137,24 @@ export default function AboutPage({
       </section>
 
       <section className="page-sheet about-section">
+        <h2>Owning your data</h2>
+        <p>
+          You can export to CSV at any time, or bring your history over from Letterboxd, Goodreads, The StoryGraph, IMDb, BoardGameGeek, or any CSV.{" "}
+          <a
+            href="/import"
+            className="underline"
+            onClick={(e) => {
+              e.preventDefault();
+              onNavigate("/import");
+            }}
+          >
+            See the 60-second import guide
+          </a>
+          .
+        </p>
+      </section>
+
+      <section className="page-sheet about-section">
         <h2>Frequently asked questions</h2>
         <div className="faq-list">
           {FAQS.map((item) => (
@@ -201,7 +196,6 @@ export default function AboutPage({
           Book information comes from <a className="underline" href="https://openlibrary.org/">Open Library</a>.
           Game summaries are from Wikipedia contributors under{" "}
           <a className="underline" href="https://creativecommons.org/licenses/by-sa/4.0/">CC BY-SA 4.0</a>.
-          Each title page links to its source.
         </p>
       </section>
 
@@ -239,7 +233,7 @@ export default function AboutPage({
             {theme === "light" ? "Dark paper" : "Light paper"}
           </button>
         </div>
-        <p className="footer-note">Head &amp; Heart — your pocket media journal, solo or with friends.</p>
+        <p className="footer-note">Head &amp; Heart, your pocket media journal, solo or with friends.</p>
       </footer>
     </article>
   );
