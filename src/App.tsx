@@ -5,8 +5,10 @@ import {
   useConvex,
   useMutation,
   useQuery,
+  useQueries,
   useAction,
 } from "convex/react";
+import type { FunctionArgs, FunctionReference, FunctionReturnType } from "convex/server";
 import { ConvexError } from "convex/values";
 import { useModalDialog } from "./modalA11y";
 import { handleRadioGroupKeyDown, handleTabListKeyDown } from "./filterNav";
@@ -883,8 +885,21 @@ function WishlistAction({ item, listId, workspace, extraActions }: {
   );
 }
 
-function useCatalogPage(id?: string) {
-  const page = useQuery(api.catalog.get, id ? { id } : "skip");
+/** Optional detail data must never unmount the journal when its query fails. */
+function useOptionalQuery<Query extends FunctionReference<"query">>(
+  query: Query,
+  args: FunctionArgs<Query> | "skip"
+) {
+  const result = useQueries(args === "skip" ? {} : { result: { query, args } }).result as
+    FunctionReturnType<Query> | Error | undefined;
+  return {
+    data: result instanceof Error ? undefined : result,
+    error: result instanceof Error ? result : null,
+  };
+}
+
+function useCatalogPage(id?: string, optional = false) {
+  const { data: page, error } = useOptionalQuery(api.catalog.get, id ? { id } : "skip");
   const resolve = useAction(api.lookup.resolveCatalog);
   const refreshed = useRef<string | null>(null);
   useEffect(() => {
@@ -894,6 +909,7 @@ function useCatalogPage(id?: string) {
       // The previous snapshot stays visible during a provider outage.
     });
   }, [page, resolve]);
+  if (error && !optional) throw error;
   return page;
 }
 
@@ -1385,8 +1401,10 @@ function UsernameProfileRoute({
   onSignIn,
   onToast,
   entryActions,
+  onOpenOwnEntry,
 }: {
   username: string;
+  onOpenOwnEntry?: (entry: MediaEntry) => void;
   backLabel: string;
   onBack: () => void;
   onUsernameChanged: (nextHandle: string | undefined) => void;
@@ -1637,6 +1655,7 @@ function UsernameProfileRoute({
             onUsernameChanged={profile.isSelf ? onUsernameChanged : undefined}
             onOpenWrapped={profile.isSelf ? onOpenWrapped : undefined}
             entryActions={entryActions}
+            onOpenOwnEntry={profile.isSelf ? onOpenOwnEntry : undefined}
           />
         </Suspense>
       </ViewErrorBoundary>
@@ -2048,6 +2067,9 @@ export default function App() {
       />
     );
   }, [workspace, isReadOnly]);
+  const openOwnProfileEntry = useCallback((entry: MediaEntry) => {
+    updateHome({ view: "home", inspectingKey: { id: entry._id, status: "library" } }, "push");
+  }, [updateHome]);
   const myUsername = workspace?.settings.username;
   const isViewingOwnUsernameRoute =
     route.kind === "profile" &&
@@ -2294,6 +2316,7 @@ export default function App() {
             onSignIn={navigateToSignIn}
             onToast={(msg) => setToast(msg)}
             entryActions={renderProfileEntryActions}
+            onOpenOwnEntry={openOwnProfileEntry}
           />
         ) : (
           <>
@@ -2430,6 +2453,7 @@ export default function App() {
                             updateHome({ view: "wrapped", wrappedYear: yr, wrappedSlide: 0 }, "push");
                           }}
                           entryActions={renderProfileEntryActions}
+                          onOpenOwnEntry={openOwnProfileEntry}
                         />
                       ) : (
                         <StatsLoadingSkeleton />
@@ -4032,12 +4056,12 @@ function MediaDetailModal({
   const createList = useMutation(api.lists.createList);
   const getGlobalRating = useAction(api.lookup.getGlobalRating);
 
-  const listMembership = useQuery(
+  const { data: listMembership, error: listError } = useOptionalQuery(
     api.lists.getListsForItem,
     !readOnly ? { itemId: item._id } : "skip"
   );
 
-  const friendsWhoRated = useQuery(api.users.getFriendsWhoRated,
+  const { data: friendsWhoRated, error: friendRatingsError } = useOptionalQuery(api.users.getFriendsWhoRated,
     !readOnly ? { title: item.title, type: item.type, catalogId: item.catalogId } : "skip");
   const [showFriendRatings, setShowFriendRatings] = useState(false);
   const friendRatingsBackRef = useRef<HTMLButtonElement>(null);
@@ -4089,7 +4113,7 @@ function MediaDetailModal({
     return () => dialog.close();
   }, []);
 
-  const catalog = useCatalogPage(item.catalogId);
+  const catalog = useCatalogPage(item.catalogId, true);
   const globalRating = item.catalogId ? (catalog ? {
     rating: catalog.globalRating, votes: catalog.globalVotes, source: providerName(catalog.type),
   } : null) : legacyRating;
@@ -4238,7 +4262,7 @@ function MediaDetailModal({
               <div><h3>{item.title}</h3><p>{friendsWhoRated?.length ?? 0} {(friendsWhoRated?.length ?? 0) === 1 ? "friend has" : "friends have"} rated this title</p></div>
             </div>
             <div className="friend-ratings-list" aria-live="polite">
-              {friendsWhoRated?.length === 0 && <p className="margin-note">No friend ratings are available right now.</p>}
+              {friendRatingsError ? <p role="status" className="margin-note">Friend ratings are unavailable right now.</p> : friendsWhoRated === undefined ? <p role="status" className="margin-note">Loading friend ratings…</p> : friendsWhoRated.length === 0 && <p className="margin-note">No friend ratings are available right now.</p>}
               {friendsWhoRated?.map((friend, index) => (
                 <div className="friend-rating-row" key={friend.username ?? index}>
                   <SidebarAvatar name={friend.displayName} avatarUrl={friend.avatarUrl} />
@@ -4337,7 +4361,7 @@ function MediaDetailModal({
               {entry && (
                 <div className="detail-entry-rating">
                   <RatingBadge entry={entry} size={44} />
-                  {!readOnly && (friendsWhoRated === undefined ? <span role="status">Loading friend ratings…</span> : friendsWhoRated.length > 0 ? (
+                  {!readOnly && (friendRatingsError ? <span role="status">Friend ratings are unavailable right now.</span> : friendsWhoRated === undefined ? <span role="status">Loading friend ratings…</span> : friendsWhoRated.length > 0 ? (
                     <button ref={friendRatingsTriggerRef} type="button" className="friend-ratings-link" onClick={() => setShowFriendRatings(true)}>
                       {friendsWhoRated.length} {friendsWhoRated.length === 1 ? "friend has" : "friends have"} rated this →
                     </button>
@@ -4536,7 +4560,7 @@ function MediaDetailModal({
                       })}
                     </div>
                   ) : (
-                    <p className="text-xs opacity-65 mb-2">No lists yet — create your first one below.</p>
+                    <p className="text-xs opacity-65 mb-2">{listError ? "Lists are unavailable right now." : "No lists yet — create your first one below."}</p>
                   )}
 
                   <form onSubmit={(e) => void handleQuickCreateList(e)} className="flex gap-1.5">
