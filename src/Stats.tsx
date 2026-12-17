@@ -30,7 +30,6 @@ import {
 interface StatsProps {
     entries: MediaEntry[];
     ratingSystem?: RatingSystem;
-    yearlyGoals?: YearlyGoal[];
     readOnly?: boolean;
     onBack: () => void;
     statsVisibility?: StatsVisibility;
@@ -124,12 +123,28 @@ export function YearlyGoalsSection({
     onToast?: (msg: string) => void;
     year?: number;
 }) {
-    const goalYear = year ?? new Date().getFullYear();
+    const currentYear = new Date().getFullYear();
+    const allGoals = useMemo(() => yearlyGoals ?? [], [yearlyGoals]);
+    const yearOptions = useMemo(() => {
+        const years = new Set<number>([year ?? currentYear]);
+        if (readOnly) {
+            for (const goal of allGoals) years.add(goal.year);
+        } else {
+            for (const goal of allGoals) years.add(goal.year);
+            for (const entryYear of getAvailableYears(entries)) years.add(entryYear);
+        }
+        return [...years].sort((a, b) => b - a);
+    }, [allGoals, currentYear, entries, readOnly, year]);
+    const [selectedYear, setSelectedYear] = useState<number>(() => {
+        if (year !== undefined) return year;
+        if (!readOnly || allGoals.some((goal) => goal.year === currentYear)) return currentYear;
+        return allGoals.reduce((latest, goal) => Math.max(latest, goal.year), currentYear);
+    });
+    const goalYear = yearOptions.includes(selectedYear) ? selectedYear : (year ?? currentYear);
     const goalYearEntries = useMemo(
         () => getEntriesForYear(entries, goalYear),
         [entries, goalYear]
     );
-    const allGoals = useMemo(() => yearlyGoals ?? [], [yearlyGoals]);
     const activeYearGoals = useMemo(
         () => allGoals.filter((g) => g.year === goalYear),
         [allGoals, goalYear]
@@ -142,7 +157,7 @@ export function YearlyGoalsSection({
     const [savingGoal, setSavingGoal] = useState(false);
     const [goalError, setGoalError] = useState<string | null>(null);
 
-    if (readOnly && activeYearGoals.length === 0) return null;
+    if (readOnly && allGoals.length === 0) return null;
 
     const handleSaveGoal = async (e: React.FormEvent) => {
         e.preventDefault();
@@ -206,9 +221,30 @@ export function YearlyGoalsSection({
     return (
         <Section title={`${goalYear} Goals`}>
             <div className="flex flex-col gap-3.5">
+                <label className="flex items-center gap-2 text-xs" style={{ color: "var(--app-muted)" }}>
+                    <span>Year</span>
+                    <select
+                        className="select select-compact"
+                        aria-label="Goal year"
+                        value={goalYear}
+                        onChange={(event) => {
+                            setSelectedYear(Number(event.target.value));
+                            setAddingGoal(false);
+                            setGoalError(null);
+                        }}
+                    >
+                        {yearOptions.map((optionYear) => (
+                            <option key={optionYear} value={optionYear}>
+                                {optionYear}
+                            </option>
+                        ))}
+                    </select>
+                </label>
                 {activeYearGoals.length === 0 ? (
                     <p className="margin-note">
-                        Set a calm, zero-guilt pace for {goalYear} — track a media type or your total journal.
+                        {readOnly
+                            ? `No goals set for ${goalYear}.`
+                            : `Set a calm, zero-guilt pace for ${goalYear} — track a media type or your total journal.`}
                     </p>
                 ) : (
                     <div className="flex flex-col gap-3">
@@ -508,7 +544,6 @@ export default function StatsView({
         headHeart: stats.hhEntries.length > 0,
         favourites: stats.favorites.length > 0,
         logsOverTime: entries.length > 0,
-        goals: false,
         headHeartBars: stats.hhEntries.length > 0,
         starDistribution: scaleDistributions.starTotal > 0,
         byType: stats.perType.length > 0,
@@ -551,8 +586,6 @@ export default function StatsView({
         switch (id) {
             case "journalStats":
                 return <Section title="Journal Stats">{summaryGrid}</Section>;
-            case "goals":
-                return null;
             case "headHeart":
                 return (
                     <Section title="Head & Heart">

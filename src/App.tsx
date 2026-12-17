@@ -72,6 +72,7 @@ import type {
 import {
   friendWishlistUrl,
   mediaPageUrl,
+  navigateClientPath,
   parseHomeState,
   parseRoutePath,
   serializeHomeState,
@@ -739,7 +740,6 @@ function WishlistAction({ item, listId, workspace, extraActions }: {
 }) {
   const { isAuthenticated, isLoading } = useConvexAuth();
   const save = useMutation(api.lists.saveRecommendation);
-  const addWishlist = useMutation(api.wishlist.addWishlistItem);
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState("");
   const [possible, setPossible] = useState(false);
@@ -779,7 +779,14 @@ function WishlistAction({ item, listId, workspace, extraActions }: {
       try {
         const result = listId
           ? await save({ listId, membershipId: item.membershipId, expectedTitle: item.title })
-          : await save({ catalogId: item.catalogId });
+          : item.catalogId
+          ? await save({ catalogId: item.catalogId })
+          : await save({
+              title: item.title,
+              type: item.type,
+              creator: item.creator,
+              posterUrl: item.posterUrl,
+            });
         if (result.status === "ambiguous") setPossible(true);
         else setSaved({ status: result.status === "added" ? "wishlist" : result.status, id: result.id });
       } catch {
@@ -788,7 +795,7 @@ function WishlistAction({ item, listId, workspace, extraActions }: {
         setBusy(false);
       }
     })();
-  }, [isAuthenticated, isLoading, item.catalogId, item.membershipId, item.title, item.type, listId, save]);
+  }, [isAuthenticated, isLoading, item.catalogId, item.creator, item.membershipId, item.posterUrl, item.title, item.type, listId, save]);
   const match = findExistingMediaMatch(workspace, item.title, item.type, "wishlist", item.catalogId);
   const exact = match && item.catalogId && match.catalogId === item.catalogId ? match : null;
   const current = exact
@@ -855,14 +862,15 @@ function WishlistAction({ item, listId, workspace, extraActions }: {
         if (result.status === "ambiguous") setPossible(true);
         else setSaved({ status: result.status === "added" ? "wishlist" : result.status, id: result.id });
       } else {
-        const id = await addWishlist({
+        const result = await save({
           title: item.title,
           type: item.type,
-          dateAdded: Date.now(),
           creator: item.creator,
           posterUrl: item.posterUrl,
+          allowSeparate,
         });
-        setSaved({ status: "wishlist", id });
+        if (result.status === "ambiguous") setPossible(true);
+        else setSaved({ status: result.status === "added" ? "wishlist" : result.status, id: result.id });
       }
     } catch {
       setMessage("Couldn’t save this title. Check your connection or try again.");
@@ -1375,6 +1383,11 @@ function SharedListPage({ listId, friendshipId, workspace, onToast }: {
 
   const [preview, setPreview] = useState<string | null>(null);
   const [loggingItem, setLoggingItem] = useState<Recommendation | null>(null);
+  const openSpaLink = (event: React.MouseEvent<HTMLAnchorElement>, href: string) => {
+    if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+    event.preventDefault();
+    navigateClientPath(href);
+  };
   const customList = useQuery(api.lists.getSharedList, listId ? { listId } : "skip");
   const wishlist = useQuery(api.users.getFriendWishlist, friendshipId ? { friendshipId } : "skip");
   const list = friendshipId ? wishlist : customList;
@@ -1397,7 +1410,11 @@ function SharedListPage({ listId, friendshipId, workspace, onToast }: {
   return (
     <section className="collection-content page-sheet shared-list">
       {list.username && (
-        <a className="see-all-activity-btn" href={`/u/${encodeURIComponent(list.username)}`}>
+        <a
+          className="see-all-activity-btn"
+          href={`/u/${encodeURIComponent(list.username)}`}
+          onClick={(event) => openSpaLink(event, `/u/${encodeURIComponent(list.username!)}`)}
+        >
           @{list.username}
         </a>
       )}
@@ -1427,7 +1444,13 @@ function SharedListPage({ listId, friendshipId, workspace, onToast }: {
               {list.isRanked && <span className="text-xl tabular-nums shrink-0 whitespace-nowrap">#{index + 1}</span>}
               <div className="shared-pick">
                 {item.catalogId ? (
-                  <a className="shared-title" href={mediaPageUrl(item.catalogId)}>{content}</a>
+                  <a
+                    className="shared-title"
+                    href={mediaPageUrl(item.catalogId)}
+                    onClick={(event) => openSpaLink(event, mediaPageUrl(item.catalogId!))}
+                  >
+                    {content}
+                  </a>
                 ) : (
                   <button className="shared-title" type="button" aria-expanded={preview === itemKey}
                     onClick={() => setPreview(preview === itemKey ? null : itemKey)}>
@@ -2571,7 +2594,6 @@ export default function App() {
                         <StatsView
                           entries={workspace.library}
                           ratingSystem={ratingSystem}
-                          yearlyGoals={workspace.settings.yearlyGoals}
                           statsVisibility={workspace.settings.statsVisibility}
                           readOnly={isReadOnly}
                           onBack={() => openHomeView("home")}
@@ -6989,7 +7011,7 @@ function SettingsPage({
   const [privacy, setPrivacy] = useState(settings.profilePrivacy ?? "friends");
   const [privacyVisibility, setPrivacyVisibility] = useState(
     settings.profileVisibility ?? {
-      showTopMovies: true, showJournalStats: true, showContributionGraph: true, showHeatmapAndScatter: true,
+      showTopMovies: true, showJournalStats: true, showContributionGraph: true, showHeatmapAndScatter: true, showGoals: true,
     }
   );
   const [discoverable, setDiscoverable] = useState(settings.discoverable ?? false);
@@ -7148,6 +7170,7 @@ function SettingsPage({
               ["showJournalStats", "Show journal stats"],
               ["showContributionGraph", "Show contribution graph"],
               ["showHeatmapAndScatter", "Show heatmap"],
+              ["showGoals", "Show yearly goals"],
             ] as const).map(([key, label]) => (
               <label key={key} className="profile-toggle-item">
                 <span>{label}</span>

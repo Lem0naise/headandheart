@@ -250,6 +250,14 @@ export function serializeHomeState(state: HomeUiState, hash?: string): string {
   return `${base}${cleanHash}`;
 }
 
+/** SPA navigation for plain anchors when a RoutePath callback isn't threaded through. */
+export function navigateClientPath(path: string): void {
+  if (typeof window === "undefined") return;
+  window.history.pushState({}, "", path);
+  window.dispatchEvent(new PopStateEvent("popstate"));
+  window.scrollTo({ top: 0, behavior: "instant" });
+}
+
 export function routeToPath(route: AppRoute): RoutePath {
   if (route.kind === "about") return "/about";
   if (route.kind === "import") return "/import";

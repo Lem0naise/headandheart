@@ -74,7 +74,8 @@ const statsVisibilityValidator = v.object({
     headHeart: v.boolean(),
     favourites: v.boolean(),
     logsOverTime: v.boolean(),
-    goals: v.boolean(),
+    // Legacy stored field from when goals lived on Stats; ignored by the app.
+    goals: v.optional(v.boolean()),
     headHeartBars: v.boolean(),
     starDistribution: v.boolean(),
     byType: v.boolean(),
@@ -111,6 +112,7 @@ export default defineSchema({
                 showJournalStats: v.boolean(),
                 showContributionGraph: v.boolean(),
                 showHeatmapAndScatter: v.boolean(),
+                showGoals: v.optional(v.boolean()),
             })
         ),
         statsVisibility: v.optional(statsVisibilityValidator),

@@ -3,7 +3,7 @@ import { useMutation, useQuery } from "convex/react";
 import { ConvexError } from "convex/values";
 import { useModalDialog } from "./modalA11y";
 import { HeadHeartDial } from "./HeadHeartDial";
-import { friendWishlistUrl, mediaPageUrl } from "./urlState";
+import { friendWishlistUrl, mediaPageUrl, navigateClientPath } from "./urlState";
 import { api } from "../convex/_generated/api";
 import { handleTabListKeyDown } from "./filterNav";
 import type { Id } from "../convex/_generated/dataModel";
@@ -574,7 +574,10 @@ export default function ProfilePage({
     setEditing(true);
   };
 
-  const activeVisibility = settings.profileVisibility ?? DEFAULT_PROFILE_VISIBILITY;
+  const activeVisibility = {
+    ...DEFAULT_PROFILE_VISIBILITY,
+    ...(settings.profileVisibility ?? {}),
+  };
 
   const computeInitials = (name: string) =>
     (name.trim() || "?")
@@ -908,17 +911,35 @@ export default function ProfilePage({
         ];
         const PREVIEW_LIMIT = 4;
         const visibleItems = showAllLists ? listItems : listItems.slice(0, PREVIEW_LIMIT);
-        const hiddenCount = listItems.length - PREVIEW_LIMIT;
+        const hiddenCount = Math.max(0, listItems.length - PREVIEW_LIMIT);
+        const openSpaLink = (event: React.MouseEvent<HTMLAnchorElement>, href: string) => {
+          if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+          event.preventDefault();
+          navigateClientPath(href);
+        };
 
         return (
           <section className="page-sheet almanac-section profile-lists-section">
             <div className="flex items-baseline justify-between gap-3">
               <h2 className="text-xl">Lists</h2>
-              {!readOnly && <a className="see-all-activity-btn" href="/?view=lists">Manage lists →</a>}
+              {!readOnly && (
+                <a
+                  className="see-all-activity-btn"
+                  href="/?view=lists"
+                  onClick={(event) => openSpaLink(event, "/?view=lists")}
+                >
+                  Manage lists →
+                </a>
+              )}
             </div>
             <div className={`profile-lists-grid${showAllLists ? " is-expanded" : ""}`}>
               {visibleItems.map((item) => (
-                <a key={item.key} className="profile-list-chip" href={item.href}>
+                <a
+                  key={item.key}
+                  className="profile-list-chip"
+                  href={item.href}
+                  onClick={(event) => openSpaLink(event, item.href)}
+                >
                   <div className="min-w-0">
                     <h3 className="profile-list-chip-title">{item.name}</h3>
                     <p className="profile-list-chip-meta capitalize">{item.meta}</p>
@@ -1077,7 +1098,7 @@ export default function ProfilePage({
         </section>
       )}
 
-      {!locked && (
+      {!locked && (!readOnly || activeVisibility.showGoals) && (
         <YearlyGoalsSection
           entries={entries}
           yearlyGoals={settings.yearlyGoals}

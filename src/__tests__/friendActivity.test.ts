@@ -343,6 +343,7 @@ void test("friend feed includes new event types with current audience and minima
       showJournalStats: false,
       showContributionGraph: false,
       showHeatmapAndScatter: false,
+      showGoals: false,
     });
   }
   for (const event of feed) {
@@ -354,7 +355,7 @@ void test("friend feed includes new event types with current audience and minima
     await ctx.db.patch("lists", records.list, { visibility: "private" });
     const settings = await ctx.db.query("userSettings").withIndex("by_user", (q) => q.eq("userId", ids.friend)).first();
     await ctx.db.patch("userSettings", settings!._id, {
-      profileVisibility: { showTopMovies: false, showJournalStats: true, showContributionGraph: true, showHeatmapAndScatter: true },
+      profileVisibility: { showTopMovies: false, showJournalStats: true, showContributionGraph: true, showHeatmapAndScatter: true, showGoals: true },
     });
   });
   const hidden = await viewer.query(api.users.getFriendActivity, {});
@@ -852,7 +853,7 @@ void test("friend feed event IDs are opaque, deterministic, and unique per event
   );
 });
 
-void test("yearly goals appear on visible profiles and are hidden on private profiles", async () => {
+void test("yearly goals appear on visible profiles, respect showGoals, and stay visible to their owner", async () => {
   const { t, ids, viewer } = await setup();
   const friendClient = t.withIdentity({ subject: ids.friend });
   await friendClient.mutation(api.users.updateYearlyGoals, {
@@ -861,6 +862,26 @@ void test("yearly goals appear on visible profiles and are hidden on private pro
 
   const visible = await viewer.query(api.users.getPublicProfile, { targetUserId: ids.friend });
   assert.deepEqual(visible?.settings.yearlyGoals, [{ year: 2026, target: 24, type: "book" }]);
+
+  await friendClient.mutation(api.users.updateUserProfile, {
+    displayName: "Kai",
+    profileVisibility: {
+      showTopMovies: true,
+      showJournalStats: true,
+      showContributionGraph: true,
+      showHeatmapAndScatter: true,
+      showGoals: false,
+    },
+  });
+  const friendView = await viewer.query(api.users.getPublicProfile, { targetUserId: ids.friend });
+  assert.equal(friendView?.canViewFull, true);
+  assert.equal(friendView?.settings.profileVisibility.showGoals, false);
+  assert.equal(friendView?.settings.yearlyGoals, undefined);
+  const ownView = await friendClient.query(api.users.getProfileByUsername, { username: "kai" });
+  assert.equal(ownView.found, true);
+  if (ownView.found) {
+    assert.deepEqual(ownView.settings.yearlyGoals, [{ year: 2026, target: 24, type: "book" }]);
+  }
 
   await friendClient.mutation(api.users.updateUserProfile, { displayName: "Kai", profilePrivacy: "private" });
   const hidden = await viewer.query(api.users.getPublicProfile, { targetUserId: ids.friend });

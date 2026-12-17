@@ -1,5 +1,6 @@
 import { useMemo, useState, type FormEvent } from "react";
 import { useMutation, useQuery } from "convex/react";
+import { navigateClientPath } from "./urlState";
 import { ConvexError } from "convex/values";
 import { api } from "../convex/_generated/api";
 import type { Id } from "../convex/_generated/dataModel";
@@ -1222,7 +1223,15 @@ export default function ListsPage({
         )}
       </section>
 
-      <a href="/?status=wishlist" className="page-sheet flex items-center justify-between gap-3 transition-transform hover:-translate-y-0.5">
+      <a
+        href="/?status=wishlist"
+        className="page-sheet flex items-center justify-between gap-3 transition-transform hover:-translate-y-0.5"
+        onClick={(event) => {
+          if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+          event.preventDefault();
+          navigateClientPath("/?status=wishlist");
+        }}
+      >
         <div>
           <div className="flex items-center gap-2">
             <h2 className="text-2xl">Wishlist</h2>
