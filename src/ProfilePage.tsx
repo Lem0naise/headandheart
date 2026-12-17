@@ -52,6 +52,7 @@ interface ProfilePageProps {
   onOpenWrapped?: (year: number) => void;
   /** Optional inline actions (Wishlist, Log, etc.) shown in the entry detail modal. */
   entryActions?: (entry: MediaEntry) => React.ReactNode;
+  onOpenOwnEntry?: (entry: MediaEntry) => void;
 }
 
 type ActivitySort =
@@ -270,6 +271,7 @@ export default function ProfilePage({
   onUsernameChanged,
   onOpenWrapped,
   entryActions,
+  onOpenOwnEntry,
 }: ProfilePageProps) {
   const generateUploadUrl = useMutation(api.users.generateUploadUrl);
   const updateUserProfile = useMutation(api.users.updateUserProfile);
@@ -650,7 +652,7 @@ export default function ProfilePage({
                   key={entry._id}
                   type="button"
                   className="lb-poster-tile"
-                  onClick={() => setSelectedEntry(entry)}
+                  onClick={() => onOpenOwnEntry ? onOpenOwnEntry(entry) : setSelectedEntry(entry)}
                   title={entry.title}
                 >
                   <div className="lb-poster-frame">
@@ -955,7 +957,7 @@ export default function ProfilePage({
                   type="button"
                   className="top-movie-card lb-recent-btn"
                   key={entry._id}
-                  onClick={() => setSelectedEntry(entry)}
+                  onClick={() => onOpenOwnEntry ? onOpenOwnEntry(entry) : setSelectedEntry(entry)}
                   title={entry.title}
                 >
                   <div className="top-movie-poster-wrap">
@@ -1015,7 +1017,7 @@ export default function ProfilePage({
                   type="button"
                   className="top-movie-card lb-recent-btn"
                   key={entry._id}
-                  onClick={() => setSelectedEntry(entry)}
+                  onClick={() => onOpenOwnEntry ? onOpenOwnEntry(entry) : setSelectedEntry(entry)}
                   title={entry.title}
                 >
                   <div className="top-movie-poster-wrap">
