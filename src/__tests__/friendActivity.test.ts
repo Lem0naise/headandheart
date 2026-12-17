@@ -239,11 +239,18 @@ void test("wishlist URLs round-trip separately from custom list and media URLs",
   assert.equal(mediaPageUrl("film123", url), `/media/film123?from=${encodeURIComponent(url)}`);
 });
 
-void test("wishlist links work for incoming friendships without usernames and empty wishlists", async () => {
+void test("wishlist links work for legacy profiles without usernames and empty wishlists", async () => {
   const { t, ids, viewer } = await setup();
   const owner = t.withIdentity({ subject: ids.privateFriend });
   await owner.mutation(api.users.updateUserProfile, {
-    displayName: "Friend", username: "", shareWishlist: true, profilePrivacy: "friends",
+    displayName: "Friend", shareWishlist: true, profilePrivacy: "friends",
+  });
+  await t.run(async (ctx) => {
+    const settings = await ctx.db
+      .query("userSettings")
+      .withIndex("by_user", (q) => q.eq("userId", ids.privateFriend))
+      .first();
+    await ctx.db.patch("userSettings", settings!._id, { username: undefined });
   });
   const profile = await viewer.query(api.users.getPublicProfile, { targetUserId: ids.privateFriend });
   assert.ok(profile?.wishlistFriendshipId);

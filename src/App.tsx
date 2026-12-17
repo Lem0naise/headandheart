@@ -196,23 +196,26 @@ function clearWorkspaceCache() {
   }
 }
 
-function readPendingProfile(): { displayName?: string; bio?: string; avatarDataUrl?: string } | null {
+type PendingProfile = {
+  displayName?: string;
+  username?: string;
+  bio?: string;
+  avatarDataUrl?: string;
+};
+
+function readPendingProfile(): PendingProfile | null {
   try {
     const raw = sessionStorage.getItem(PENDING_PROFILE_KEY);
     if (!raw) return null;
-    return JSON.parse(raw) as { displayName?: string; bio?: string; avatarDataUrl?: string };
+    return JSON.parse(raw) as PendingProfile;
   } catch {
     return null;
   }
 }
 
-function writePendingProfile(value: { displayName?: string; bio?: string; avatarDataUrl?: string }) {
+function writePendingProfile(value: PendingProfile) {
   try {
-    if (value.avatarDataUrl) {
-      sessionStorage.setItem(PENDING_PROFILE_KEY, JSON.stringify(value));
-    } else {
-      sessionStorage.setItem(PENDING_PROFILE_KEY, JSON.stringify(value));
-    }
+    sessionStorage.setItem(PENDING_PROFILE_KEY, JSON.stringify(value));
   } catch {
     /* ignore */
   }
@@ -2193,6 +2196,7 @@ export default function App() {
       }
       await updateUserProfile({
         displayName: pending.displayName!.trim(),
+        username: pending.username,
         bio: pending.bio?.trim() || undefined,
         avatarStorageId,
       });
@@ -3186,11 +3190,26 @@ function SignInForm({
   }, []);
   const [selectedSystem, setSelectedSystem] = useState<RatingSystem>("head_heart");
   const [displayName, setDisplayName] = useState("");
+  const [username, setUsername] = useState("");
+  const [debouncedUsername, setDebouncedUsername] = useState("");
   const [bio, setBio] = useState("");
   const [avatarDataUrl, setAvatarDataUrl] = useState<string | undefined>(undefined);
   const [showOptionalProfile, setShowOptionalProfile] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
+
+  const normalizedUsername = username.trim().toLowerCase().replace(/^@+/, "");
+  useEffect(() => {
+    const id = window.setTimeout(() => setDebouncedUsername(normalizedUsername), 300);
+    return () => window.clearTimeout(id);
+  }, [normalizedUsername]);
+  const usernameCheck = useQuery(
+    api.users.checkUsernameAvailability,
+    flow === "signUp" && debouncedUsername.length > 0
+      ? { username: debouncedUsername }
+      : "skip"
+  );
+  const usernameCheckSettled = normalizedUsername === debouncedUsername && usernameCheck !== undefined;
 
   const handleSignUpAvatar = async (file: File | null) => {
     if (!file) return;
@@ -3225,6 +3244,20 @@ function SignInForm({
             setError("Please enter your name.");
             return;
           }
+          if (flow === "signUp") {
+            if (!normalizedUsername) {
+              setError("Username is required.");
+              return;
+            }
+            if (!usernameCheckSettled) {
+              setError("Checking username… please try again in a moment.");
+              return;
+            }
+            if (!usernameCheck?.available) {
+              setError(usernameCheck?.reason ?? "That username is not available.");
+              return;
+            }
+          }
           setLoading(true);
           setError(null);
           if (flow === "signUp") {
@@ -3232,6 +3265,7 @@ function SignInForm({
               localStorage.setItem(PENDING_RATING_SYSTEM_KEY, selectedSystem);
               writePendingProfile({
                 displayName: displayName.trim(),
+                username: normalizedUsername,
                 bio: bio.trim() || undefined,
                 avatarDataUrl,
               });
@@ -3269,6 +3303,41 @@ function SignInForm({
             onChange={(e) => setDisplayName(e.target.value)}
             required
           />
+        )}
+
+        {flow === "signUp" && (
+          <div>
+            <input
+              className="input w-full"
+              type="text"
+              placeholder="@username *"
+              aria-label="Username"
+              aria-describedby="signup-username-status"
+              autoCapitalize="none"
+              autoCorrect="off"
+              spellCheck={false}
+              value={username}
+              onChange={(e) => setUsername(e.target.value)}
+              required
+            />
+            <div id="signup-username-status" className="username-feedback" aria-live="polite">
+              {!normalizedUsername ? (
+                <span className="opacity-65">
+                  Choose a @username — friends can open your profile from activity.
+                </span>
+              ) : !usernameCheckSettled ? (
+                <span className="opacity-65">Checking…</span>
+              ) : usernameCheck?.available ? (
+                <span className="username-status-ok">
+                  headandheart.app/u/{normalizedUsername} · Available
+                </span>
+              ) : (
+                <span className="username-status-err">
+                  {usernameCheck?.reason ?? "That username is not available."}
+                </span>
+              )}
+            </div>
+          </div>
         )}
 
         <input className="input" type="email" name="email" placeholder="Email" required />

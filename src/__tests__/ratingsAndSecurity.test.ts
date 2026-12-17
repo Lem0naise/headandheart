@@ -794,7 +794,7 @@ describe("Existing media duplicate detection & move merge helpers (Issue #16)", 
 });
 
 describe("Username validation & normalization (convex/users)", () => {
-  it("accepts valid handles, normalizes case, strips leading @, and allows clearing", () => {
+  it("accepts valid handles, normalizes case, strips leading @, and rejects clearing", () => {
     assert.equal(validateUsername("kai"), "kai");
     assert.equal(validateUsername("  @Kai_99  "), "kai_99");
     assert.equal(validateUsername("@@@Film.Lover-2026"), "film.lover-2026");
@@ -803,11 +803,43 @@ describe("Username validation & normalization (convex/users)", () => {
     // Min (3) and max (24) length boundaries
     assert.equal(validateUsername("abc"), "abc");
     assert.equal(validateUsername("a".repeat(24)), "a".repeat(24));
-    // Empty or whitespace/@-only clears the handle
-    assert.equal(validateUsername(""), undefined);
-    assert.equal(validateUsername("   "), undefined);
-    assert.equal(validateUsername("@@@"), undefined);
+    // Empty or whitespace/@-only is no longer allowed
+    for (const empty of ["", "   ", "@@@"]) {
+      assert.throws(() => validateUsername(empty), /Username is required/);
+    }
     assert.equal(normalizeUsername("  @@Hello.World "), "hello.world");
+  });
+
+  it("requires a valid username on profile updates, preserves it on unrelated edits, and prevents clearing", async () => {
+    const t = convexTest(schema, {
+      "./_generated/api.js": () => import("../../convex/_generated/api"),
+      "./users.ts": () => import("../../convex/users"),
+    });
+    const userId = await t.run((ctx) => ctx.db.insert("users", {}));
+    const authed = t.withIdentity({ subject: userId });
+
+    await assert.rejects(
+      authed.mutation(api.users.updateUserProfile, { displayName: "New" }),
+      /Username is required/
+    );
+    await assert.rejects(
+      authed.mutation(api.users.updateUserProfile, { displayName: "New", username: "@@@" }),
+      /Username is required/
+    );
+    await authed.mutation(api.users.updateUserProfile, {
+      displayName: "New",
+      username: "@New_User",
+    });
+    assert.equal((await authed.query(api.users.getUserSettings, {})).username, "new_user");
+
+    await authed.mutation(api.users.updateUserProfile, { displayName: "Newer" });
+    assert.equal((await authed.query(api.users.getUserSettings, {})).username, "new_user");
+    await assert.rejects(
+      authed.mutation(api.users.updateUserProfile, { displayName: "Newer", username: "" }),
+      /Username is required/
+    );
+    assert.equal((await t.query(api.users.checkUsernameAvailability, { username: "new_user" })).available, false);
+    assert.equal((await t.query(api.users.checkUsernameAvailability, { username: "fresh_name" })).available, true);
   });
 
   it("rejects usernames outside 3–24 chars or with disallowed characters", () => {
