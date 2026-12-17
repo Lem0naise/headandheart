@@ -136,7 +136,7 @@ export default function LandingPage({
       <section className="landing-hero">
         <p className="landing-kicker">Movies · Books · TV · Video Games · Board Games</p>
         <h1 className="landing-title">
-          One pocket media journal &amp; tracker for movies, books, TV, and games.
+          One pocket journal for movies, books, TV, and games.
         </h1>
         <p className="landing-lead">
           I love tracking books and movies, but hate spreading everything across Goodreads, StoryGraph, and Letterboxd. Keep it simple and put everything into Head &amp; Heart!
