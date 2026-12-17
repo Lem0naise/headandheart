@@ -5670,6 +5670,95 @@ div.home-sidebar-avatar {
 }
 
 /* =========================================================
+   Friend notification dot + friend activity on the Friends page
+   ========================================================= */
+.notif-dot {
+  display: inline-block;
+  width: 0.45rem;
+  height: 0.45rem;
+  margin-left: 0.3rem;
+  vertical-align: 0.15em;
+  border-radius: 999px;
+  background: var(--color-primary);
+  box-shadow: 0 0 0 2px var(--paper-surface), 0 0 6px color-mix(in srgb, var(--color-primary) 70%, transparent);
+  animation: notif-dot-pulse 2.4s ease-in-out infinite;
+  pointer-events: none;
+}
+
+.notif-dot-corner {
+  position: absolute;
+  top: -0.1rem;
+  right: -0.25rem;
+  margin: 0;
+}
+
+@keyframes notif-dot-pulse {
+  0%, 100% { transform: scale(1); opacity: 1; }
+  50% { transform: scale(0.8); opacity: 0.75; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .notif-dot { animation: none; }
+}
+
+.menu-btn { position: relative; }
+.menu-btn .notif-dot-corner { top: 0.3rem; right: 0.3rem; }
+
+/* Below 768px the bottom nav carries the dot; from 900px the header Friends link does. */
+.menu-btn-notif-dot { display: none; }
+@media (min-width: 768px) and (max-width: 899px) {
+  .menu-btn-notif-dot { display: inline-block; }
+}
+
+.mobile-nav-icon {
+  position: relative;
+  display: inline-flex;
+}
+
+.home-sidebar-activity-item.is-new {
+  background: color-mix(in srgb, var(--color-primary) 9%, transparent);
+}
+
+.activity-new-tag {
+  display: inline-block;
+  margin-right: 0.35rem;
+  padding: 0 0.3rem;
+  border-radius: 0.25rem;
+  border: 1px solid color-mix(in srgb, var(--color-primary) 60%, transparent);
+  color: var(--color-primary);
+  font-size: 0.62rem;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  vertical-align: 0.1em;
+}
+
+.friend-activity-page-list {
+  gap: 0.25rem;
+}
+
+.friend-activity-page-list .home-sidebar-activity-item {
+  padding: 0.45rem;
+}
+
+.friend-activity-page-list .home-sidebar-activity-poster,
+.friend-activity-page-list .home-sidebar-activity-placeholder {
+  width: 2.4rem;
+  height: 3.4rem;
+}
+
+.friend-activity-page-list .home-sidebar-activity-text {
+  font-size: 0.95rem;
+}
+
+.friend-activity-page-list .home-sidebar-activity-meta {
+  font-size: 0.8rem;
+}
+
+.friend-activity-section .home-sidebar-empty {
+  font-size: 0.9rem;
+}
+
+/* =========================================================
    Developer manual title-link review page
    ========================================================= */
 .manual-review-page {

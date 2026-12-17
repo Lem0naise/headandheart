@@ -46,6 +46,7 @@ convex/
 - `MediaCard` displays the title large at the top, `Media type · Date` in the subtitle, optional rating badge on the right, and notes in a handwritten pocket-journal block below.
 - All styling lives in `src/index.css` with dark and light themes (`Patrick Hand` for handwritten headings/notes, `DM Sans` for crisp UI controls).
 - Keep `mobile-bottom-nav` outside the sticky `<header>` so fixed positioning never glitches.
+- **Friend notification dot** (`src/friendNotifications.ts`): a small accent dot on the header **Friends** link (≥900px), the menu button (768–899px), the bottom-nav **Social** tab (<768px) and the **Friends** sub-tab. It shows while there are pending incoming friend requests (cleared only by accepting/declining) or friend-activity events the user hasn't seen. Activity counts as seen once the feed is on screen: the desktop Journal sidebar (≥1024px) or the **Friend Activity** section on the Friends page (all viewports). Seen event IDs are stored per user in `localStorage` (`headandheart_friend_activity_seen_v1:<userId>`), synced across tabs; events that were new when the feed opened get a "New" tag for that visit. When the dot is showing, the mobile **Social** tab opens Friends directly instead of Profile.
 
 ## Data and behavior invariants
 
