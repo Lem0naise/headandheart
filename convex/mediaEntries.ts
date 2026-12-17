@@ -86,6 +86,7 @@ export const addMediaEntry = mutation({
             notes: args.notes,
             posterUrl: args.posterUrl,
             isFavorite: args.isFavorite === true ? true : undefined,
+            favoritedAt: args.isFavorite === true ? Date.now() : undefined,
             tags: normalizeTags(args.tags),
             catalogId,
         });
@@ -211,7 +212,12 @@ export const updateMediaEntry = mutation({
         if (args.creator !== undefined) updates.creator = args.creator || undefined;
         if (args.notes !== undefined) updates.notes = args.notes || undefined;
         if (args.posterUrl !== undefined) updates.posterUrl = args.posterUrl;
-        if (args.isFavorite !== undefined) updates.isFavorite = args.isFavorite ? true : undefined;
+        if (args.isFavorite !== undefined) {
+            updates.isFavorite = args.isFavorite ? true : undefined;
+            updates.favoritedAt = args.isFavorite
+                ? (entry.isFavorite ? entry.favoritedAt : Date.now())
+                : undefined;
+        }
         if (args.tags !== undefined) updates.tags = normalizeTags(args.tags);
 
         if (args.catalogId !== undefined) {
@@ -353,6 +359,9 @@ export const toggleFavorite = mutation({
         if (entry.userId !== userId) throw new Error("Not authorized");
         await ctx.db.patch("mediaEntries", args.id, {
             isFavorite: args.isFavorite ? true : undefined,
+            favoritedAt: args.isFavorite
+                ? (entry.isFavorite ? entry.favoritedAt : Date.now())
+                : undefined,
         });
     },
 });
@@ -494,6 +503,7 @@ export const moveItemStatus = mutation({
                 rating: args.rating,
                 ratingSystem: args.ratingSystem,
                 isFavorite: args.isFavorite === true ? true : undefined,
+                favoritedAt: args.isFavorite === true ? Date.now() : undefined,
                 tags: nextTags,
                 catalogId: nextCatalogId,
             });

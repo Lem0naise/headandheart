@@ -171,12 +171,14 @@ export default defineSchema({
         notes: v.optional(v.string()),
         posterUrl: v.optional(v.string()),
         isFavorite: v.optional(v.boolean()),
+        favoritedAt: v.optional(v.number()), // server time when explicitly added to favourites
         tags: v.optional(v.array(v.string())),
         relogs: v.optional(v.array(relogValidator)),
     })
         .index("by_user", ["userId"])
         .index("by_user_and_type", ["userId", "type"])
-        .index("by_user_and_date", ["userId", "dateWatched"]),
+        .index("by_user_and_date", ["userId", "dateWatched"])
+        .index("by_user_and_favorited", ["userId", "favoritedAt"]),
 
     // Wishlist items (no ratings yet)
     wishlistItems: defineTable({
@@ -193,7 +195,8 @@ export default defineSchema({
         tags: v.optional(v.array(v.string())),
     })
         .index("by_user", ["userId"])
-        .index("by_user_and_type", ["userId", "type"]),
+        .index("by_user_and_type", ["userId", "type"])
+        .index("by_user_and_date", ["userId", "dateAdded"]),
 
     // Currently reading/watching/playing items
     currentlyItems: defineTable({
@@ -248,7 +251,9 @@ export default defineSchema({
         visibility: v.optional(listVisibilityValidator),
         createdAt: v.number(),
         updatedAt: v.number(),
-    }).index("by_user", ["userId"]),
+    })
+        .index("by_user", ["userId"])
+        .index("by_user_visibility_created", ["userId", "visibility", "createdAt"]),
 
     // Membership rows linking journal items into custom lists
     listItems: defineTable({

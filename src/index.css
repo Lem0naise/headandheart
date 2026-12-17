@@ -636,6 +636,29 @@ textarea:focus-visible {
   }
 }
 
+.entry-layout:has(> .entry-rating) {
+  grid-template-columns: minmax(0, 1fr) auto;
+  grid-template-areas:
+    "summary rating"
+    "note note"
+    "tags tags"
+    "controls controls";
+}
+
+.entry-layout:has(> .entry-cover):has(> .entry-rating) {
+  grid-template-columns: 2.75rem minmax(0, 1fr) auto;
+  grid-template-areas:
+    "cover summary rating"
+    "note note note"
+    "tags tags tags"
+    "controls controls controls";
+}
+
+.entry-rating {
+  grid-area: rating;
+  align-self: center;
+}
+
 .entry-cover {
   grid-area: cover;
   display: block;
@@ -992,10 +1015,35 @@ dialog.modal-overlay::backdrop { background: transparent; }
   color: var(--app-muted);
 }
 
-.detail-hh-rating {
-  display: inline-flex;
+.detail-rating {
+  display: flex;
+  justify-content: center;
   align-items: center;
+  margin: 1rem 0;
+}
+
+.detail-entry-rating {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
   gap: 0.5rem;
+  margin-top: 0.5rem;
+  font-size: 0.88rem;
+  color: var(--app-muted);
+}
+
+.modal-content.detail-modal-content .icon-close-btn {
+  width: 50px;
+  height: 50px;
+  flex-shrink: 0;
+  align-items: center;
+  justify-content: center;
+  border: 2px solid var(--color-primary);
+  border-radius: 10px;
+}
+
+.detail-modal-content .detail-footer .btn {
+  min-height: 44px;
 }
 
 .detail-note {
@@ -2533,6 +2581,18 @@ dialog.modal-overlay::backdrop { background: transparent; }
 
 .maker-card {
   border-color: color-mix(in srgb, var(--color-primary) 35%, var(--app-border));
+}
+
+.maker-collaborator {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0.5rem 0.75rem;
+  margin-top: 1rem;
+}
+
+.maker-collaborator h2 {
+  margin: 0;
 }
 
 .faq-list {
@@ -5000,7 +5060,10 @@ div.home-sidebar-avatar {
 }
 
 .home-sidebar-activity-meta {
-  display: block;
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0.25rem;
   margin-top: 0.12rem;
   font-size: 0.68rem;
   color: var(--app-muted);
@@ -5491,3 +5554,17 @@ div.home-sidebar-avatar {
     display: none;
   }
 }
+
+/* Friend ratings drill-in inside the entry dialog. */
+.friend-ratings-link { color: var(--color-primary); text-decoration: underline; text-underline-offset: 3px; cursor: pointer; text-align: left; min-height: 44px; }
+.friend-ratings-eyebrow { color: var(--color-primary); font-size: .82rem; margin: 0 0 .35rem; }
+.friend-ratings-title { display: flex; align-items: center; gap: 1rem; margin: 1.25rem 0; padding-bottom: 1.25rem; border-bottom: 1px solid var(--app-rule); }
+.friend-ratings-title h3 { font-size: 1.4rem; line-height: 1.2; }
+.friend-ratings-title p, .friend-ratings-privacy { color: var(--app-muted); font-size: .88rem; }
+.friend-rating-row { display: flex; align-items: center; gap: .75rem; padding: .85rem 0; border-bottom: 1px solid var(--app-rule); }
+.friend-rating-person { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.friend-rating-person a, .friend-rating-person strong { display: block; font-size: 1.15rem; }
+.friend-rating-person a { color: var(--color-primary); }
+.friend-rating-person span { display: block; color: var(--app-muted); font-size: .82rem; }
+.friend-rating-score { white-space: nowrap; font-size: 1.1rem; }
+.friend-ratings-privacy { margin: 1.25rem 0 0; }
