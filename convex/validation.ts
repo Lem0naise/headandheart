@@ -7,6 +7,14 @@ const MAX_TAGS = 20;
 
 export const MAX_IMPORT_ROWS_PER_BATCH = 2_000;
 
+/**
+ * Canonical title key used for cross-user work matching: trims, applies NFKC
+ * compatibility normalization, lowercases, and collapses whitespace runs.
+ */
+export function normalizeMediaTitle(title: string): string {
+  return title.trim().normalize("NFKC").toLowerCase().replace(/\s+/g, " ");
+}
+
 export interface MediaTextFieldInput {
   title?: string;
   creator?: string;

@@ -159,6 +159,7 @@ export default defineSchema({
         catalogId: v.optional(v.id("catalog")),
         userId: v.id("users"),
         title: v.string(),
+        normalizedTitle: v.optional(v.string()), // canonical title key for cross-user work matching
         type: mediaTypeValidator,
         headRating: v.optional(v.number()), // 0-5 intellectual satisfaction
         heartRating: v.optional(v.number()), // 0-5 emotional satisfaction
@@ -178,7 +179,10 @@ export default defineSchema({
         .index("by_user", ["userId"])
         .index("by_user_and_type", ["userId", "type"])
         .index("by_user_and_date", ["userId", "dateWatched"])
-        .index("by_user_and_favorited", ["userId", "favoritedAt"]),
+        .index("by_user_and_favorited", ["userId", "favoritedAt"])
+        .index("by_catalog_and_user", ["catalogId", "userId"])
+        .index("by_type_normalized_title_user", ["type", "normalizedTitle", "userId"])
+        .index("by_user_catalog_normalized_type", ["userId", "catalogId", "normalizedTitle", "type"]),
 
     // Wishlist items (no ratings yet)
     wishlistItems: defineTable({

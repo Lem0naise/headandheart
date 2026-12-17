@@ -3,7 +3,7 @@ import { query, mutation } from "./_generated/server";
 import { getAuthUserId } from "@convex-dev/auth/server";
 import { ratingSystemValidator } from "./users";
 import { validateRatings } from "./ratingHelpers";
-import { validateMediaFields } from "./validation";
+import { normalizeMediaTitle, validateMediaFields } from "./validation";
 import {
   catalogIdValidator,
   mediaTypeValidator,
@@ -183,6 +183,7 @@ export const completeCurrently = mutation({
     const newId = await ctx.db.insert("mediaEntries", {
       userId,
       title: currentlyItem.title,
+      normalizedTitle: normalizeMediaTitle(currentlyItem.title),
       type: currentlyItem.type,
       headRating: args.headRating,
       heartRating: args.heartRating,

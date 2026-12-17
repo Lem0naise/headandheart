@@ -1,5 +1,5 @@
 import { v } from "convex/values";
-import { query, mutation } from "./_generated/server";
+import { query, mutation, internalMutation } from "./_generated/server";
 import type { Id } from "./_generated/dataModel";
 import { getAuthUserId } from "@convex-dev/auth/server";
 import { ratingSystemValidator } from "./users";
@@ -7,7 +7,7 @@ import {
     normalizeMediaEntryRating,
     validateRatings,
 } from "./ratingHelpers";
-import { validateMediaFields } from "./validation";
+import { normalizeMediaTitle, validateMediaFields } from "./validation";
 import {
     catalogIdValidator,
     itemStatusValidator,
@@ -76,6 +76,7 @@ export const addMediaEntry = mutation({
         const id = await ctx.db.insert("mediaEntries", {
             userId,
             title: args.title,
+            normalizedTitle: normalizeMediaTitle(args.title),
             type: args.type,
             headRating: args.headRating,
             heartRating: args.heartRating,
@@ -185,7 +186,13 @@ export const updateMediaEntry = mutation({
         validateMediaFields(args);
 
         const updates: Record<string, unknown> = {};
-        if (args.title !== undefined) updates.title = args.title;
+        if (args.title !== undefined) {
+            updates.title = args.title;
+            updates.normalizedTitle = normalizeMediaTitle(args.title);
+        } else if (entry.normalizedTitle === undefined) {
+            // Backfill the derived key for legacy rows on any save.
+            updates.normalizedTitle = normalizeMediaTitle(entry.title);
+        }
         if (args.type !== undefined) updates.type = args.type;
         if (args.clearRating || args.ratingSystem === "none") {
             updates.headRating = undefined;
@@ -215,7 +222,7 @@ export const updateMediaEntry = mutation({
         if (args.isFavorite !== undefined) {
             updates.isFavorite = args.isFavorite ? true : undefined;
             updates.favoritedAt = args.isFavorite
-                ? (entry.isFavorite ? entry.favoritedAt : Date.now())
+                ? (entry.isFavorite ? (entry.favoritedAt ?? Date.now()) : Date.now())
                 : undefined;
         }
         if (args.tags !== undefined) updates.tags = normalizeTags(args.tags);
@@ -360,9 +367,68 @@ export const toggleFavorite = mutation({
         await ctx.db.patch("mediaEntries", args.id, {
             isFavorite: args.isFavorite ? true : undefined,
             favoritedAt: args.isFavorite
-                ? (entry.isFavorite ? entry.favoritedAt : Date.now())
+                ? (entry.isFavorite ? (entry.favoritedAt ?? Date.now()) : Date.now())
                 : undefined,
         });
+    },
+});
+
+/**
+ * Backfills `favoritedAt` for legacy favourites saved before the field existed.
+ * Uses the entry's historical watch date (fallback: creation time) so backfilled
+ * favourites do not jump to the top of friend activity feeds as if new.
+ */
+export const backfillFavoritedAt = internalMutation({
+    args: {
+        batchSize: v.optional(v.number()),
+    },
+    handler: async (ctx, args) => {
+        const limit = Math.max(1, Math.min(Math.floor(args.batchSize ?? 200), 1000));
+        const entries = await ctx.db
+            .query("mediaEntries")
+            .filter((q) =>
+                q.and(
+                    q.eq(q.field("isFavorite"), true),
+                    q.eq(q.field("favoritedAt"), undefined)
+                )
+            )
+            .take(limit);
+        for (const entry of entries) {
+            await ctx.db.patch("mediaEntries", entry._id, {
+                favoritedAt: entry.dateWatched > 0 ? entry.dateWatched : entry._creationTime,
+            });
+        }
+        return { updated: entries.length };
+    },
+});
+
+/**
+ * Backfills `normalizedTitle` on existing media entries in cursor-paginated
+ * batches. Safe to re-run; entries already carrying the canonical key are
+ * skipped.
+ */
+export const backfillNormalizedTitle = internalMutation({
+    args: {
+        cursor: v.optional(v.string()),
+        batchSize: v.optional(v.number()),
+    },
+    handler: async (ctx, args) => {
+        const numItems = Math.max(1, Math.min(Math.floor(args.batchSize ?? 200), 1000));
+        const page = await ctx.db
+            .query("mediaEntries")
+            .paginate({ numItems, cursor: args.cursor ?? null });
+        let patched = 0;
+        for (const entry of page.page) {
+            const normalizedTitle = normalizeMediaTitle(entry.title);
+            if (entry.normalizedTitle === normalizedTitle) continue;
+            await ctx.db.patch("mediaEntries", entry._id, { normalizedTitle });
+            patched++;
+        }
+        return {
+            patched,
+            isDone: page.isDone,
+            continueCursor: page.continueCursor,
+        };
     },
 });
 
@@ -491,6 +557,7 @@ export const moveItemStatus = mutation({
             newItemId = await ctx.db.insert("mediaEntries", {
                 userId,
                 title: args.title,
+                normalizedTitle: normalizeMediaTitle(args.title),
                 type: args.type,
                 dateWatched: args.date,
                 wishlistedAt: preservedWishlistedAt,
