@@ -2781,28 +2781,32 @@ function Header({
           </nav>
         )}
 
-        {isEffectivelyAuthenticated && route.kind === "home" && currentView === "home" && (
-          <div className="header-search hidden md:flex">
-            <span className="search-icon" aria-hidden="true">{Icons.search}</span>
-            <input
-              ref={desktopSearchRef}
-              type="text"
-              className="search-input"
-              placeholder="Search titles or notes… (/)"
-              value={searchQuery}
-              onChange={(e) => onSearchChange(e.target.value)}
-            />
-            {searchQuery && (
-              <button
-                type="button"
-                className="search-clear"
-                aria-label="Clear search"
-                onClick={() => onSearchChange("")}
-              >
-                {Icons.close}
-              </button>
-            )}
-          </div>
+        {isEffectivelyAuthenticated && (
+          route.kind === "home" && currentView === "home" ? (
+            <div className="header-search hidden md:flex">
+              <span className="search-icon" aria-hidden="true">{Icons.search}</span>
+              <input
+                ref={desktopSearchRef}
+                type="text"
+                className="search-input"
+                placeholder="Search titles or notes… (/)"
+                value={searchQuery}
+                onChange={(e) => onSearchChange(e.target.value)}
+              />
+              {searchQuery && (
+                <button
+                  type="button"
+                  className="search-clear"
+                  aria-label="Clear search"
+                  onClick={() => onSearchChange("")}
+                >
+                  {Icons.close}
+                </button>
+              )}
+            </div>
+          ) : (
+            <div className="header-search header-search-placeholder hidden md:flex" aria-hidden="true" />
+          )
         )}
 
         {!isEffectivelyAuthenticated && (

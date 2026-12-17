@@ -195,6 +195,12 @@ textarea:focus-visible {
   align-items: center;
 }
 
+.header-search-placeholder {
+  visibility: hidden;
+  pointer-events: none;
+  user-select: none;
+}
+
 .header-search-mobile {
   max-width: 48rem;
   margin: 0.5rem auto 0;
@@ -2042,13 +2048,6 @@ dialog.modal-overlay::backdrop { background: transparent; }
   padding: 3rem 1.25rem;
   max-width: 28rem;
   margin: 0 auto;
-  background: var(--paper-surface);
-  border: 1px solid var(--app-border);
-  border-radius: 12px;
-  box-shadow: 0 2px 12px var(--app-shadow);
-}
-
-.page-sheet .empty-state:not(.page-sheet) {
   background: transparent;
   border: none;
   border-radius: 0;
@@ -5130,7 +5129,7 @@ a.world-compare:hover {
 }
 
 @media (min-width: 1024px) {
-  body:has(.home-layout) .header-inner {
+  body:has(.header-primary-nav) .header-inner {
     max-width: 68.25rem;
   }
 
