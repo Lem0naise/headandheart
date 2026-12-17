@@ -1,12 +1,13 @@
 import { v } from "convex/values";
 import { query, mutation } from "./_generated/server";
 import { getAuthUserId } from "@convex-dev/auth/server";
-import { validateMediaFields } from "./validation";
+import { normalizeReleaseYear, validateMediaFields } from "./validation";
 import {
   catalogIdValidator,
   mediaTypeValidator,
   normalizeTags,
   nullableCatalogIdValidator,
+  nullableReleaseYearValidator,
   removeListItemsForItem,
   validateCatalogRef,
 } from "./listHelpers";
@@ -19,6 +20,8 @@ export const addWishlistItem = mutation({
     dateAdded: v.number(),
     creator: v.optional(v.string()),
     notes: v.optional(v.string()),
+    notesSpoiler: v.optional(v.boolean()),
+    releaseYear: v.optional(v.number()),
     posterUrl: v.optional(v.string()),
     tags: v.optional(v.array(v.string())),
     catalogId: v.optional(catalogIdValidator),
@@ -38,6 +41,8 @@ export const addWishlistItem = mutation({
       dateAdded: args.dateAdded,
       creator: args.creator,
       notes: args.notes,
+      notesSpoiler: args.notesSpoiler === true ? true : undefined,
+      releaseYear: normalizeReleaseYear(args.releaseYear),
       posterUrl: args.posterUrl,
       tags: normalizeTags(args.tags),
       catalogId,
@@ -82,6 +87,8 @@ export const updateWishlistItem = mutation({
     dateAdded: v.optional(v.number()),
     creator: v.optional(v.string()),
     notes: v.optional(v.string()),
+    notesSpoiler: v.optional(v.boolean()),
+    releaseYear: nullableReleaseYearValidator,
     posterUrl: v.optional(v.string()),
     tags: v.optional(v.array(v.string())),
     catalogId: nullableCatalogIdValidator,
@@ -107,6 +114,8 @@ export const updateWishlistItem = mutation({
     if (args.dateAdded !== undefined) updates.dateAdded = args.dateAdded;
     if (args.creator !== undefined) updates.creator = args.creator || undefined;
     if (args.notes !== undefined) updates.notes = args.notes || undefined;
+    if (args.notesSpoiler !== undefined) updates.notesSpoiler = args.notesSpoiler ? true : undefined;
+    if (args.releaseYear !== undefined) updates.releaseYear = normalizeReleaseYear(args.releaseYear);
     if (args.posterUrl !== undefined) updates.posterUrl = args.posterUrl;
     if (args.tags !== undefined) updates.tags = normalizeTags(args.tags);
     if (args.catalogId !== undefined) {
@@ -149,6 +158,8 @@ export const bulkAddWishlistItems = mutation({
       type: mediaTypeValidator,
       dateAdded: v.number(),
       notes: v.optional(v.string()),
+      notesSpoiler: v.optional(v.boolean()),
+      releaseYear: v.optional(v.number()),
       posterUrl: v.optional(v.string()),
       catalogId: v.optional(catalogIdValidator),
     })),
@@ -165,6 +176,8 @@ export const bulkAddWishlistItems = mutation({
         type: item.type,
         dateAdded: item.dateAdded,
         notes: item.notes,
+        notesSpoiler: item.notesSpoiler === true ? true : undefined,
+        releaseYear: normalizeReleaseYear(item.releaseYear),
         posterUrl: item.posterUrl,
         catalogId,
       });

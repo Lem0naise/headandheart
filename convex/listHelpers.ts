@@ -24,6 +24,11 @@ export const nullableCatalogIdValidator = v.optional(
   v.union(catalogIdValidator, v.null())
 );
 
+/** Optional release year on update/move; explicit `null` clears it, omitted leaves it unchanged. */
+export const nullableReleaseYearValidator = v.optional(
+  v.union(v.number(), v.null())
+);
+
 export const itemStatusValidator = v.union(
   v.literal("library"),
   v.literal("currently"),
@@ -47,6 +52,7 @@ export const relogValidator = v.object({
   rating: v.optional(v.number()),
   ratingSystem: v.optional(ratingSystemValidator),
   notes: v.optional(v.string()),
+  notesSpoiler: v.optional(v.boolean()),
 });
 
 export type ItemStatus = "library" | "currently" | "wishlist" | "dnf";

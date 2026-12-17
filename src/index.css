@@ -744,6 +744,7 @@ textarea:focus-visible {
 .entry-progress { grid-area: progress; }
 .entry-body > .dnf-reason-line { grid-area: reason; }
 .entry-note { grid-area: note; }
+.spoiler-note { grid-area: note; }
 .entry-body > .entry-tags { grid-area: tags; }
 .entry-expanded-meta { grid-area: expanded; }
 
@@ -1158,6 +1159,64 @@ dialog.modal-overlay::backdrop { background: transparent; }
   margin: 0.9rem 0 0;
   white-space: pre-wrap;
   overflow-wrap: break-word;
+}
+
+.spoiler-note {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 0.35rem;
+  margin-top: 0.55rem;
+}
+
+.spoiler-note .entry-note,
+.spoiler-note .detail-note {
+  margin-top: 0;
+}
+
+.spoiler-hidden {
+  filter: blur(4px);
+  opacity: 0.45;
+  user-select: none;
+  pointer-events: none;
+}
+
+.spoiler-reveal-btn,
+.spoiler-hide-btn {
+  font-family: var(--font-ui, inherit);
+  font-size: 0.74rem;
+  line-height: 1.2;
+  padding: 0.28rem 0.6rem;
+  border-radius: 999px;
+  border: 1px dashed color-mix(in srgb, var(--color-accent) 65%, var(--app-border));
+  background: color-mix(in srgb, var(--color-accent) 12%, transparent);
+  color: var(--app-text);
+  cursor: pointer;
+}
+
+.spoiler-reveal-btn:hover,
+.spoiler-hide-btn:hover {
+  background: color-mix(in srgb, var(--color-accent) 22%, transparent);
+}
+
+.spoiler-hide-btn {
+  opacity: 0.75;
+  border-style: solid;
+  border-color: var(--app-border);
+  background: transparent;
+}
+
+.spoiler-control {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  font-size: 0.8rem;
+  color: var(--app-muted);
+  cursor: pointer;
+}
+
+.spoiler-control input {
+  accent-color: var(--color-accent);
 }
 
 .entry-expanded-meta {

@@ -26,7 +26,7 @@ export const IMPORT_SOURCES: ImportSource[] = [
       "Once your journal is open, drop the .zip or any CSV (diary.csv, ratings.csv, reviews.csv, watched.csv, watchlist.csv) into the import box — no unzipping needed.",
     ],
     imports:
-      "Watched films, half-star ratings, written reviews/notes, tags, watchlist, and diary rewatch history.",
+      "Watched films, half-star ratings, written reviews/notes, release years, tags, watchlist, and diary rewatch history.",
     dropHint: "Drop your Letterboxd .zip or .csv here, or click to browse",
   },
   {
@@ -43,7 +43,7 @@ export const IMPORT_SOURCES: ImportSource[] = [
       "Download the CSV and drop it into Head & Heart.",
     ],
     imports:
-      "Read, currently-reading, and to-read shelves, star ratings, reviews & private notes, authors, page counts, and dates.",
+      "Read, currently-reading, and to-read shelves, star ratings, reviews & private notes, authors, publication years, page counts, and dates.",
     dropHint: "Drop your Goodreads export CSV here, or click to browse",
   },
   {
@@ -77,7 +77,7 @@ export const IMPORT_SOURCES: ImportSource[] = [
       "Drop the CSV into Head & Heart — you can import Ratings and Watchlist one after another.",
     ],
     imports:
-      "Movies, TV shows, and video games, directors, watchlist entries, notes, and 1–10 scores converted automatically to half-stars (0.5–5.0).",
+      "Movies, TV shows, and video games, directors, release years, watchlist entries, notes, and 1–10 scores converted automatically to half-stars (0.5–5.0).",
     dropHint: "Drop your IMDb Ratings or Watchlist CSV here, or click to browse",
   },
   {
@@ -105,7 +105,7 @@ export const IMPORT_SOURCES: ImportSource[] = [
     mediaLabel: "All media types",
     steps: [
       "Export any spreadsheet (Notion, Google Sheets, Excel) as a CSV with at least a Title (or Name) column, or pick a previous Head & Heart CSV backup.",
-      "Head & Heart auto-detects Type, Status, Creator/Author/Director, Rating, Notes, and Date columns.",
+      "Head & Heart auto-detects Type, Status, Creator/Author/Director, Rating, Notes, Release Year, and Date columns.",
       "Pick a default media type and status if your spreadsheet doesn't have those columns, choose how to handle duplicates, and click Import.",
     ],
     imports:

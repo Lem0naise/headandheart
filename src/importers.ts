@@ -23,6 +23,8 @@ export type ImportedRow =
       startedAt?: number;
       creator?: string;
       notes?: string;
+      notesSpoiler?: boolean;
+      releaseYear?: number;
       posterUrl?: string;
       tags?: string[];
       headRating?: number;
@@ -41,6 +43,8 @@ export type ImportedRow =
       startedAt?: number;
       creator?: string;
       notes?: string;
+      notesSpoiler?: boolean;
+      releaseYear?: number;
       posterUrl?: string;
       tags?: string[];
     }
@@ -53,6 +57,8 @@ export type ImportedRow =
       wishlistedAt?: number;
       creator?: string;
       notes?: string;
+      notesSpoiler?: boolean;
+      releaseYear?: number;
       posterUrl?: string;
       tags?: string[];
       progress: number;
@@ -71,6 +77,8 @@ export type ImportedRow =
       startedAt?: number;
       creator?: string;
       notes?: string;
+      notesSpoiler?: boolean;
+      releaseYear?: number;
       reason?: string;
       posterUrl?: string;
       tags?: string[];
@@ -327,6 +335,22 @@ export function summarizeRows(rows: ImportedRow[]): ImportSummary {
   };
 }
 
+function parseReleaseYearInput(raw: string): number | undefined {
+  const trimmed = raw.trim();
+  if (!trimmed) return undefined;
+  const match = /^(\d{4})(?:$|[-/])/.exec(trimmed);
+  if (!match) return undefined;
+  const year = Number(match[1]);
+  return Number.isInteger(year) && year >= 1000 && year <= 2100 ? year : undefined;
+}
+
+function parseBooleanFlag(raw: string): boolean | undefined {
+  const normalized = raw.trim().toLowerCase();
+  if (["true", "1", "yes", "y"].includes(normalized)) return true;
+  if (["false", "0", "no", "n"].includes(normalized)) return false;
+  return undefined;
+}
+
 function parseTagList(raw: string): string[] | undefined {
   if (!raw.trim()) return undefined;
   const parts = raw
@@ -394,6 +418,7 @@ function parseCanonicalRelogs(raw: string): RelogEntry[] | undefined {
         rating,
         ratingSystem,
         notes: typeof obj.notes === "string" && obj.notes.trim() ? obj.notes.trim() : undefined,
+        notesSpoiler: obj.notesSpoiler === true ? true : undefined,
       });
     }
     valid.sort((a, b) => b.date - a.date);
@@ -431,6 +456,8 @@ function parseCanonicalTable(table: CsvTable): ParseResult {
       date,
       creator: table.col(row, "creator") || undefined,
       notes: table.col(row, "notes") || undefined,
+      notesSpoiler: parseBooleanFlag(table.col(row, "notesSpoiler")) ? true : undefined,
+      releaseYear: parseReleaseYearInput(table.col(row, "releaseYear", "Year")),
       posterUrl: table.col(row, "posterUrl") || undefined,
       tags: parseTagList(table.col(row, "tags")),
       catalogId: catalogId as Id<"catalog"> | undefined,
@@ -565,6 +592,9 @@ function parseGoodreadsTable(table: CsvTable): ParseResult {
     const review = cleanHtmlNotes(table.col(row, "My Review"));
     const privateNotes = cleanHtmlNotes(table.col(row, "Private Notes"));
     const notes = [review, privateNotes].filter(Boolean).join("\n\n") || undefined;
+    const releaseYear = parseReleaseYearInput(
+      table.col(row, "Original Publication Year", "Publication Year", "Year Published", "Published", "Year")
+    );
 
     if (shelf === "currently-reading") {
       rows.push({
@@ -574,6 +604,7 @@ function parseGoodreadsTable(table: CsvTable): ParseResult {
         date: dateAdded ?? Date.now(),
         creator: author,
         notes,
+        releaseYear,
         progress: 0,
         totalPages,
       });
@@ -585,6 +616,7 @@ function parseGoodreadsTable(table: CsvTable): ParseResult {
         date: dateAdded ?? Date.now(),
         creator: author,
         notes,
+        releaseYear,
       });
     } else if (shelf === "read" || hasRating || dateRead) {
       const finishedDate = dateRead ?? dateAdded ?? Date.now();
@@ -596,6 +628,7 @@ function parseGoodreadsTable(table: CsvTable): ParseResult {
         wishlistedAt: dateAdded && dateRead && dateAdded < dateRead ? dateAdded : undefined,
         creator: author,
         notes,
+        releaseYear,
         rating: hasRating ? roundHalfStar(ratingNum) : undefined,
         ratingSystem: hasRating ? "stars_5" : undefined,
       });
@@ -608,6 +641,7 @@ function parseGoodreadsTable(table: CsvTable): ParseResult {
         date: dateAdded ?? Date.now(),
         creator: author,
         notes,
+        releaseYear,
       });
     }
   }
@@ -673,6 +707,9 @@ function parseStoryGraphTable(table: CsvTable): ParseResult {
     if (pace) metaParts.push(`Pace: ${pace}`);
     const noteParts = [review, metaParts.length ? metaParts.join(" · ") : ""].filter(Boolean);
     const notes = noteParts.join("\n\n") || undefined;
+    const releaseYear = parseReleaseYearInput(
+      table.col(row, "Publication Year", "Original Publication Year", "Year Published", "Year")
+    );
 
     if (statusRaw === "did-not-finish") {
       rows.push({
@@ -684,6 +721,7 @@ function parseStoryGraphTable(table: CsvTable): ParseResult {
         wishlistedAt: dateAdded,
         creator: author,
         notes,
+        releaseYear,
         tags,
       });
       continue;
@@ -698,6 +736,7 @@ function parseStoryGraphTable(table: CsvTable): ParseResult {
         wishlistedAt: dateAdded,
         creator: author,
         notes,
+        releaseYear,
         tags,
         progress: 0,
       });
@@ -709,6 +748,7 @@ function parseStoryGraphTable(table: CsvTable): ParseResult {
         date: dateAdded ?? Date.now(),
         creator: author,
         notes,
+        releaseYear,
         tags,
       });
     } else {
@@ -733,6 +773,7 @@ function parseStoryGraphTable(table: CsvTable): ParseResult {
         wishlistedAt: dateAdded && dateAdded < finishedDate ? dateAdded : undefined,
         creator: author,
         notes,
+        releaseYear,
         tags,
         rating: roundedRating,
         ratingSystem: roundedRating !== undefined ? "stars_5" : undefined,
@@ -793,6 +834,7 @@ function parseImdbTable(table: CsvTable, fileName?: string): ParseResult {
     const created = parseFlexibleDate(table.col(row, "Created"));
     const directors = table.col(row, "Directors") || undefined;
     const description = cleanHtmlNotes(table.col(row, "Description"));
+    const releaseYear = parseReleaseYearInput(table.col(row, "Year", "Release Date"));
 
     if (hasRating || (!isWatchlistFile && dateRated)) {
       rows.push({
@@ -802,6 +844,7 @@ function parseImdbTable(table: CsvTable, fileName?: string): ParseResult {
         date: dateRated ?? created ?? Date.now(),
         creator: directors,
         notes: description,
+        releaseYear,
         rating: hasRating ? score10ToHalfStars(ratingNum) : undefined,
         ratingSystem: hasRating ? "stars_5" : undefined,
       });
@@ -813,6 +856,7 @@ function parseImdbTable(table: CsvTable, fileName?: string): ParseResult {
         date: created ?? Date.now(),
         creator: directors,
         notes: description,
+        releaseYear,
       });
     }
   }
@@ -853,6 +897,7 @@ function parseBggTable(table: CsvTable): ParseResult {
       table.col(row, "preordered") === "1";
     const comment = cleanHtmlNotes(table.col(row, "comment", "wishlistcomment"));
     const lastModified = parseFlexibleDate(table.col(row, "lastmodified")) ?? Date.now();
+    const releaseYear = parseReleaseYearInput(table.col(row, "yearpublished", "Year Published", "Year"));
 
     if (hasRating || numPlays > 0) {
       rows.push({
@@ -861,6 +906,7 @@ function parseBggTable(table: CsvTable): ParseResult {
         type: "boardgame",
         date: lastModified,
         notes: comment,
+        releaseYear,
         rating: starRating,
         ratingSystem: starRating !== undefined ? "stars_5" : undefined,
       });
@@ -871,6 +917,7 @@ function parseBggTable(table: CsvTable): ParseResult {
         type: "boardgame",
         date: lastModified,
         notes: comment,
+        releaseYear,
       });
     }
   }
@@ -1115,6 +1162,7 @@ export function parseLetterboxdZip(bytes: Uint8Array): ParseResult {
       date: film.watchedDate ?? film.date ?? Date.now(),
       creator: film.creator,
       notes: film.review,
+      releaseYear: parseReleaseYearInput(film.year ?? ""),
       tags: film.tags ? parseTagList(film.tags) : undefined,
       rating: film.rating,
       ratingSystem: film.rating !== undefined ? "stars_5" : undefined,
@@ -1135,6 +1183,7 @@ export function parseLetterboxdZip(bytes: Uint8Array): ParseResult {
         title: name,
         type: "movie",
         date: parseFlexibleDate(tableColSafe(watchlist, row, "Date")) ?? Date.now(),
+        releaseYear: parseReleaseYearInput(year),
       });
     }
   }
@@ -1175,6 +1224,7 @@ function parseLetterboxdCsvTable(table: CsvTable, fileName?: string): ParseResul
         title: name,
         type: "movie",
         date: parseFlexibleDate(table.col(row, "Date")) ?? Date.now(),
+        releaseYear: parseReleaseYearInput(table.col(row, "Year")),
       });
     }
     return {
@@ -1206,6 +1256,7 @@ function parseLetterboxdCsvTable(table: CsvTable, fileName?: string): ParseResul
       date: film.watchedDate ?? film.date ?? Date.now(),
       creator: film.creator,
       notes: film.review,
+      releaseYear: parseReleaseYearInput(film.year ?? ""),
       tags: film.tags ? parseTagList(film.tags) : undefined,
       rating: film.rating,
       ratingSystem: film.rating !== undefined ? "stars_5" : undefined,
@@ -1289,6 +1340,12 @@ function parseGenericTable(table: CsvTable, options: GenericImportOptions): Pars
       table.col(row, "Creator", "Author", "Authors", "Director", "Directors", "Developer", "Designer") ||
       undefined;
     const notes = cleanHtmlNotes(table.col(row, "Notes", "Review", "Comment", "Comments", "Description"));
+    const notesSpoiler = parseBooleanFlag(
+      table.col(row, "Notes Spoiler", "notesSpoiler", "Spoiler")
+    ) ? true : undefined;
+    const releaseYear = parseReleaseYearInput(
+      table.col(row, "Release Year", "Year", "Publication Year", "Original Publication Year", "Year Published", "Published")
+    );
     const date =
       parseFlexibleDate(
         table.col(row, "Date", "Date Watched", "Date Read", "Date Finished", "Date Added", "Completed", "Created")
@@ -1316,6 +1373,8 @@ function parseGenericTable(table: CsvTable, options: GenericImportOptions): Pars
         date,
         creator,
         notes,
+        notesSpoiler,
+        releaseYear,
         rating,
         ratingSystem,
       });
@@ -1327,6 +1386,8 @@ function parseGenericTable(table: CsvTable, options: GenericImportOptions): Pars
         date,
         creator,
         notes,
+        notesSpoiler,
+        releaseYear,
         progress: 0,
       });
     } else if (status === "dnf") {
@@ -1337,6 +1398,8 @@ function parseGenericTable(table: CsvTable, options: GenericImportOptions): Pars
         date,
         creator,
         notes,
+        notesSpoiler,
+        releaseYear,
       });
     } else {
       rows.push({
@@ -1346,6 +1409,8 @@ function parseGenericTable(table: CsvTable, options: GenericImportOptions): Pars
         date,
         creator,
         notes,
+        notesSpoiler,
+        releaseYear,
       });
     }
   }

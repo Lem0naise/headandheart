@@ -1,7 +1,7 @@
 import { getAuthUserId } from "@convex-dev/auth/server";
 import { v } from "convex/values";
 import { internalMutation, internalQuery, query } from "./_generated/server";
-import { validateMediaFields } from "./validation";
+import { parseReleaseYear, validateMediaFields } from "./validation";
 import { mediaTypeValidator } from "./listHelpers";
 import { rankCatalogMatches } from "./catalogSearch";
 
@@ -142,31 +142,44 @@ export const linkBackfillItems = internalMutation({
   handler: async (ctx, args) => {
     const catalog = await ctx.db.get("catalog", args.catalogId);
     if (!catalog) throw new Error("Catalog entry not found");
+    const releaseYear = parseReleaseYear(catalog.year);
     let linked = 0;
     for (const item of args.items) {
       if (item.status === "library") {
         const id = ctx.db.normalizeId("mediaEntries", item.id);
         const doc = id ? await ctx.db.get("mediaEntries", id) : null;
         if (!doc || doc.catalogId || doc.type !== catalog.type) continue;
-        await ctx.db.patch("mediaEntries", doc._id, { catalogId: args.catalogId });
+        await ctx.db.patch("mediaEntries", doc._id, {
+          catalogId: args.catalogId,
+          ...(doc.releaseYear === undefined && releaseYear !== undefined ? { releaseYear } : {}),
+        });
         linked++;
       } else if (item.status === "currently") {
         const id = ctx.db.normalizeId("currentlyItems", item.id);
         const doc = id ? await ctx.db.get("currentlyItems", id) : null;
         if (!doc || doc.catalogId || doc.type !== catalog.type) continue;
-        await ctx.db.patch("currentlyItems", doc._id, { catalogId: args.catalogId });
+        await ctx.db.patch("currentlyItems", doc._id, {
+          catalogId: args.catalogId,
+          ...(doc.releaseYear === undefined && releaseYear !== undefined ? { releaseYear } : {}),
+        });
         linked++;
       } else if (item.status === "wishlist") {
         const id = ctx.db.normalizeId("wishlistItems", item.id);
         const doc = id ? await ctx.db.get("wishlistItems", id) : null;
         if (!doc || doc.catalogId || doc.type !== catalog.type) continue;
-        await ctx.db.patch("wishlistItems", doc._id, { catalogId: args.catalogId });
+        await ctx.db.patch("wishlistItems", doc._id, {
+          catalogId: args.catalogId,
+          ...(doc.releaseYear === undefined && releaseYear !== undefined ? { releaseYear } : {}),
+        });
         linked++;
       } else {
         const id = ctx.db.normalizeId("dnfItems", item.id);
         const doc = id ? await ctx.db.get("dnfItems", id) : null;
         if (!doc || doc.catalogId || doc.type !== catalog.type) continue;
-        await ctx.db.patch("dnfItems", doc._id, { catalogId: args.catalogId });
+        await ctx.db.patch("dnfItems", doc._id, {
+          catalogId: args.catalogId,
+          ...(doc.releaseYear === undefined && releaseYear !== undefined ? { releaseYear } : {}),
+        });
         linked++;
       }
     }

@@ -74,7 +74,8 @@ export type StatsSectionId =
   | "starDistribution"
   | "byType"
   | "journey"
-  | "vsWorld";
+  | "vsWorld"
+  | "releaseDecades";
 
 export interface StatsVisibility {
   journalStats: boolean;
@@ -86,6 +87,7 @@ export interface StatsVisibility {
   byType: boolean;
   journey: boolean;
   vsWorld: boolean;
+  releaseDecades: boolean;
 }
 
 export const DEFAULT_STATS_VISIBILITY: StatsVisibility = {
@@ -98,6 +100,7 @@ export const DEFAULT_STATS_VISIBILITY: StatsVisibility = {
   byType: false,
   journey: false,
   vsWorld: false,
+  releaseDecades: false,
 };
 
 export interface YearlyGoal {
@@ -114,6 +117,7 @@ export interface RelogEntry {
   rating?: number;
   ratingSystem?: RatingSystem;
   notes?: string;
+  notesSpoiler?: boolean;
 }
 
 export interface UserSettings {
@@ -186,6 +190,8 @@ export interface MediaEntry {
   startedAt?: number;
   creator?: string;
   notes?: string;
+  notesSpoiler?: boolean;
+  releaseYear?: number;
   posterUrl?: string;
   isFavorite?: boolean;
   tags?: string[];
@@ -201,6 +207,8 @@ export interface WishlistItem {
   startedAt?: number;
   creator?: string;
   notes?: string;
+  notesSpoiler?: boolean;
+  releaseYear?: number;
   posterUrl?: string;
   tags?: string[];
 }
@@ -215,6 +223,8 @@ export interface CurrentlyItem {
   progress: number;
   creator?: string;
   notes?: string;
+  notesSpoiler?: boolean;
+  releaseYear?: number;
   totalPages?: number;
   totalEpisodes?: number;
   currentSeason?: number;
@@ -238,6 +248,8 @@ export interface DnfItem {
   currentEpisode?: number;
   creator?: string;
   notes?: string;
+  notesSpoiler?: boolean;
+  releaseYear?: number;
   reason?: string;
   posterUrl?: string;
   tags?: string[];
@@ -256,6 +268,7 @@ export interface HydratedListItem {
   type: MediaType;
   creator?: string;
   posterUrl?: string;
+  releaseYear?: number;
   activityDate: number;
   headRating?: number;
   heartRating?: number;
@@ -562,6 +575,7 @@ function journalSearchHaystack(item: UnifiedMedia): string {
   return [
     item.title,
     item.creator ?? "",
+    item.releaseYear != null ? String(item.releaseYear) : "",
     item.notes ?? "",
     dnfReason ?? "",
     tags.join(" "),
@@ -726,6 +740,55 @@ export function filterAndSortJournalItems(
   return sortUnifiedItems(filtered, sortOption);
 }
 
+function escapeCsvField(value: string): string {
+  return `"${value.replace(/"/g, '""')}"`;
+}
+
+/** Serializes unified journal items to the canonical Head & Heart CSV format. */
+export function buildJournalCsv(items: readonly UnifiedMedia[]): string {
+  const header =
+    "status,title,type,headRating,heartRating,date,notes,posterUrl,progress,totalPages,totalEpisodes,currentSeason,currentEpisode,rating,ratingSystem,creator,wishlistedAt,startedAt,isFavorite,tags,reason,relogs,catalogId,releaseYear,notesSpoiler";
+  const rows = items.map((item) => {
+    const library = item.status === "library" ? item : null;
+    const current = item.status === "currently" ? item : null;
+    const dnf = item.status === "dnf" ? item : null;
+    const wishlist = item.status === "wishlist" ? item : null;
+    const date = new Date(item.activityDate).toISOString().split("T")[0];
+    const wishlistedAt = library?.wishlistedAt ?? current?.wishlistedAt ?? dnf?.wishlistedAt;
+    const startedAt = library?.startedAt ?? wishlist?.startedAt ?? dnf?.startedAt;
+    const tagsStr = item.tags?.length ? item.tags.join("|") : "";
+    const relogsStr = library?.relogs?.length ? JSON.stringify(library.relogs) : "";
+    return [
+      item.status,
+      escapeCsvField(item.title),
+      item.type,
+      library?.headRating ?? "",
+      library?.heartRating ?? "",
+      date,
+      item.notes ? escapeCsvField(item.notes) : "",
+      item.posterUrl ? escapeCsvField(item.posterUrl) : "",
+      current?.progress ?? dnf?.progress ?? "",
+      current?.totalPages ?? dnf?.totalPages ?? "",
+      current?.totalEpisodes ?? dnf?.totalEpisodes ?? "",
+      current?.currentSeason ?? dnf?.currentSeason ?? "",
+      current?.currentEpisode ?? dnf?.currentEpisode ?? "",
+      library?.rating ?? "",
+      library?.ratingSystem ?? "",
+      item.creator ? escapeCsvField(item.creator) : "",
+      wishlistedAt ? new Date(wishlistedAt).toISOString().split("T")[0] : "",
+      startedAt ? new Date(startedAt).toISOString().split("T")[0] : "",
+      item.status === "library" && item.isFavorite ? "true" : "",
+      tagsStr ? escapeCsvField(tagsStr) : "",
+      dnf?.reason ? escapeCsvField(dnf.reason) : "",
+      relogsStr ? escapeCsvField(relogsStr) : "",
+      item.catalogId ?? "",
+      item.releaseYear ?? "",
+      item.notesSpoiler ? "true" : "",
+    ].join(",");
+  });
+  return [header, ...rows].join("\n");
+}
+
 export function friendlyType(type: string) {
   return type === "tvshow" ? "TV shows" : type === "videogame" ? "video games" : type === "boardgame" ? "board games" : `${type}s`;
 }
@@ -755,6 +818,42 @@ export function countEntriesByMediaType(
   return counts;
 }
 
+
+export interface ReleaseDecadeStat {
+  decade: number;
+  label: string;
+  count: number;
+  ratedCount: number;
+  averageRating: number | null;
+}
+
+/** Groups entries with a valid optional release year into chronological decade buckets. */
+export function computeReleaseDecadeStats(entries: MediaEntry[]): ReleaseDecadeStat[] {
+  const buckets = new Map<number, { count: number; ratedCount: number; scoreSum: number }>();
+  for (const entry of entries) {
+    const year = entry.releaseYear;
+    if (year === undefined || !Number.isInteger(year) || year < 1000 || year > 2100) continue;
+    const decade = Math.floor(year / 10) * 10;
+    const bucket = buckets.get(decade) ?? { count: 0, ratedCount: 0, scoreSum: 0 };
+    bucket.count++;
+    const score = getNormalizedScore(entry);
+    if (score !== null) {
+      bucket.ratedCount++;
+      bucket.scoreSum += score;
+    }
+    buckets.set(decade, bucket);
+  }
+  return [...buckets.entries()]
+    .sort((a, b) => a[0] - b[0])
+    .map(([decade, bucket]) => ({
+      decade,
+      label: `${decade}s`,
+      count: bucket.count,
+      ratedCount: bucket.ratedCount,
+      averageRating: bucket.ratedCount > 0 ? bucket.scoreSum / bucket.ratedCount : null,
+    }));
+}
+
 export function computeJournalStats(entries: MediaEntry[]) {
   const hhEntries = entries.filter(isHeadHeartEntry);
   const ratedEntries = entries
@@ -780,6 +879,7 @@ export function computeJournalStats(entries: MediaEntry[]) {
       personality: { title: "Balanced", icon: "❀" },
       headHeartInsight: "Log a rating to begin.",
       favorites: [] as { entry: MediaEntry; score: number | null }[],
+      releaseDecades: [] as ReleaseDecadeStat[],
       journey: {
         hasAny: false,
         avgFinishMs: null as number | null,
@@ -950,6 +1050,7 @@ export function computeJournalStats(entries: MediaEntry[]) {
     personality,
     headHeartInsight,
     favorites,
+    releaseDecades: computeReleaseDecadeStats(entries),
     journey,
   };
 }
@@ -1000,6 +1101,7 @@ export function getEntriesForYear(
         rating: latest.rating,
         ratingSystem: latest.ratingSystem,
         notes: latest.notes,
+        notesSpoiler: latest.notesSpoiler ?? e.notesSpoiler,
         isReexperienceInYear: hadEarlierLog,
       });
     }

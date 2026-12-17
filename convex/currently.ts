@@ -3,13 +3,14 @@ import { query, mutation } from "./_generated/server";
 import { getAuthUserId } from "@convex-dev/auth/server";
 import { ratingSystemValidator } from "./users";
 import { validateRatings } from "./ratingHelpers";
-import { normalizeMediaTitle, validateMediaFields } from "./validation";
+import { normalizeMediaTitle, normalizeReleaseYear, validateMediaFields } from "./validation";
 import {
   catalogIdValidator,
   mediaTypeValidator,
   migrateListItems,
   normalizeTags,
   nullableCatalogIdValidator,
+  nullableReleaseYearValidator,
   removeListItemsForItem,
   validateCatalogRef,
 } from "./listHelpers";
@@ -22,6 +23,8 @@ export const addCurrentlyItem = mutation({
     progress: v.number(),
     creator: v.optional(v.string()),
     notes: v.optional(v.string()),
+    notesSpoiler: v.optional(v.boolean()),
+    releaseYear: v.optional(v.number()),
     totalPages: v.optional(v.number()),
     totalEpisodes: v.optional(v.number()),
     currentSeason: v.optional(v.number()),
@@ -43,6 +46,8 @@ export const addCurrentlyItem = mutation({
       progress: args.progress,
       creator: args.creator,
       notes: args.notes,
+      notesSpoiler: args.notesSpoiler === true ? true : undefined,
+      releaseYear: normalizeReleaseYear(args.releaseYear),
       totalPages: args.totalPages,
       totalEpisodes: args.totalEpisodes,
       currentSeason: args.currentSeason,
@@ -86,6 +91,8 @@ export const updateCurrentlyItem = mutation({
     progress: v.optional(v.number()),
     creator: v.optional(v.string()),
     notes: v.optional(v.string()),
+    notesSpoiler: v.optional(v.boolean()),
+    releaseYear: nullableReleaseYearValidator,
     totalPages: v.optional(v.number()),
     totalEpisodes: v.optional(v.number()),
     currentSeason: v.optional(v.number()),
@@ -108,6 +115,8 @@ export const updateCurrentlyItem = mutation({
     if (args.progress !== undefined) updates.progress = args.progress;
     if (args.creator !== undefined) updates.creator = args.creator || undefined;
     if (args.notes !== undefined) updates.notes = args.notes || undefined;
+    if (args.notesSpoiler !== undefined) updates.notesSpoiler = args.notesSpoiler ? true : undefined;
+    if (args.releaseYear !== undefined) updates.releaseYear = normalizeReleaseYear(args.releaseYear);
     if (args.totalPages !== undefined) updates.totalPages = args.totalPages;
     if (args.totalEpisodes !== undefined) updates.totalEpisodes = args.totalEpisodes;
     if (args.currentSeason !== undefined) updates.currentSeason = args.currentSeason;
@@ -154,6 +163,8 @@ export const promoteToCurrently = mutation({
       progress: 0,
       creator: wishlistItem.creator,
       notes: wishlistItem.notes,
+      notesSpoiler: wishlistItem.notesSpoiler,
+      releaseYear: wishlistItem.releaseYear,
       posterUrl: wishlistItem.posterUrl,
       tags: wishlistItem.tags,
       catalogId: wishlistItem.catalogId,
@@ -172,6 +183,7 @@ export const completeCurrently = mutation({
     ratingSystem: v.optional(ratingSystemValidator),
     dateWatched: v.number(),
     notes: v.optional(v.string()),
+    notesSpoiler: v.optional(v.boolean()),
   },
   handler: async (ctx, args) => {
     const userId = await getAuthUserId(ctx);
@@ -180,6 +192,7 @@ export const completeCurrently = mutation({
     if (!currentlyItem) throw new Error("Item not found");
     if (currentlyItem.userId !== userId) throw new Error("Not authorized");
     validateRatings(args);
+    validateMediaFields(args);
     const newId = await ctx.db.insert("mediaEntries", {
       userId,
       title: currentlyItem.title,
@@ -194,6 +207,13 @@ export const completeCurrently = mutation({
       startedAt: currentlyItem.dateStarted,
       creator: currentlyItem.creator,
       notes: args.notes ?? currentlyItem.notes,
+      notesSpoiler:
+        args.notesSpoiler !== undefined
+          ? args.notesSpoiler
+            ? true
+            : undefined
+          : currentlyItem.notesSpoiler,
+      releaseYear: currentlyItem.releaseYear,
       posterUrl: currentlyItem.posterUrl,
       tags: currentlyItem.tags,
       catalogId: currentlyItem.catalogId,
@@ -219,6 +239,8 @@ export const demoteCurrently = mutation({
       startedAt: currentlyItem.dateStarted,
       creator: currentlyItem.creator,
       notes: currentlyItem.notes,
+      notesSpoiler: currentlyItem.notesSpoiler,
+      releaseYear: currentlyItem.releaseYear,
       posterUrl: currentlyItem.posterUrl,
       tags: currentlyItem.tags,
       catalogId: currentlyItem.catalogId,
@@ -236,6 +258,8 @@ export const bulkAddCurrentlyItems = mutation({
       dateStarted: v.number(),
       progress: v.number(),
       notes: v.optional(v.string()),
+      notesSpoiler: v.optional(v.boolean()),
+      releaseYear: v.optional(v.number()),
       totalPages: v.optional(v.number()),
       totalEpisodes: v.optional(v.number()),
       currentSeason: v.optional(v.number()),
@@ -257,6 +281,8 @@ export const bulkAddCurrentlyItems = mutation({
         dateStarted: item.dateStarted,
         progress: item.progress,
         notes: item.notes,
+        notesSpoiler: item.notesSpoiler === true ? true : undefined,
+        releaseYear: normalizeReleaseYear(item.releaseYear),
         totalPages: item.totalPages,
         totalEpisodes: item.totalEpisodes,
         currentSeason: item.currentSeason,

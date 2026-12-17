@@ -7,7 +7,7 @@ import {
     normalizeMediaEntryRating,
     validateRatings,
 } from "./ratingHelpers";
-import { normalizeMediaTitle, validateMediaFields } from "./validation";
+import { normalizeMediaTitle, normalizeReleaseYear, validateMediaFields } from "./validation";
 import {
     catalogIdValidator,
     itemStatusValidator,
@@ -15,6 +15,7 @@ import {
     migrateListItems,
     normalizeTags,
     nullableCatalogIdValidator,
+    nullableReleaseYearValidator,
     removeListItemsForItem,
     validateCatalogRef,
 } from "./listHelpers";
@@ -57,6 +58,8 @@ export const addMediaEntry = mutation({
         dateWatched: v.number(),
         creator: v.optional(v.string()),
         notes: v.optional(v.string()),
+        notesSpoiler: v.optional(v.boolean()),
+        releaseYear: v.optional(v.number()),
         posterUrl: v.optional(v.string()),
         isFavorite: v.optional(v.boolean()),
         tags: v.optional(v.array(v.string())),
@@ -85,6 +88,8 @@ export const addMediaEntry = mutation({
             dateWatched: args.dateWatched,
             creator: args.creator,
             notes: args.notes,
+            notesSpoiler: args.notesSpoiler === true ? true : undefined,
+            releaseYear: normalizeReleaseYear(args.releaseYear),
             posterUrl: args.posterUrl,
             isFavorite: args.isFavorite === true ? true : undefined,
             favoritedAt: args.isFavorite === true ? Date.now() : undefined,
@@ -163,6 +168,8 @@ export const updateMediaEntry = mutation({
         dateWatched: v.optional(v.number()),
         creator: v.optional(v.string()),
         notes: v.optional(v.string()),
+        notesSpoiler: v.optional(v.boolean()),
+        releaseYear: nullableReleaseYearValidator,
         posterUrl: v.optional(v.string()),
         isFavorite: v.optional(v.boolean()),
         tags: v.optional(v.array(v.string())),
@@ -218,6 +225,8 @@ export const updateMediaEntry = mutation({
         if (args.dateWatched !== undefined) updates.dateWatched = args.dateWatched;
         if (args.creator !== undefined) updates.creator = args.creator || undefined;
         if (args.notes !== undefined) updates.notes = args.notes || undefined;
+        if (args.notesSpoiler !== undefined) updates.notesSpoiler = args.notesSpoiler ? true : undefined;
+        if (args.releaseYear !== undefined) updates.releaseYear = normalizeReleaseYear(args.releaseYear);
         if (args.posterUrl !== undefined) updates.posterUrl = args.posterUrl;
         if (args.isFavorite !== undefined) {
             updates.isFavorite = args.isFavorite ? true : undefined;
@@ -252,6 +261,7 @@ export const logReexperience = mutation({
         ratingSystem: v.optional(ratingSystemValidator),
         clearRating: v.optional(v.boolean()),
         notes: v.optional(v.string()),
+        notesSpoiler: v.optional(v.boolean()),
     },
     handler: async (ctx, args) => {
         const userId = await getAuthUserId(ctx);
@@ -287,6 +297,7 @@ export const logReexperience = mutation({
                         ? args.ratingSystem
                         : undefined,
                 notes: args.notes?.trim() || undefined,
+                notesSpoiler: args.notesSpoiler ? true : undefined,
             };
             const nextRelogs = [...existingRelogs, olderEntry].sort((a, b) => b.date - a.date);
             await ctx.db.patch("mediaEntries", args.id, { relogs: nextRelogs });
@@ -301,6 +312,7 @@ export const logReexperience = mutation({
             rating: entry.rating,
             ratingSystem: entry.ratingSystem,
             notes: entry.notes,
+            notesSpoiler: entry.notesSpoiler,
         };
 
         const nextRelogs = [...existingRelogs, priorSnapshot].sort((a, b) => b.date - a.date);
@@ -309,6 +321,7 @@ export const logReexperience = mutation({
             dateWatched: args.dateWatched,
             relogs: nextRelogs,
             notes: args.notes?.trim() || undefined,
+            notesSpoiler: args.notesSpoiler ? true : undefined,
         };
 
         if (args.clearRating || args.ratingSystem === "none") {
@@ -470,6 +483,8 @@ export const moveItemStatus = mutation({
         date: v.number(),
         creator: v.optional(v.string()),
         notes: v.optional(v.string()),
+        notesSpoiler: v.optional(v.boolean()),
+        releaseYear: nullableReleaseYearValidator,
         reason: v.optional(v.string()),
         posterUrl: v.optional(v.string()),
         headRating: v.optional(v.number()),
@@ -503,6 +518,8 @@ export const moveItemStatus = mutation({
         let preservedStartedAt: number | undefined;
         let preservedTags: string[] | undefined;
         let preservedCatalogId: Id<"catalog"> | undefined;
+        let preservedNotesSpoiler: boolean | undefined;
+        let preservedReleaseYear: number | undefined;
         let oldItemId: string;
 
         if (args.fromStatus === "library") {
@@ -512,6 +529,8 @@ export const moveItemStatus = mutation({
             preservedWishlistedAt = existing.wishlistedAt;
             preservedStartedAt = existing.startedAt;
             preservedTags = existing.tags;
+            preservedNotesSpoiler = existing.notesSpoiler;
+            preservedReleaseYear = existing.releaseYear;
             preservedCatalogId = existing.type === args.type ? existing.catalogId : undefined;
             oldItemId = args.libraryId;
             await ctx.db.delete("mediaEntries", args.libraryId);
@@ -522,6 +541,8 @@ export const moveItemStatus = mutation({
             preservedWishlistedAt = existing.wishlistedAt;
             preservedStartedAt = existing.dateStarted;
             preservedTags = existing.tags;
+            preservedNotesSpoiler = existing.notesSpoiler;
+            preservedReleaseYear = existing.releaseYear;
             preservedCatalogId = existing.type === args.type ? existing.catalogId : undefined;
             oldItemId = args.currentlyId;
             await ctx.db.delete("currentlyItems", args.currentlyId);
@@ -532,6 +553,8 @@ export const moveItemStatus = mutation({
             preservedWishlistedAt = existing.dateAdded;
             preservedStartedAt = existing.startedAt;
             preservedTags = existing.tags;
+            preservedNotesSpoiler = existing.notesSpoiler;
+            preservedReleaseYear = existing.releaseYear;
             preservedCatalogId = existing.type === args.type ? existing.catalogId : undefined;
             oldItemId = args.wishlistId;
             await ctx.db.delete("wishlistItems", args.wishlistId);
@@ -542,6 +565,8 @@ export const moveItemStatus = mutation({
             preservedWishlistedAt = existing.wishlistedAt;
             preservedStartedAt = existing.startedAt;
             preservedTags = existing.tags;
+            preservedNotesSpoiler = existing.notesSpoiler;
+            preservedReleaseYear = existing.releaseYear;
             preservedCatalogId = existing.type === args.type ? existing.catalogId : undefined;
             oldItemId = args.dnfId;
             await ctx.db.delete("dnfItems", args.dnfId);
@@ -549,6 +574,16 @@ export const moveItemStatus = mutation({
 
         const nextTags = args.tags !== undefined ? normalizeTags(args.tags) : preservedTags;
         const nextCatalogId = args.catalogId !== undefined ? explicitCatalogId : preservedCatalogId;
+        const nextReleaseYear =
+            args.releaseYear !== undefined
+                ? normalizeReleaseYear(args.releaseYear)
+                : preservedReleaseYear;
+        const nextNotesSpoiler =
+            args.notesSpoiler !== undefined
+                ? args.notesSpoiler
+                    ? true
+                    : undefined
+                : preservedNotesSpoiler;
         let newItemId: string;
 
         // Insert destination record
@@ -564,6 +599,8 @@ export const moveItemStatus = mutation({
                 startedAt: preservedStartedAt,
                 creator: args.creator,
                 notes: args.notes,
+                notesSpoiler: nextNotesSpoiler,
+                releaseYear: nextReleaseYear,
                 posterUrl: args.posterUrl,
                 headRating: args.headRating,
                 heartRating: args.heartRating,
@@ -584,6 +621,8 @@ export const moveItemStatus = mutation({
                 progress: args.progress ?? 0,
                 creator: args.creator,
                 notes: args.notes,
+                notesSpoiler: nextNotesSpoiler,
+                releaseYear: nextReleaseYear,
                 posterUrl: args.posterUrl,
                 totalPages: args.totalPages,
                 totalEpisodes: args.totalEpisodes,
@@ -601,6 +640,8 @@ export const moveItemStatus = mutation({
                 startedAt: preservedStartedAt,
                 creator: args.creator,
                 notes: args.notes,
+                notesSpoiler: nextNotesSpoiler,
+                releaseYear: nextReleaseYear,
                 posterUrl: args.posterUrl,
                 tags: nextTags,
                 catalogId: nextCatalogId,
@@ -620,6 +661,8 @@ export const moveItemStatus = mutation({
                 currentEpisode: args.currentEpisode,
                 creator: args.creator,
                 notes: args.notes,
+                notesSpoiler: nextNotesSpoiler,
+                releaseYear: nextReleaseYear,
                 reason: args.reason?.trim() || undefined,
                 posterUrl: args.posterUrl,
                 tags: nextTags,

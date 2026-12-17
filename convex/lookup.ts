@@ -6,6 +6,7 @@ import type { Id } from "./_generated/dataModel";
 import { v } from "convex/values";
 import { getAuthUserId } from "@convex-dev/auth/server";
 import { mediaTypeValidator } from "./listHelpers";
+import { parseReleaseYear } from "./validation";
 
 const TMDB_BASE = "https://api.themoviedb.org/3";
 const OL_BASE = "https://openlibrary.org";
@@ -1215,15 +1216,18 @@ type ImportBackfillBatchItem = {
   type: MediaType;
   posterUrl?: string;
   creator?: string;
+  releaseYear?: number;
   catalogId?: Id<"catalog">;
   needsPoster: boolean;
   needsCreator: boolean;
   needsCatalog: boolean;
+  needsReleaseYear: boolean;
 };
 
 type ImportBackfillPatch = {
   posterUrl?: string;
   creator?: string;
+  releaseYear?: number;
   catalogId?: Id<"catalog">;
 };
 
@@ -1234,16 +1238,18 @@ async function enrichBackfillItem(
   if (!item.exists) return {};
   let posterUrl: string | undefined;
   let creator: string | undefined;
+  let releaseYear: number | undefined;
   let catalogId: Id<"catalog"> | undefined = item.catalogId;
 
   // If the item already has a catalog link, reuse that catalog metadata before
   // making any provider request.
-  if (catalogId && (item.needsPoster || item.needsCreator)) {
+  if (catalogId && (item.needsPoster || item.needsCreator || item.needsReleaseYear)) {
     const catalog = (await ctx.runQuery(internal.catalog.getInternal, {
       id: catalogId,
-    })) as { posterUrl?: string; creator?: string } | null;
+    })) as { posterUrl?: string; creator?: string; year?: string } | null;
     if (item.needsPoster) posterUrl = catalog?.posterUrl;
     if (item.needsCreator) creator = catalog?.creator;
+    if (item.needsReleaseYear) releaseYear = parseReleaseYear(catalog?.year);
   }
 
   // Local-first: reuse an existing Head & Heart media entry / catalog link for
@@ -1252,18 +1258,25 @@ async function enrichBackfillItem(
     const local = (await ctx.runQuery(internal.mediaImport.findLocalCatalogMatch, {
       type: item.type,
       title: item.title,
-    })) as { catalogId: Id<"catalog">; posterUrl?: string; creator?: string } | null;
+    })) as {
+      catalogId: Id<"catalog">;
+      posterUrl?: string;
+      creator?: string;
+      releaseYear?: number;
+    } | null;
     if (local) {
       catalogId = local.catalogId;
       if (item.needsPoster && !posterUrl) posterUrl = local.posterUrl;
       if (item.needsCreator && !creator) creator = local.creator;
+      if (item.needsReleaseYear && releaseYear === undefined) releaseYear = local.releaseYear;
     }
   }
 
   const stillNeedsExternal =
     (item.needsPoster && !posterUrl) ||
     (item.needsCreator && !creator) ||
-    (item.needsCatalog && !catalogId);
+    (item.needsCatalog && !catalogId) ||
+    (item.needsReleaseYear && releaseYear === undefined);
   if (stillNeedsExternal) {
     const results = await searchMediaForType(item.type, item.title);
     if (results.length > 0) {
@@ -1289,14 +1302,17 @@ async function enrichBackfillItem(
           (await resolveCatalogForProvider(ctx, item.type, best.providerId)) ?? undefined;
       }
 
-      let catalogDoc: { posterUrl?: string; creator?: string } | null | undefined;
+      let catalogDoc: { posterUrl?: string; creator?: string; year?: string } | null | undefined;
       if (catalogId) {
         catalogDoc = (await ctx.runQuery(internal.catalog.getInternal, {
           id: catalogId,
-        })) as { posterUrl?: string; creator?: string } | null;
+        })) as { posterUrl?: string; creator?: string; year?: string } | null;
       }
       if (item.needsPoster && !posterUrl) {
         posterUrl = catalogDoc?.posterUrl ?? best.poster;
+      }
+      if (item.needsReleaseYear && releaseYear === undefined) {
+        releaseYear = parseReleaseYear(catalogDoc?.year) ?? parseReleaseYear(best.year);
       }
       if (item.needsCreator && !creator) {
         creator = catalogDoc?.creator ?? best.creator;
@@ -1318,6 +1334,7 @@ async function enrichBackfillItem(
   return {
     posterUrl,
     creator,
+    releaseYear: item.needsReleaseYear ? releaseYear : undefined,
     catalogId: item.needsCatalog ? catalogId : undefined,
   };
 }
@@ -1357,6 +1374,7 @@ export const processImportBackfill = internalAction({
       id: string;
       posterUrl?: string;
       creator?: string;
+      releaseYear?: number;
       catalogId?: Id<"catalog">;
     }> = new Array(batch.items.length);
     let cursor = 0;

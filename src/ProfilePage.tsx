@@ -153,6 +153,55 @@ function CompactPosterRating({ entry, showFavorite = true }: { entry: MediaEntry
   );
 }
 
+function ProfileSpoilerNote({
+  text,
+  spoiler,
+  className,
+}: {
+  text: string;
+  spoiler?: boolean;
+  className?: string;
+}) {
+  const [revealed, setRevealed] = useState(false);
+  if (!spoiler) return <p className={className}>{text}</p>;
+  if (!revealed) {
+    return (
+      <div className="spoiler-note">
+        <p className={`${className ?? ""} spoiler-hidden`} aria-hidden="true">
+          Spoiler hidden
+        </p>
+        <button
+          type="button"
+          className="spoiler-reveal-btn"
+          onClick={(event) => {
+            event.preventDefault();
+            event.stopPropagation();
+            setRevealed(true);
+          }}
+        >
+          Reveal spoiler notes
+        </button>
+      </div>
+    );
+  }
+  return (
+    <div className="spoiler-note is-revealed">
+      <p className={className}>{text}</p>
+      <button
+        type="button"
+        className="spoiler-hide-btn"
+        onClick={(event) => {
+          event.preventDefault();
+          event.stopPropagation();
+          setRevealed(false);
+        }}
+      >
+        Hide spoiler
+      </button>
+    </div>
+  );
+}
+
 function ProfileEntryModal({
   entry,
   onClose,
@@ -208,6 +257,7 @@ function ProfileEntryModal({
               <h2 className="detail-title">{entry.title}</h2>
               <p className="text-sm opacity-75 capitalize">
                 {friendlyType(entry.type)}
+                {entry.releaseYear ? ` · ${entry.releaseYear}` : ""}
                 {entry.creator ? ` · ${entry.creator}` : ""}
               </p>
               <p className="detail-dates">
@@ -227,7 +277,12 @@ function ProfileEntryModal({
             </div>
           </div>
           {entry.notes && (
-            <p className={`detail-note type-${entry.type}`}>{entry.notes}</p>
+            <ProfileSpoilerNote
+              key={entry._id}
+              text={entry.notes}
+              spoiler={entry.notesSpoiler}
+              className={`detail-note type-${entry.type}`}
+            />
           )}
         </div>
         {actions && (
