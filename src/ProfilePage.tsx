@@ -102,7 +102,7 @@ function mediaFallbackEmoji(type: MediaType): string {
   }
 }
 
-function CompactPosterRating({ entry }: { entry: MediaEntry }) {
+function CompactPosterRating({ entry, showFavorite = true }: { entry: MediaEntry; showFavorite?: boolean }) {
   const score = getNormalizedScore(entry);
   const sys =
     entry.ratingSystem ??
@@ -112,7 +112,7 @@ function CompactPosterRating({ entry }: { entry: MediaEntry }) {
     return (
       <span className="lb-rating-row">
         <span className="opacity-40">—</span>
-        {entry.isFavorite && <span className="lb-fav-star" title="Favourite">★</span>}
+        {showFavorite && entry.isFavorite && <span className="lb-fav-star" title="Favourite">★</span>}
       </span>
     );
   }
@@ -121,7 +121,7 @@ function CompactPosterRating({ entry }: { entry: MediaEntry }) {
     return (
       <span className="lb-rating-row" title={entry.rating === 1 ? "Liked" : "Disliked"}>
         <span>{entry.rating === 1 ? "👍" : "👎"}</span>
-        {entry.isFavorite && <span className="lb-fav-star" title="Favourite">★</span>}
+        {showFavorite && entry.isFavorite && <span className="lb-fav-star" title="Favourite">★</span>}
       </span>
     );
   }
@@ -130,7 +130,7 @@ function CompactPosterRating({ entry }: { entry: MediaEntry }) {
     return (
       <span className="lb-rating-row">
         <HeadHeartDial head={entry.headRating} heart={entry.heartRating} size={48} />
-        {entry.isFavorite && <span className="lb-fav-star" title="Favourite">★</span>}
+        {showFavorite && entry.isFavorite && <span className="lb-fav-star" title="Favourite">★</span>}
       </span>
     );
   }
@@ -146,7 +146,7 @@ function CompactPosterRating({ entry }: { entry: MediaEntry }) {
         {"★".repeat(fullStars)}
         {hasHalf ? "½" : ""}
       </span>
-      {entry.isFavorite && <span className="lb-fav-star" title="Favourite">★</span>}
+      {showFavorite && entry.isFavorite && <span className="lb-fav-star" title="Favourite">★</span>}
     </span>
   );
 }
@@ -176,8 +176,7 @@ function ProfileEntryModal({
       >
         <div className="modal-header">
           <div className="flex items-center gap-2 min-w-0 flex-wrap">
-            {!isHeadHeartEntry(entry) && <CompactPosterRating entry={entry} />}
-            {entry.isFavorite && <span className="fav-btn is-fav">★ Favourite</span>}
+            {entry.isFavorite && <span className="fav-btn is-fav cursor-default">★ Favourite</span>}
           </div>
           <button
             type="button"
@@ -211,11 +210,10 @@ function ProfileEntryModal({
               </p>
               <div className="detail-entry-rating">
                 {isHeadHeartEntry(entry) ? (
-                  <>
-                    <HeadHeartDial head={entry.headRating} heart={entry.heartRating} size={44} />
-                    <span>Head {entry.headRating}/5 · Heart {entry.heartRating}/5</span>
-                  </>
-                ) : <CompactPosterRating entry={entry} />}
+                  <HeadHeartDial head={entry.headRating} heart={entry.heartRating} size={44} />
+                ) : (
+                  <CompactPosterRating entry={entry} showFavorite={false} />
+                )}
               </div>
             </div>
           </div>

@@ -10,6 +10,7 @@ import {
 import { ConvexError } from "convex/values";
 import { useModalDialog } from "./modalA11y";
 import { useOptionalQuery } from "./useOptionalQuery";
+import { sortFriendsByRatingDifference, type FriendRatingRow } from "./friendRatings";
 import { handleRadioGroupKeyDown, handleTabListKeyDown } from "./filterNav";
 import { BrandEmblem, HeadHeartDial } from "./HeadHeartDial";
 import { api } from "../convex/_generated/api";
@@ -903,12 +904,17 @@ function providerName(type: MediaType) {
   return type === "book" ? "Open Library" : type === "movie" || type === "tvshow" ? "TMDB" : "Wikipedia";
 }
 
-function MediaPage({ id, workspace, onToast }: {
+function MediaPage({ id, workspace, onToast, onOpenUsernameProfile }: {
   id: string;
   workspace?: WorkspaceData | null;
   onToast: (message: string) => void;
+  onOpenUsernameProfile?: (username: string) => void;
 }) {
   const page = useCatalogPage(id);
+  const { data: friendsWhoRated, error: friendRatingsError } = useOptionalQuery(
+    api.users.getFriendsWhoRated,
+    workspace && page ? { catalogId: page._id, title: page.title, type: page.type } : "skip"
+  );
   const updateEntry = useMutation(api.mediaEntries.updateMediaEntry);
   const updateCurrently = useMutation(api.currently.updateCurrentlyItem);
   const updateWishlist = useMutation(api.wishlist.updateWishlistItem);
@@ -927,6 +933,15 @@ function MediaPage({ id, workspace, onToast }: {
   const legacy = own ? null : findLegacyMediaMatch(workspace, page.title, page.type, page._id);
   const journalEntry = own ?? legacy;
   const score = journalEntry?.status === "library" ? getNormalizedScore(journalEntry) : null;
+  const hasEntryRating =
+    journalEntry?.status === "library" &&
+    (score !== null || isHeadHeartEntry(journalEntry));
+  const viewerRef = journalEntry?.status === "library"
+    ? { headRating: journalEntry.headRating, heartRating: journalEntry.heartRating, score }
+    : null;
+  const sortedFriendsWhoRated = friendsWhoRated
+    ? sortFriendsByRatingDifference(friendsWhoRated, viewerRef)
+    : [];
   const linkLegacy = async (entry: UnifiedMedia) => {
     if (linking) return;
     setLinking(true);
@@ -1015,11 +1030,10 @@ function MediaPage({ id, workspace, onToast }: {
       {journalEntry && (
         <section className="catalog-journal">
           <h2 className="text-2xl">Your journal</h2>
-          <p>{statusLabel(journalEntry.status)} · {new Date(journalEntry.activityDate).toLocaleDateString()}{score !== null && ` · ${score}/5`}</p>
-          {journalEntry.status === "library" && journalEntry.headRating != null && journalEntry.heartRating != null && (
+          <p className="catalog-journal-meta">{statusLabel(journalEntry.status)} · {new Date(journalEntry.activityDate).toLocaleDateString()}</p>
+          {journalEntry.status === "library" && hasEntryRating && (
             <div className="detail-entry-rating">
-              <HeadHeartDial head={journalEntry.headRating} heart={journalEntry.heartRating} size={44} />
-              <span>Head {journalEntry.headRating}/5 · Heart {journalEntry.heartRating}/5</span>
+              <RatingBadge entry={journalEntry} size={44} />
             </div>
           )}
           {journalEntry.notes && <p className="whitespace-pre-wrap mt-2">{journalEntry.notes}</p>}
@@ -1035,6 +1049,23 @@ function MediaPage({ id, workspace, onToast }: {
           )}
           {linkError && <p role="alert" className="text-sm mt-2">{linkError}</p>}
           <a className="underline block mt-2" href={journalUrl(journalEntry.status, journalEntry._id)}>Open entry →</a>
+        </section>
+      )}
+      {workspace && (
+        <section className="catalog-friends" aria-label="Friends who rated this">
+          <h2 className="text-2xl m-0">Friends who rated this</h2>
+          {friendRatingsError ? (
+            <p role="status" className="margin-note">Friend ratings are unavailable right now.</p>
+          ) : friendsWhoRated === undefined ? (
+            <p role="status" className="margin-note">Loading friend ratings…</p>
+          ) : sortedFriendsWhoRated.length === 0 ? (
+            <p className="margin-note">No friends have rated this.</p>
+          ) : (
+            <FriendRatingsList
+              friends={sortedFriendsWhoRated}
+              onOpenProfile={(username) => onOpenUsernameProfile?.(username)}
+            />
+          )}
         </section>
       )}
       {logging && workspace && <MediaModal initialPick={item} workspace={workspace}
@@ -1069,6 +1100,58 @@ function SidebarAvatar({ name, avatarUrl }: { name: string; avatarUrl?: string }
   return (
     <div className="friend-avatar-placeholder home-sidebar-avatar" aria-hidden="true">
       {initials}
+    </div>
+  );
+}
+
+function FriendRatingsList({
+  friends,
+  onOpenProfile,
+}: {
+  friends: FriendRatingRow[];
+  onOpenProfile?: (username: string) => void;
+}) {
+  return (
+    <div className="friend-ratings-list" aria-live="polite">
+      {friends.map((friend, index) => (
+        <div className="friend-rating-row" key={friend.username ?? index}>
+          <SidebarAvatar name={friend.displayName} avatarUrl={friend.avatarUrl} />
+          <div className="friend-rating-person">
+            {friend.username ? (
+              <a
+                href={`/u/${encodeURIComponent(friend.username)}`}
+                onClick={(event) => {
+                  if (!onOpenProfile) return;
+                  if (
+                    event.defaultPrevented ||
+                    event.button !== 0 ||
+                    event.metaKey ||
+                    event.altKey ||
+                    event.ctrlKey ||
+                    event.shiftKey
+                  ) return;
+                  event.preventDefault();
+                  onOpenProfile(friend.username!);
+                }}
+              >
+                {friend.displayName}
+              </a>
+            ) : (
+              <strong>{friend.displayName}</strong>
+            )}
+            {friend.username && <span>@{friend.username}</span>}
+          </div>
+          {friend.headRating != null && friend.heartRating != null ? (
+            <HeadHeartDial head={friend.headRating} heart={friend.heartRating} size={46} />
+          ) : (
+            <span className="friend-rating-score">
+              {friend.ratingSystem === "thumbs"
+                ? friend.rating === 1 ? "Liked" : "Disliked"
+                : `${friend.score.toFixed(1)} / 5`}
+            </span>
+          )}
+        </div>
+      ))}
     </div>
   );
 }
@@ -1184,7 +1267,7 @@ function HomeSidebar({
           <p className="home-sidebar-empty">Friends’ finishes, wishlist additions, favourites, and public lists will show up here.</p>
         ) : (
           <div className="home-sidebar-activity">
-            {activity.slice(0, 6).map((event) => {
+            {activity.map((event) => {
               const media = event.type ? MEDIA_TYPE_MAP.get(event.type) : undefined;
               return (
                 <button
@@ -2262,7 +2345,13 @@ export default function App() {
           </ViewErrorBoundary>
         ) : route.kind === "media" ? (
           <ViewErrorBoundary>
-            <MediaPage key={route.id} id={route.id} workspace={liveWorkspace} onToast={setToast} />
+            <MediaPage
+              key={route.id}
+              id={route.id}
+              workspace={liveWorkspace}
+              onToast={setToast}
+              onOpenUsernameProfile={(handle) => navigate(`/u/${encodeURIComponent(handle)}`)}
+            />
           </ViewErrorBoundary>
         ) : route.kind === "compare" ? (
           <ViewErrorBoundary>
@@ -2333,6 +2422,10 @@ export default function App() {
                       inspectingKey={inspectingKey}
                       onInspectKeyChange={handleInspectKeyChange}
                       onToast={setToast}
+                      onOpenUsernameProfile={(handle) => {
+                        setProfileBackView("home");
+                        navigate(`/u/${encodeURIComponent(handle)}`);
+                      }}
                     />
                   </div>
                   <HomeSidebar
@@ -3135,6 +3228,7 @@ function Content({
   inspectingKey,
   onInspectKeyChange,
   onToast,
+  onOpenUsernameProfile,
 }: {
   workspace: WorkspaceData | null;
   statusFilter: StatusFilter;
@@ -3158,6 +3252,7 @@ function Content({
   inspectingKey: InspectingKey | null;
   onInspectKeyChange: (next: InspectingKey | null) => void;
   onToast: (msg: string) => void;
+  onOpenUsernameProfile?: (username: string) => void;
 }) {
   const [editingItem, setEditingItem] = useState<UnifiedMedia | null>(null);
   const [completingItem, setCompletingItem] = useState<CurrentlyItem | null>(null);
@@ -3534,6 +3629,7 @@ function Content({
             onInspectKeyChange(null);
           }}
           onToast={onToast}
+          onOpenUsernameProfile={onOpenUsernameProfile}
         />
       )}
 
@@ -4017,6 +4113,7 @@ function MediaDetailModal({
   onReexperience,
   onSelectTag,
   onToast,
+  onOpenUsernameProfile,
 }: {
   item: UnifiedMedia;
   readOnly?: boolean;
@@ -4027,6 +4124,7 @@ function MediaDetailModal({
   onReexperience?: () => void;
   onSelectTag?: (tag: string) => void;
   onToast?: (message: string) => void;
+  onOpenUsernameProfile?: (username: string) => void;
 }) {
   const deleteEntry = useMutation(api.mediaEntries.deleteMediaEntry);
   const deleteWishlistItem = useMutation(api.wishlist.deleteWishlistItem);
@@ -4048,7 +4146,7 @@ function MediaDetailModal({
   );
 
   const { data: friendsWhoRated, error: friendRatingsError } = useOptionalQuery(api.users.getFriendsWhoRated,
-    !readOnly ? { title: item.title, type: item.type, catalogId: item.catalogId } : "skip");
+    !readOnly && item.status === "library" ? { title: item.title, type: item.type, catalogId: item.catalogId } : "skip");
   const [showFriendRatings, setShowFriendRatings] = useState(false);
   const friendRatingsBackRef = useRef<HTMLButtonElement>(null);
   const friendRatingsTriggerRef = useRef<HTMLButtonElement>(null);
@@ -4088,6 +4186,16 @@ function MediaDetailModal({
   const dnf = item.status === "dnf" ? item : null;
   const typeInfo = MEDIA_TYPES.find((t) => t.value === item.type);
   const normalizedScore = entry ? getNormalizedScore(entry) : null;
+  const viewerRef = entry
+    ? {
+        headRating: entry.headRating,
+        heartRating: entry.heartRating,
+        score: normalizedScore,
+      }
+    : null;
+  const sortedFriendsWhoRated = friendsWhoRated
+    ? sortFriendsByRatingDifference(friendsWhoRated, viewerRef)
+    : [];
   const { hasProgress, isSeasonEpisodeTracked, progressPct, progressLabel } = getProgressDisplay(
     currently ?? dnf
   );
@@ -4241,33 +4349,33 @@ function MediaDetailModal({
               }}>← Back to entry</button>
               <button type="button" className="icon-close-btn" aria-label="Close" onClick={requestClose}>{Icons.close}</button>
             </div>
-            <p className="friend-ratings-eyebrow">A shared experience</p>
             <h2 id="media-detail-title" className="detail-title">Friends who rated it</h2>
             <div className="friend-ratings-title">
               {item.posterUrl && <img src={item.posterUrl} alt="" className="detail-poster" referrerPolicy="no-referrer" />}
-              <div><h3>{item.title}</h3><p>{friendsWhoRated?.length ?? 0} {(friendsWhoRated?.length ?? 0) === 1 ? "friend has" : "friends have"} rated this title</p></div>
+              <div>
+                <h3>{item.title}</h3>
+                {item.creator && <p>{item.creator}</p>}
+              </div>
             </div>
-            <div className="friend-ratings-list" aria-live="polite">
-              {friendRatingsError ? <p role="status" className="margin-note">Friend ratings are unavailable right now.</p> : friendsWhoRated === undefined ? <p role="status" className="margin-note">Loading friend ratings…</p> : friendsWhoRated.length === 0 && <p className="margin-note">No friend ratings are available right now.</p>}
-              {friendsWhoRated?.map((friend, index) => (
-                <div className="friend-rating-row" key={friend.username ?? index}>
-                  <SidebarAvatar name={friend.displayName} avatarUrl={friend.avatarUrl} />
-                  <div className="friend-rating-person">
-                    {friend.username ? <a href={`/u/${encodeURIComponent(friend.username)}`}>{friend.displayName} ↗</a> : <strong>{friend.displayName}</strong>}
-                    {friend.username && <span>@{friend.username}</span>}
-                  </div>
-                  {friend.headRating != null && friend.heartRating != null ? (
-                    <HeadHeartDial head={friend.headRating} heart={friend.heartRating} size={52} />
-                  ) : <span className="friend-rating-score">{friend.ratingSystem === "thumbs" ? (friend.rating === 1 ? "Liked" : "Disliked") : `${friend.score.toFixed(1)} / 5`}</span>}
-                </div>
-              ))}
-            </div>
-            <p className="friend-ratings-privacy">Only ratings your friends share with you appear here.</p>
+            {friendRatingsError ? (
+              <p role="status" className="margin-note">Friend ratings are unavailable right now.</p>
+            ) : friendsWhoRated === undefined ? (
+              <p role="status" className="margin-note">Loading friend ratings…</p>
+            ) : sortedFriendsWhoRated.length === 0 ? (
+              <p className="margin-note">No friends have rated this.</p>
+            ) : (
+              <FriendRatingsList
+                friends={sortedFriendsWhoRated}
+                onOpenProfile={(username) => {
+                  onClose();
+                  onOpenUsernameProfile?.(username);
+                }}
+              />
+            )}
           </section>
         ) : (<>
         <div className="modal-header">
           <div className="flex items-center gap-2 min-w-0 flex-wrap">
-            {entry && !isHeadHeartEntry(entry) && <RatingBadge entry={entry} size={34} />}
             {!entry && (
               <span className={`status-tag status-tag-${item.status}`}>
                 {statusLabel(item.status)}
@@ -4351,7 +4459,7 @@ function MediaDetailModal({
                     <button ref={friendRatingsTriggerRef} type="button" className="friend-ratings-link" onClick={() => setShowFriendRatings(true)}>
                       {friendsWhoRated.length} {friendsWhoRated.length === 1 ? "friend has" : "friends have"} rated this →
                     </button>
-                  ) : <span>0 friends have rated this</span>)}
+                  ) : <span>No friends have rated this</span>)}
                 </div>
               )}
             </div>
