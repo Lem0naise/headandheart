@@ -1,4 +1,4 @@
-import { strFromU8, unzipSync } from "fflate";
+import { strFromU8, Unzip, UnzipInflate } from "fflate";
 import type { Id } from "../convex/_generated/dataModel";
 import { normalizeTag, type MediaType, type RatingSystem, type RelogEntry } from "./types";
 
@@ -1014,12 +1014,48 @@ function buildLetterboxdRelogs(film: LetterboxdMergedFilm): RelogEntry[] | undef
 const IGNORED_LETTERBOXD_DIRS = new Set(["__macosx", "deleted", "orphaned", "lists", "likes"]);
 
 export function parseLetterboxdZip(bytes: Uint8Array): ParseResult {
-  let archive: Record<string, Uint8Array>;
-  try {
-    archive = unzipSync(bytes);
-  } catch {
-    throw new Error("Could not unpack that ZIP archive. Make sure it is a valid Letterboxd export ZIP.");
+  if (bytes.length > MAX_IMPORT_BYTES) throw new Error("Choose a ZIP under 20 MB.");
+  const archive: Record<string, Uint8Array> = Object.create(null);
+  let expanded = 0;
+  let count = 0;
+  let pending = 0;
+  const stream = new Unzip((file) => {
+    if (++count > 2000) throw new Error("Too many files in this ZIP.");
+    const name = file.name.replace(/\\/g, "/");
+    if (
+      !/^(?:[^/]+\/)?(?:diary|ratings|reviews|watched|watchlist)\.csv$/i.test(name) ||
+      IGNORED_LETTERBOXD_DIRS.has(name.split("/")[0].toLowerCase())
+    )
+      return;
+    pending++;
+    const chunks: Uint8Array[] = [];
+    let size = 0;
+    file.ondata = (error, chunk, final) => {
+      if (error) throw new Error("Could not read the Letterboxd ZIP.");
+      expanded += chunk.length;
+      if (expanded > 32 * 1024 * 1024)
+        throw new Error("Extracted CSVs exceed 32 MB. Import them individually.");
+      chunks.push(chunk);
+      size += chunk.length;
+      if (final) {
+        const csv = new Uint8Array(size);
+        let offset = 0;
+        for (const part of chunks) {
+          csv.set(part, offset);
+          offset += part.length;
+        }
+        archive[name] = csv;
+        pending--;
+      }
+    };
+    file.start();
+  });
+  stream.register(UnzipInflate);
+  for (let i = 0; i < bytes.length; i += 4096) {
+    stream.push(bytes.subarray(i, i + 4096), i + 4096 >= bytes.length);
   }
+  if (!count || pending)
+    throw new Error("Could not unpack that ZIP archive. Choose a complete Letterboxd export.");
 
   const findCsv = (basename: string): CsvTable | null => {
     const target = basename.toLowerCase();
@@ -1409,10 +1445,13 @@ export function parseCsvImport(
   }
 }
 
+const MAX_IMPORT_BYTES = 20 * 1024 * 1024;
+
 export async function parseImportFile(
   file: File,
   genericOptions?: GenericImportOptions
 ): Promise<ParseResult> {
+  if (file.size > MAX_IMPORT_BYTES) throw new Error("Choose a file under 20 MB.");
   const lower = file.name.toLowerCase();
   if (lower.endsWith(".zip") || file.type === "application/zip" || file.type === "application/x-zip-compressed") {
     const buf = await file.arrayBuffer();

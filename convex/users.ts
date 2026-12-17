@@ -1,5 +1,6 @@
 import { ConvexError, v } from "convex/values";
-import { query, mutation, type QueryCtx } from "./_generated/server";
+import { internal } from "./_generated/api";
+import { action, internalMutation, query, mutation, type QueryCtx } from "./_generated/server";
 import type { Doc, Id } from "./_generated/dataModel";
 import { getAuthUserId } from "@convex-dev/auth/server";
 import { scoreOnFive } from "./compareLogic";
@@ -108,13 +109,47 @@ export const getCurrentUserId = query({
   },
 });
 
-/** Generates a short-lived upload URL for profile pictures. */
-export const generateUploadUrl = mutation({
-  args: {},
-  handler: async (ctx) => {
+// Upload through the authenticated action so a client cannot claim an
+// arbitrary storage ID. Only tracked objects are eligible for deletion.
+export const uploadAvatar = action({
+  args: { bytes: v.bytes() },
+  handler: async (ctx, { bytes }): Promise<Id<"_storage">> => {
     const userId = await getAuthUserId(ctx);
     if (!userId) throw new Error("Not authenticated");
-    return await ctx.storage.generateUploadUrl();
+    if (!bytes.byteLength || bytes.byteLength > 2 * 1024 * 1024) throw new ConvexError("Choose an image under 2 MB.");
+    const data = new Uint8Array(bytes);
+    const starts = (...prefix: number[]) => prefix.every((byte, i) => data[i] === byte);
+    const type = starts(255,216,255) ? "image/jpeg" :
+      starts(137,80,78,71,13,10,26,10) ? "image/png" :
+      starts(82,73,70,70) && String.fromCharCode(...data.slice(8,12)) === "WEBP" ? "image/webp" : null;
+    if (!type) throw new ConvexError("Choose a JPEG, PNG or WebP image.");
+    const storageId = await ctx.storage.store(new Blob([bytes], { type }));
+    try {
+      await ctx.runMutation(internal.users.trackAvatar, { userId, storageId });
+    } catch (error) {
+      await ctx.storage.delete(storageId);
+      throw error;
+    }
+    return storageId;
+  },
+});
+
+export const trackAvatar = internalMutation({
+  args: { userId: v.id("users"), storageId: v.id("_storage") },
+  handler: async (ctx, args) => {
+    const id = await ctx.db.insert("avatarUploads", { ...args, attached: false });
+    await ctx.scheduler.runAfter(86400000, internal.users.expireAvatar, { id });
+  },
+});
+
+export const expireAvatar = internalMutation({
+  args: { id: v.id("avatarUploads") },
+  handler: async (ctx, {id}) => {
+    const upload = await ctx.db.get("avatarUploads", id);
+    if (upload && !upload.attached) {
+      await ctx.storage.delete(upload.storageId);
+      await ctx.db.delete("avatarUploads", id);
+    }
   },
 });
 
@@ -146,6 +181,7 @@ export const getUserSettings = query({
       username: existing?.username,
       profilePrivacy: existing?.profilePrivacy ?? ("friends" as const),
       discoverable: existing?.discoverable ?? false,
+      shareTags: existing?.shareTags ?? false,
       shareNotes: existing?.shareNotes ?? false,
       shareWishlist: existing?.shareWishlist ?? false,
       bio: existing?.bio,
@@ -424,6 +460,7 @@ export const updateUserProfile = mutation({
     profileVisibility: v.optional(profileVisibilityValidator),
     profilePrivacy: v.optional(profilePrivacyValidator),
     discoverable: v.optional(v.boolean()),
+    shareTags: v.optional(v.boolean()),
     shareNotes: v.optional(v.boolean()),
     shareWishlist: v.optional(v.boolean()),
   },
@@ -437,9 +474,12 @@ export const updateUserProfile = mutation({
       throw new ConvexError("Bio must be 500 characters or fewer.");
     }
     if (args.avatarStorageId && !args.clearAvatar) {
+      const upload = await ctx.db.query("avatarUploads").withIndex("by_storage", q => q.eq("storageId", args.avatarStorageId!)).unique();
+      if (!upload || upload.userId !== userId) throw new ConvexError("Upload a new profile photo.");
+      await ctx.db.patch("avatarUploads", upload._id, {attached: true});
       const metadata = await ctx.db.system.get("_storage", args.avatarStorageId);
       if (!metadata) throw new ConvexError("Avatar upload was not found.");
-      if (!metadata.contentType?.startsWith("image/")) {
+      if (metadata.contentType && !metadata.contentType.startsWith("image/")) {
         throw new ConvexError("Avatar must be an image file.");
       }
       if (metadata.size > 2 * 1024 * 1024) {
@@ -487,16 +527,17 @@ export const updateUserProfile = mutation({
     const privacy = {
       profilePrivacy: args.profilePrivacy ?? existing?.profilePrivacy,
       discoverable: args.discoverable ?? existing?.discoverable,
+      shareTags: args.shareTags ?? existing?.shareTags,
       shareNotes: args.shareNotes ?? existing?.shareNotes,
       shareWishlist: args.shareWishlist ?? existing?.shareWishlist,
     };
 
     if (existing) {
       if ((args.clearAvatar || args.avatarStorageId) && existing.avatarStorageId && existing.avatarStorageId !== args.avatarStorageId) {
-        try {
-          await ctx.storage.delete(existing.avatarStorageId);
-        } catch {
-          /* ignore missing storage object */
+        const old = await ctx.db.query("avatarUploads").withIndex("by_storage", q => q.eq("storageId", existing.avatarStorageId!)).unique();
+        if (old?.userId === userId) {
+          await ctx.storage.delete(old.storageId);
+          await ctx.db.delete("avatarUploads", old._id);
         }
       }
       await ctx.db.patch("userSettings", existing._id, {
@@ -1179,6 +1220,7 @@ export interface RawProfileSettings<UserId extends string = string> {
   bio?: string;
   profilePrivacy?: ProfilePrivacyValue;
   discoverable?: boolean;
+  shareTags?: boolean;
   shareNotes?: boolean;
   shareWishlist?: boolean;
   profileShowcase?: ProfileShowcaseValue;
@@ -1274,7 +1316,7 @@ export function projectProfileByUsername<
           posterUrl: e.posterUrl,
           notes: includeNotes ? e.notes : undefined,
           isFavorite: includeFavorite ? e.isFavorite : undefined,
-          tags: e.tags,
+          tags: isSelf || opts.settings.shareTags ? e.tags : undefined,
           relogs: normalized.relogs?.map((r) => ({
             ...r,
             notes: includeNotes ? r.notes : undefined,
@@ -1294,6 +1336,7 @@ export function projectProfileByUsername<
     yearlyGoals?: RawProfileYearlyGoal[];
     profilePrivacy?: ProfilePrivacyValue;
     discoverable?: boolean;
+    shareTags?: boolean;
     shareNotes?: boolean;
     shareWishlist?: boolean;
   } = {
@@ -1311,6 +1354,7 @@ export function projectProfileByUsername<
       ? {
           profilePrivacy: privacy,
           discoverable: opts.settings.discoverable ?? false,
+          shareTags: opts.settings.shareTags ?? false,
           shareNotes,
           shareWishlist: opts.settings.shareWishlist ?? false,
         }
@@ -1411,69 +1455,14 @@ export const getPublicProfile = query({
       friendshipId = inRel._id;
     }
 
-    const privacy = settings.profilePrivacy ?? "friends";
-    const canViewFull =
-      args.targetUserId === userId ||
-      privacy === "public" ||
-      (privacy === "friends" && relation === "accepted");
-
-    const visibility = normalizeProfileVisibility(settings.profileVisibility);
-    const shareNotes = settings.shareNotes ?? false;
-
-    const library = canViewFull
-      ? (
-          await ctx.db
-            .query("mediaEntries")
-            .withIndex("by_user", (q) => q.eq("userId", args.targetUserId))
-            .collect()
-        ).map((e) => {
-          const normalized = normalizeMediaEntryRating(e);
-          return {
-            _id: e._id,
-            catalogId: e.catalogId,
-            title: e.title,
-            type: e.type,
-            headRating: e.headRating,
-            heartRating: e.heartRating,
-            rating: normalized.rating,
-            ratingSystem: normalized.ratingSystem,
-            dateWatched: e.dateWatched,
-            creator: e.creator,
-            posterUrl: e.posterUrl,
-            notes: shareNotes ? e.notes : undefined,
-            isFavorite: visibility.showTopMovies ? e.isFavorite : undefined,
-            tags: e.tags,
-            relogs: normalized.relogs?.map((r) => ({
-              ...r,
-              notes: shareNotes ? r.notes : undefined,
-            })),
-          };
-        })
-      : [];
-
-    return {
-      userId: args.targetUserId,
-      canViewFull,
-      privacy,
-      settings: {
-        ratingSystem: normalizeSettingsRatingSystem(settings.ratingSystem),
-        displayName: settings.displayName ?? "Journaler",
-        username: settings.username,
-        bio: settings.bio,
-        avatarUrl,
-        profileShowcase: settings.profileShowcase ?? ("all" as const),
-        profileVisibility: canViewFull ? visibility : HIDDEN_VISIBILITY,
-        yearlyGoals:
-          canViewFull && (args.targetUserId === userId || visibility.showGoals)
-            ? settings.yearlyGoals
-            : undefined,
-      },
-      library,
-      relation,
-      friendshipId,
-      wishlistFriendshipId: relation === "accepted" && sharesWishlistWithFriends(settings) ? friendshipId : undefined,
-      friendCount,
-    };
+    const canView = canViewFullProfile({ isSelf: userId === args.targetUserId,
+      privacy: settings.profilePrivacy ?? "friends", relation });
+    const entries = canView ? await ctx.db.query("mediaEntries")
+      .withIndex("by_user", q => q.eq("userId", args.targetUserId)).collect() : [];
+    const profile = projectProfileByUsername({
+      viewerId: userId, settings, avatarUrl, relation, friendshipId, friendCount, entries,
+    });
+    return { ...profile, userId: args.targetUserId };
   },
 });
 

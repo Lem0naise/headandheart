@@ -88,6 +88,11 @@ const statsVisibilityValidator = v.object({
 // The schema provides more precise TypeScript types.
 export default defineSchema({
     ...authTables,
+    avatarUploads: defineTable({
+        userId: v.id("users"),
+        storageId: v.id("_storage"),
+        attached: v.boolean(),
+    }).index("by_storage", ["storageId"]),
 
     // User preferences (rating system, theme, profile, goals)
     userSettings: defineTable({
@@ -101,6 +106,7 @@ export default defineSchema({
         // All optional; absent = friends-only profile, sharing off.
         profilePrivacy: v.optional(profilePrivacyValidator),
         discoverable: v.optional(v.boolean()),
+        shareTags: v.optional(v.boolean()),
         shareNotes: v.optional(v.boolean()),
         shareWishlist: v.optional(v.boolean()),
         bio: v.optional(v.string()),
