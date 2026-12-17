@@ -1,7 +1,9 @@
 import { getAuthUserId } from "@convex-dev/auth/server";
 import { v } from "convex/values";
 import { mutation, query, type MutationCtx, type QueryCtx } from "./_generated/server";
-import type { Id } from "./_generated/dataModel";
+import { mediaTypeValidator } from "./schema";
+import { normalizeUsername } from "./users";
+import type { Doc, Id } from "./_generated/dataModel";
 import { normalizeStoredRating } from "./ratingHelpers";
 
 const entryArgs = { entryId: v.id("mediaEntries") };
@@ -81,7 +83,55 @@ export const getPublicReview = query({
     if (entry?.userId !== review.userId || !await ctx.db.get("users", review.userId)) return null;
     const settings = review.showUsername && await ctx.db.query("userSettings")
       .withIndex("by_user", q => q.eq("userId", review.userId)).first();
-    const { rating, ratingSystem, ...fields } = review.snapshot;
-    return { ...fields, ...normalizeStoredRating(rating, ratingSystem), username: settings ? settings.username : undefined };
+    return {
+      ...publicFields(review),
+      username: settings ? settings.username : undefined,
+      archiveUsername: settings && settings.publicReviewArchive ? settings.username : undefined,
+    };
+  },
+});
+
+function publicFields(review: Doc<"reviewPublications">) {
+  const { rating, ratingSystem, ...fields } = review.snapshot;
+  return {
+    ...fields, ...normalizeStoredRating(rating, ratingSystem),
+    reviewId: review._id, publishedAt: review._creationTime,
+  };
+}
+
+// All archive formats share this opt-in boundary. Index the byline flag so
+// anonymous publications never enter the page or affect its pagination.
+export const getArchive = query({
+  args: {
+    username: v.string(), type: v.optional(mediaTypeValidator),
+    before: v.optional(v.number()), since: v.optional(v.number()), limit: v.optional(v.number()),
+  },
+  handler: async (ctx, args) => {
+    const username = normalizeUsername(args.username);
+    if (!username) return null;
+    const settings = await ctx.db.query("userSettings")
+      .withIndex("by_username", q => q.eq("username", username)).first();
+    if (!settings?.publicReviewArchive || !await ctx.db.get("users", settings.userId)) return null;
+    const { userId } = settings;
+    const { type, before = Number.MAX_SAFE_INTEGER, since = 0, limit = 20 } = args;
+    if (!Number.isInteger(limit) || limit < 1 || limit > 50 ||
+        !Number.isFinite(before) || !Number.isFinite(since) || before <= since) return null;
+    const table = ctx.db.query("reviewPublications");
+    const range = type
+      ? table.withIndex("by_author_type", q => q.eq("userId", userId).eq("showUsername", true)
+          .eq("snapshot.type", type).gte("_creationTime", since).lt("_creationTime", before))
+      : table.withIndex("by_author", q => q.eq("userId", userId).eq("showUsername", true)
+          .gte("_creationTime", since).lt("_creationTime", before));
+    const rows = await range.order("desc").take(limit + 1);
+    const page = rows.slice(0, limit);
+    const reviews = await Promise.all(page.map(async row => {
+      if ((await ctx.db.get("mediaEntries", row.entryId))?.userId !== userId) return null;
+      const { notes, ...fields } = publicFields(row);
+      return { ...fields, username, excerpt: fields.notesSpoiler ? undefined : notes?.trim().slice(0, 280) };
+    }));
+    return {
+      username, reviews: reviews.filter(row => row !== null),
+      nextBefore: rows.length > limit ? page[limit - 1]._creationTime : null,
+    };
   },
 });

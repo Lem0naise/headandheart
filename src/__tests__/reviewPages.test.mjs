@@ -37,3 +37,54 @@ test("Pages serves spoiler-safe anonymous HTML, hard 404s and retryable errors",
   mock.mock.mockImplementation(async () => Response.error());
   assert.equal((await run()).status, 503);
 });
+
+import { onRequest as apiRequest } from "../../functions/api/reviews/[key].js";
+import { onRequest as archiveRequest } from "../../functions/u/[username]/[resource].js";
+
+test("archive HTML, RSS and JSON share the same opt-in query and escape review text", async t => {
+  const row = {
+    reviewId: "abc", publishedAt: 1700000000000.25, title: 'A & B <script>',
+    type: "book", headRating: 5, heartRating: 4, notesSpoiler: true, excerpt: "secret ending",
+  };
+  const env = { ASSETS: { fetch: () => new Response(shell) } };
+  const run = (resource, query = "") => archiveRequest({
+    env, request: new Request("https://headandheart.app/u/alex/" + resource + query),
+    params: { username: "alex", resource },
+  });
+  const api = (key, query = "") => apiRequest({
+    env, request: new Request("https://headandheart.app/api/reviews/" + key + query), params: { key },
+  });
+  let archive = { username: "alex", reviews: [row], nextBefore: row.publishedAt };
+  const mock = t.mock.method(globalThis, "fetch", async (_, init) => {
+    const { path } = JSON.parse(init.body);
+    return Response.json({ status: "success", value: path === "reviews:getArchive" ? archive : row });
+  });
+  for (const resource of ["reviews", "reviews.xml"]) {
+    const response = await run(resource);
+    const body = await response.text();
+    assert.match(body, /A &amp; B &lt;script&gt;/);
+    assert.match(body, /Contains spoilers/);
+    assert.doesNotMatch(body, /secret ending/);
+    assert.match(body, /\/r\/abc/);
+    if (resource === "reviews.xml") {
+      assert.match(response.headers.get("content-type"), /application\/rss\+xml/);
+      assert.match(body, /<guid isPermaLink="true">/);
+    } else assert.match(body, /rel="alternate"/);
+  }
+  const feed = await api("@alex", "?type=book&since=100&limit=1");
+  assert.equal(feed.headers.get("access-control-allow-origin"), "*");
+  const data = await feed.json();
+  assert.equal(data.reviews[0].excerpt, undefined);
+  assert.equal(data.next, "/api/reviews/@alex?type=book&limit=1&since=100&before=1700000000000.25");
+  assert.equal(data.reviews[0].url, "https://headandheart.app/r/abc");
+  assert.deepEqual(JSON.parse(mock.mock.calls.at(-1).arguments[1].body).args,
+    { username: "alex", type: "book", since: 100, limit: 1 });
+  assert.equal((await (await api("abc")).json()).url, data.reviews[0].url);
+  archive = null;
+  assert.equal((await api("@alex")).status, 404);
+  assert.equal((await run("reviews")).status, 404);
+  assert.equal((await run("reviews.xml")).status, 404);
+  for (const invalid of ["?limit=51", "?type=unknown", "?before=4&since=5", "?limit=0"]) {
+    assert.equal((await api("@alex", invalid)).status, 400);
+  }
+});

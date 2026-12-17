@@ -10,6 +10,7 @@ async function setup() {
     "./_generated/api.js": () => import("../../convex/_generated/api"),
     "./mediaEntries.ts": () => import("../../convex/mediaEntries"),
     "./reviews.ts": () => import("../../convex/reviews"),
+    "./users.ts": () => import("../../convex/users"),
   });
   const ids = await t.run(async (ctx) => {
     const owner = await ctx.db.insert("users", {});
@@ -171,7 +172,9 @@ void test("changing the byline never republishes private edits or exposes journa
   }));
   await assert.rejects(visitor.mutation(api.reviews.setAttribution, { entryId, showUsername: false }));
   await owner.mutation(api.reviews.setAttribution, { entryId, showUsername: false });
-  assert.deepEqual(await t.query(api.reviews.getPublicReview, { reviewId }), {
+  const result = await t.query(api.reviews.getPublicReview, { reviewId });
+  assert.ok(result?.publishedAt);
+  assert.deepEqual(result, { reviewId, publishedAt: result.publishedAt,
     title: "Arrival", type: "movie", dateWatched: 1, notes: "Loved it",
   });
   await owner.mutation(api.mediaEntries.moveItemStatus, {
@@ -187,4 +190,45 @@ void test("review links round trip independently of the username", () => {
   assert.deepEqual(route, { kind: "review", reviewId: "abc123" });
   assert.equal(routeToPath(route), "/r/abc123");
   assert.equal(parseRoutePath("/r/abc123/other").kind, "home");
+});
+
+void test("archive requires explicit opt-in, hides anonymous entries and tracks byline changes", async () => {
+  const { t, ids, owner, visitor } = await setup();
+  const entryId = ids.entryId;
+  const reviewId = await owner.mutation(api.reviews.publish, { entryId, showUsername: true });
+  const args = { username: "Alex" };
+  assert.equal(await t.query(api.reviews.getArchive, args), null);
+  await owner.mutation(api.users.updateUserProfile, {
+    displayName: "Alex", profilePrivacy: "private", publicReviewArchive: true,
+  });
+  assert.equal((await t.query(api.reviews.getArchive, args))?.reviews[0].reviewId, reviewId);
+  await owner.mutation(api.reviews.setAttribution, { entryId, showUsername: false });
+  assert.deepEqual((await visitor.query(api.reviews.getArchive, args))?.reviews, []);
+  assert.equal((await t.query(api.reviews.getPublicReview, { reviewId }))?.archiveUsername, undefined);
+  await owner.mutation(api.reviews.setAttribution, { entryId, showUsername: true });
+  await owner.mutation(api.users.updateUserProfile, { displayName: "Alex", publicReviewArchive: false });
+  assert.equal(await t.query(api.reviews.getArchive, args), null);
+  assert.ok(await t.query(api.reviews.getPublicReview, { reviewId }));
+});
+
+void test("archive filters by publication time and type with spoiler-safe pagination", async () => {
+  const { t, ids, owner } = await setup();
+  await t.run(ctx => ctx.db.patch("userSettings", ids.settings, { publicReviewArchive: true }));
+  const first = await owner.mutation(api.reviews.publish, { entryId: ids.entryId, showUsername: true });
+  const entryId = await t.run(ctx => ctx.db.insert("mediaEntries", {
+    title: "Dune", type: "book", dateWatched: 0, userId: ids.owner, notesSpoiler: true, notes: "secret",
+  }));
+  const second = await owner.mutation(api.reviews.publish, { entryId, showUsername: true });
+  const args = { username: "alex", limit: 1 };
+  const page = await t.query(api.reviews.getArchive, args);
+  assert.ok(page?.nextBefore);
+  assert.equal(page.reviews[0].reviewId, second);
+  assert.doesNotMatch(JSON.stringify(page), /secret|userId|entryId/);
+  const older = await t.query(api.reviews.getArchive, { ...args, before: page.nextBefore });
+  assert.equal(older?.reviews[0].reviewId, first);
+  assert.equal(older?.nextBefore, null);
+  assert.equal((await t.query(api.reviews.getArchive, { ...args, type: "movie" }))?.reviews[0].reviewId, first);
+  assert.equal((await t.query(api.reviews.getArchive, { ...args, since: page.nextBefore }))?.nextBefore, null);
+  await owner.mutation(api.reviews.unpublish, { entryId });
+  assert.equal((await t.query(api.reviews.getArchive, args))?.reviews[0].reviewId, first);
 });

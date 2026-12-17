@@ -185,6 +185,7 @@ export const getUserSettings = query({
       discoverable: existing?.discoverable ?? false,
       shareTags: existing?.shareTags ?? false,
       shareNotes: existing?.shareNotes ?? false,
+      publicReviewArchive: existing?.publicReviewArchive ?? false,
       shareWishlist: existing?.shareWishlist ?? false,
       bio: existing?.bio,
       avatarUrl,
@@ -464,6 +465,7 @@ export const updateUserProfile = mutation({
     discoverable: v.optional(v.boolean()),
     shareTags: v.optional(v.boolean()),
     shareNotes: v.optional(v.boolean()),
+    publicReviewArchive: v.optional(v.boolean()),
     shareWishlist: v.optional(v.boolean()),
   },
   handler: async (ctx, args) => {
@@ -531,6 +533,7 @@ export const updateUserProfile = mutation({
       discoverable: args.discoverable ?? existing?.discoverable,
       shareTags: args.shareTags ?? existing?.shareTags,
       shareNotes: args.shareNotes ?? existing?.shareNotes,
+      publicReviewArchive: args.publicReviewArchive ?? existing?.publicReviewArchive,
       shareWishlist: args.shareWishlist ?? existing?.shareWishlist,
     };
 

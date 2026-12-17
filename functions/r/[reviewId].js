@@ -1,8 +1,4 @@
-// Use the same deployment as the built SPA, including on branch previews.
-// Convex deploy supplies VITE_CONVEX_URL at build time only.
-const escapeHtml = value => String(value).replace(/[&<>"']/g, char => ({
-  "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;",
-})[char]);
+import { escapeHtml, reviewSource } from "../../server/reviewSource.js";
 
 export function reviewHtml(shell, review, id) {
   const by = review.username ? ` by @${review.username}` : "";
@@ -43,23 +39,13 @@ export async function onRequest({ request, env, params }) {
   const reviewId = params.reviewId;
   if (!/^[a-zA-Z0-9_-]{1,80}$/.test(reviewId)) return unavailable(404);
   try {
-    const asset = await env.ASSETS.fetch(new URL("/", request.url));
-    const shell = await asset.text();
-    const deployment = shell.match(/<meta name="convex-url" content="(https:\/\/[\w-]+\.convex\.cloud)"/)?.[1];
-    if (!deployment) return unavailable(503);
-    const result = await fetch(`${deployment}/api/query`, {
-      method: "POST", headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ path: "reviews:getPublicReview", args: { reviewId }, format: "json" }),
-    });
-    if (!result.ok) return unavailable(503);
-    const data = await result.json();
-    if (data.status !== "success") return unavailable(503);
-    if (!data.value) return unavailable(404);
+    const { asset, shell, value } = await reviewSource({ request, env }, "reviews:getPublicReview", { reviewId });
+    if (!value) return unavailable(404);
     const headers = new Headers(asset.headers);
     for (const key of ["etag", "last-modified", "content-length", "content-encoding"]) headers.delete(key);
     headers.set("Cache-Control", "no-store");
     headers.set("Referrer-Policy", "no-referrer");
-    return new Response(reviewHtml(shell, data.value, reviewId), { headers });
+    return new Response(reviewHtml(shell, value, reviewId), { headers });
   } catch {
     return unavailable(503);
   }

@@ -4758,6 +4758,7 @@ function PublicReviewPage({ reviewId }: { reviewId: string }) {
       {review.notes && <SpoilerNote text={review.notes} spoiler={review.notesSpoiler} className="review-body" />}
       <footer>
         {review.catalogId && <a href={mediaPageUrl(review.catalogId)}>View title →</a>}
+        {review.archiveUsername && <a href={`/u/${review.archiveUsername}/reviews`}>More reviews</a>}
         <a href="/">Head &amp; Heart</a>
       </footer>
     </article>
@@ -7607,6 +7608,7 @@ function SettingsPage({
   );
   const [discoverable, setDiscoverable] = useState(settings.discoverable ?? false);
   const [shareTags, setShareTags] = useState(settings.shareTags ?? false);
+  const [publicReviewArchive, setPublicReviewArchive] = useState(settings.publicReviewArchive ?? false);
   const [shareNotes, setShareNotes] = useState(settings.shareNotes ?? false);
   const [shareWishlist, setShareWishlist] = useState(settings.shareWishlist ?? false);
 
@@ -7621,6 +7623,7 @@ function SettingsPage({
         discoverable,
         shareTags,
         shareNotes,
+        publicReviewArchive,
         shareWishlist,
       });
       onToast("Privacy settings updated.");
@@ -7754,7 +7757,7 @@ function SettingsPage({
             </label>
           </div>
           <h3 className="mt-4">Journal visibility</h3>
-          {privacy === "private" && <p className="text-sm opacity-75">Only you can see journal entries and stats. Custom lists keep their own sharing settings.</p>}
+          {privacy === "private" && <p className="text-sm opacity-75">Only you can see journal entries and stats. Lists and reviews keep their own sharing settings.</p>}
           <div className="profile-toggle-grid">
             <label className="profile-toggle-item">
               <span>Who can see my journal</span>
@@ -7787,6 +7790,26 @@ function SettingsPage({
               <input type="checkbox" checked={shareWishlist} onChange={(e) => setShareWishlist(e.target.checked)} />
             </label>
           </div>
+          <h3 className="mt-4">Publishing</h3>
+          <div className="profile-toggle-grid">
+            <label className="profile-toggle-item">
+              <span>Public review archive
+                <small className="block opacity-75">
+                  List all published reviews that show your username, including past reviews, on the web, in RSS and in a JSON feed.
+                  This works with a private journal. Anonymous reviews stay out.
+                </small>
+              </span>
+              <input type="checkbox" checked={publicReviewArchive} onChange={e => setPublicReviewArchive(e.target.checked)} />
+            </label>
+          </div>
+          <p className="margin-note">Turning this off keeps individual links working. Copies on other sites may remain.</p>
+          {settings.publicReviewArchive && settings.username && (
+            <nav className="flex flex-wrap gap-4 mt-2 underline" aria-label="Public review links">
+              <a href={`/u/${settings.username}/reviews`}>Review archive</a>
+              <a href={`/u/${settings.username}/reviews.xml`}>RSS feed</a>
+              <a href={`/api/reviews/@${settings.username}`}>JSON feed</a>
+            </nav>
+          )}
           <h3 className="mt-4">What appears on your profile</h3>
           <div className="profile-toggle-grid mt-2">
             {([

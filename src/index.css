@@ -6685,3 +6685,16 @@ div.home-sidebar-avatar {
 .review-body { white-space: pre-wrap; font-size: clamp(1.22rem, 3vw, 1.38rem); line-height: 1.55; }
 .review-sheet footer { margin-top: 1.75rem; padding-top: 1rem; border-top: var(--stitch); }
 .review-sheet footer a, .review-link { color: var(--hh-head); text-decoration: underline; text-underline-offset: .2em; }
+
+.review-archive { margin: 2rem auto; width: min(94%, 46rem); overflow-wrap: anywhere; }
+.review-archive header { display: flex; justify-content: space-between; color: var(--hh-head); }
+.review-archive h1 { margin: 1.4rem 0 1rem; font-size: clamp(2rem, 6vw, 3rem); }
+.review-archive nav { display: flex; flex-wrap: wrap; gap: .4rem; }
+.review-archive [aria-current] { background: var(--paper-raised); color: var(--hh-heart); }
+.review-archive ol { margin-block: 1rem; }
+.archive-entry { display: flex; align-items: flex-start; gap: 1rem; padding: 1.4rem 0; border-top: var(--stitch); }
+.archive-entry img { width: 19%; max-width: 6.5rem; border-radius: .4rem; }
+.archive-entry h2 { font-size: 1.8rem; margin-block: .25rem; }
+.archive-entry:hover h2 { text-decoration: underline; }
+.archive-entry small, .archive-entry p { color: var(--app-muted); }
+.archive-entry .archive-excerpt { margin-top: .65rem; color: var(--app-text); font-size: 1.2rem; }

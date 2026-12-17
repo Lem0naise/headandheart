@@ -129,6 +129,7 @@ export interface UserSettings {
   discoverable?: boolean;
   shareTags?: boolean;
   shareNotes?: boolean;
+  publicReviewArchive?: boolean;
   shareWishlist?: boolean;
   bio?: string;
   avatarUrl?: string;

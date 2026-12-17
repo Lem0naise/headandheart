@@ -10,7 +10,7 @@ const ratingSystemValidator = v.union(
     v.literal("none")
 );
 
-const mediaTypeValidator = v.union(
+export const mediaTypeValidator = v.union(
     v.literal("movie"),
     v.literal("book"),
     v.literal("tvshow"),
@@ -110,6 +110,7 @@ export default defineSchema({
         discoverable: v.optional(v.boolean()),
         shareTags: v.optional(v.boolean()),
         shareNotes: v.optional(v.boolean()),
+        publicReviewArchive: v.optional(v.boolean()),
         shareWishlist: v.optional(v.boolean()),
         bio: v.optional(v.string()),
         avatarStorageId: v.optional(v.id("_storage")),
@@ -184,7 +185,9 @@ export default defineSchema({
             releaseYear: v.optional(v.number()),
             posterUrl: v.optional(v.string()),
         }),
-    }).index("by_entry", ["entryId"]).index("by_user", ["userId"]),
+    }).index("by_entry", ["entryId"]).index("by_user", ["userId"])
+      .index("by_author", ["userId", "showUsername"])
+      .index("by_author_type", ["userId", "showUsername", "snapshot.type"]),
 
     // Media entries for finished movies, books, TV shows, video games, board games
     mediaEntries: defineTable({
