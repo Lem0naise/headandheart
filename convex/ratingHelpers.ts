@@ -64,6 +64,7 @@ export interface StoredRelog {
   rating?: number;
   ratingSystem?: StoredRatingSystem;
   notes?: string;
+  notesSpoiler?: boolean;
 }
 
 export interface NormalizedRelog {
@@ -74,6 +75,7 @@ export interface NormalizedRelog {
   rating?: number;
   ratingSystem?: ActiveRatingSystem;
   notes?: string;
+  notesSpoiler?: boolean;
 }
 
 /** Normalizes legacy score_10 ratings on a media entry and its relogs on read. */

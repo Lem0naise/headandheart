@@ -61,6 +61,7 @@ const relogValidator = v.object({
     rating: v.optional(v.number()),
     ratingSystem: v.optional(ratingSystemValidator),
     notes: v.optional(v.string()),
+    notesSpoiler: v.optional(v.boolean()),
 });
 
 const yearlyGoalValidator = v.object({
@@ -81,6 +82,7 @@ const statsVisibilityValidator = v.object({
     byType: v.boolean(),
     journey: v.boolean(),
     vsWorld: v.boolean(),
+    releaseDecades: v.optional(v.boolean()),
 });
 
 // The schema is normally optional, but Convex Auth
@@ -88,6 +90,11 @@ const statsVisibilityValidator = v.object({
 // The schema provides more precise TypeScript types.
 export default defineSchema({
     ...authTables,
+    avatarUploads: defineTable({
+        userId: v.id("users"),
+        storageId: v.id("_storage"),
+        attached: v.boolean(),
+    }).index("by_storage", ["storageId"]),
 
     // User preferences (rating system, theme, profile, goals)
     userSettings: defineTable({
@@ -101,6 +108,7 @@ export default defineSchema({
         // All optional; absent = friends-only profile, sharing off.
         profilePrivacy: v.optional(profilePrivacyValidator),
         discoverable: v.optional(v.boolean()),
+        shareTags: v.optional(v.boolean()),
         shareNotes: v.optional(v.boolean()),
         shareWishlist: v.optional(v.boolean()),
         bio: v.optional(v.string()),
@@ -173,6 +181,8 @@ export default defineSchema({
         startedAt: v.optional(v.number()), // when moved to in progress
         creator: v.optional(v.string()), // director, author, creator, etc.
         notes: v.optional(v.string()),
+        notesSpoiler: v.optional(v.boolean()),
+        releaseYear: v.optional(v.number()),
         posterUrl: v.optional(v.string()),
         isFavorite: v.optional(v.boolean()),
         favoritedAt: v.optional(v.number()), // server time when explicitly added to favourites
@@ -198,6 +208,8 @@ export default defineSchema({
         startedAt: v.optional(v.number()), // preserved if previously in progress
         creator: v.optional(v.string()),
         notes: v.optional(v.string()),
+        notesSpoiler: v.optional(v.boolean()),
+        releaseYear: v.optional(v.number()),
         posterUrl: v.optional(v.string()),
         tags: v.optional(v.array(v.string())),
     })
@@ -216,6 +228,8 @@ export default defineSchema({
         progress: v.number(), // 0-100 percentage, or current page/episode when tracked
         creator: v.optional(v.string()),
         notes: v.optional(v.string()),
+        notesSpoiler: v.optional(v.boolean()),
+        releaseYear: v.optional(v.number()),
         totalPages: v.optional(v.number()), // For books: total page count
         totalEpisodes: v.optional(v.number()), // For TV shows: total episode count
         currentSeason: v.optional(v.number()), // For TV shows: current season (S2E5 mode)
@@ -243,6 +257,8 @@ export default defineSchema({
         currentEpisode: v.optional(v.number()),
         creator: v.optional(v.string()),
         notes: v.optional(v.string()),
+        notesSpoiler: v.optional(v.boolean()),
+        releaseYear: v.optional(v.number()),
         reason: v.optional(v.string()),
         posterUrl: v.optional(v.string()),
         tags: v.optional(v.array(v.string())),
