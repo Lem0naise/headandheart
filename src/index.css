@@ -4427,6 +4427,177 @@ dialog.modal-overlay::backdrop { background: transparent; }
   gap: 0.75rem;
 }
 
+/* Taste Check slides mirror .wrapped-story viewport lock (slides mode only). */
+#root:has(.compare-story) {
+  height: 100dvh;
+}
+
+#root:has(.compare-story) > .mobile-bottom-nav {
+  position: static;
+  flex: none;
+}
+
+.app-main:has(.compare-story) {
+  min-height: 0;
+  padding-block: 0.5rem;
+}
+
+.collection-content:has(.compare-story),
+.compare-story {
+  height: 100%;
+  min-height: 0;
+}
+
+.compare-story {
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr) auto;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 0.5rem;
+  padding-bottom: 0;
+}
+
+.compare-story .compare-toolbar .btn,
+.compare-story .compare-nav .btn {
+  min-height: 2.5rem;
+  padding-inline: 0.75rem;
+}
+
+.compare-story .compare-nav {
+  margin-top: 0;
+}
+
+.compare-story .compare-nav .btn {
+  min-width: 6.5rem;
+  justify-content: center;
+}
+
+.compare-story .compare-slide {
+  height: 100%;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: clamp(0.85rem, 2.2dvh, 1.45rem);
+  gap: clamp(0.55rem, 1.5dvh, 0.9rem);
+}
+
+/* Slide 1: Cover */
+.compare-story .compare-cover-grid {
+  margin-block: auto;
+  gap: clamp(0.75rem, 2dvh, 1.25rem);
+}
+
+.compare-story .compare-heading {
+  font-size: clamp(1.75rem, 4.5dvh, 2.75rem);
+}
+
+.compare-story .compare-lead {
+  margin-top: 0.35rem;
+  font-size: 0.95rem;
+}
+
+.compare-story .compare-avatars-row {
+  margin-top: 0.65rem;
+}
+
+.compare-story .compare-match-ring {
+  width: clamp(6.75rem, 17dvh, 9rem);
+  height: clamp(6.75rem, 17dvh, 9rem);
+  padding: 0.45rem;
+}
+
+.compare-story .compare-match-inner strong {
+  font-size: clamp(1.6rem, 4dvh, 2.1rem);
+}
+
+/* Slide 2: Overlap stats & media mix */
+.compare-story .compare-stat-card {
+  padding: 0.5rem 0.7rem;
+}
+
+.compare-story .compare-stat-card strong {
+  font-size: clamp(1.25rem, 3.2dvh, 1.55rem);
+}
+
+.compare-story .compare-section-block {
+  margin-top: 0.15rem;
+}
+
+/* Slides 3 & 4: Title lists (up to 3 cards) */
+.compare-story .compare-title-list {
+  gap: 0.5rem;
+}
+
+.compare-story .compare-title-card {
+  padding: 0.55rem 0.65rem;
+  gap: 0.65rem;
+  align-items: center;
+}
+
+.compare-story .compare-poster-wrap,
+.compare-story .compare-poster,
+.compare-story .compare-poster-fallback {
+  width: 2.5rem;
+  height: 3.6rem;
+}
+
+.compare-story .compare-title-list.compact .compare-poster-wrap,
+.compare-story .compare-title-list.compact .compare-poster,
+.compare-story .compare-title-list.compact .compare-poster-fallback {
+  width: 2.25rem;
+  height: 3.2rem;
+}
+
+.compare-story .compare-title-info {
+  gap: 0.2rem;
+}
+
+.compare-story .compare-title {
+  font-size: 1.12rem;
+}
+
+.compare-story .compare-creator {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.compare-story .compare-score-box {
+  padding: 0.3rem 0.45rem;
+}
+
+.compare-story .compare-score-box strong {
+  font-size: 1.15rem;
+}
+
+.compare-story .compare-fav-chip {
+  padding: 0.15rem 0.45rem;
+  font-size: 0.75rem;
+}
+
+/* Slide 5: Worth trying (up to 3 cards) */
+.compare-story .compare-recs {
+  gap: 0.5rem;
+}
+
+.compare-story .compare-rec-card {
+  padding: 0.5rem 0.6rem;
+  gap: 0.55rem;
+  align-items: center;
+}
+
+.compare-story .compare-rec-poster,
+.compare-story .compare-rec-poster img {
+  width: 2.4rem;
+  height: 3.4rem;
+}
+
+/* Short viewports / mobile landscape: hide secondary score caption inside cards */
+@media (max-height: 700px) {
+  .compare-story .compare-score-detail {
+    display: none;
+  }
+}
+
 /* Wrapped story reserves the actual header and navigation heights, including safe areas. */
 #root:has(.wrapped-story) {
   height: 100dvh;

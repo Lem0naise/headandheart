@@ -294,7 +294,7 @@ export default function CompareView({
   );
 
   const renderCover = () => (
-    <article className="page-sheet compare-slide">
+    <article key="cover" className="page-sheet compare-slide">
       <div className="compare-slide-topline">
         <span className="compare-kicker">Taste check</span>
         <span className="margin-note text-sm">@{friend.username ?? username}</span>
@@ -364,7 +364,7 @@ export default function CompareView({
   );
 
   const renderOverlap = () => (
-    <article className="page-sheet compare-slide">
+    <article key="overlap" className="page-sheet compare-slide">
       <div className="compare-slide-topline">
         <span className="compare-kicker">02 · Overlap</span>
       </div>
@@ -426,7 +426,7 @@ export default function CompareView({
   );
 
   const renderDisagreements = () => (
-    <article className="page-sheet compare-slide">
+    <article key="disagreements" className="page-sheet compare-slide">
       <div className="compare-slide-topline">
         <span className="compare-kicker">03 · Biggest disagreements</span>
       </div>
@@ -454,7 +454,7 @@ export default function CompareView({
   );
 
   const renderAgreements = () => (
-    <article className="page-sheet compare-slide">
+    <article key="agreements" className="page-sheet compare-slide">
       <div className="compare-slide-topline">
         <span className="compare-kicker">04 · Same wavelength</span>
       </div>
@@ -492,7 +492,7 @@ export default function CompareView({
   );
 
   const renderRecommendations = () => (
-    <article className="page-sheet compare-slide">
+    <article key="recommendations" className="page-sheet compare-slide">
       <div className="compare-slide-topline">
         <span className="compare-kicker">05 · Worth trying</span>
       </div>
@@ -544,7 +544,13 @@ export default function CompareView({
   ];
 
   return (
-    <div className="collection-content compare-view">
+    <div
+      className={
+        viewMode === "slides"
+          ? "collection-content compare-view compare-story"
+          : "collection-content compare-view"
+      }
+    >
       <div className="compare-toolbar">
         <button type="button" className="btn btn-ghost btn-sm" onClick={onBack}>
           ← Back to profile
