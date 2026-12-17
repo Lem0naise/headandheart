@@ -925,6 +925,7 @@ describe("getProfileByUsername privacy boundaries (projectProfileByUsername)", (
         showJournalStats: true,
         showContributionGraph: true,
         showHeatmapAndScatter: true,
+        showGoals: true,
       },
       ...overrides,
     };
@@ -975,6 +976,7 @@ describe("getProfileByUsername privacy boundaries (projectProfileByUsername)", (
           showJournalStats: true,
           showContributionGraph: false,
           showHeatmapAndScatter: false,
+          showGoals: false,
         },
       }),
       relation: "none",
@@ -1014,6 +1016,7 @@ describe("getProfileByUsername privacy boundaries (projectProfileByUsername)", (
         showJournalStats: false,
         showContributionGraph: false,
         showHeatmapAndScatter: false,
+        showGoals: false,
       });
       // Safe header info remains available
       assert.equal(view.settings.displayName, "Kai");
@@ -1633,7 +1636,6 @@ describe("Stats visibility settings (convex/users)", () => {
       headHeart: true,
       favourites: false,
       logsOverTime: true,
-      goals: true,
       headHeartBars: true,
       starDistribution: false,
       byType: true,

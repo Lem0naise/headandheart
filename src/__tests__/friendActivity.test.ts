@@ -2,12 +2,14 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { convexTest } from "convex-test";
 import schema from "../../convex/schema";
+import { friendWishlistUrl, mediaPageUrl, parseRoutePath, routeToPath } from "../urlState";
 import { api, internal } from "../../convex/_generated/api";
 
 async function setup() {
   const t = convexTest(schema, {
     "./_generated/api.js": () => import("../../convex/_generated/api"),
     "./users.ts": () => import("../../convex/users"),
+    "./lists.ts": () => import("../../convex/lists"),
     "./mediaEntries.ts": () => import("../../convex/mediaEntries"),
     "./mediaImport.ts": () => import("../../convex/mediaImport"),
     "./currently.ts": () => import("../../convex/currently"),
@@ -31,7 +33,7 @@ async function setup() {
       ratingSystem: "head_heart",
       profilePrivacy: "private",
     });
-    await ctx.db.insert("friendships", {
+    const friendshipId = await ctx.db.insert("friendships", {
       requesterId: viewer,
       addresseeId: friend,
       status: "accepted",
@@ -79,7 +81,7 @@ async function setup() {
       type: "movie",
       dateWatched: 400,
     });
-    return { viewer, friend, privateFriend, pending };
+    return { viewer, friend, privateFriend, pending, friendshipId };
   });
   return { t, ids, viewer: t.withIdentity({ subject: ids.viewer }) };
 }
@@ -166,8 +168,115 @@ void test("friend activity scores rating systems, includes public profiles, and 
 });
 
 
+void test("wishlist sharing requires opt-in and a current accepted friendship, even on public profiles", async () => {
+  const { t, ids, viewer } = await setup();
+  const owner = t.withIdentity({ subject: ids.friend });
+  const outsider = t.withIdentity({ subject: ids.pending });
+  const args = { friendshipId: ids.friendshipId };
+  const read = () => viewer.query(api.users.getFriendWishlist, args);
+  const events = async () => (await viewer.query(api.users.getFriendActivity, {}))
+    .filter((event) => event.kind === "wishlist");
+  const profile = () => viewer.query(api.users.getPublicProfile, { targetUserId: ids.friend });
+  const update = (shareWishlist: boolean, profilePrivacy: "public" | "private" = "public") =>
+    owner.mutation(api.users.updateUserProfile, { displayName: "Kai", shareWishlist, profilePrivacy });
+  const catalogId = await t.run(async (ctx) => {
+    const catalogId = await ctx.db.insert("catalog", {
+      title: "Next", type: "book", providerId: "next", fetchedAt: 1,
+    });
+    await ctx.db.insert("wishlistItems", {
+      userId: ids.friend, title: "Next", type: "book", dateAdded: 700, catalogId,
+      notes: "Secret", tags: ["hidden"], startedAt: 1, creator: "Author",
+    });
+    return catalogId;
+  });
+  assert.equal((await owner.query(api.users.getUserSettings, {})).shareWishlist, false);
+  assert.equal(await read(), null);
+  assert.deepEqual(await events(), []);
+  assert.equal((await profile())?.wishlistFriendshipId, undefined);
+
+  await update(true);
+  await owner.mutation(api.users.updateUserProfile, { displayName: "Kai", bio: "Updated bio" });
+  assert.equal((await owner.query(api.users.getUserSettings, {})).shareWishlist, true);
+  const wishlist = await read();
+  assert.ok(wishlist);
+  assert.equal(wishlist.items.length, 1);
+  assert.deepEqual(wishlist.items[0], {
+    key: wishlist.items[0].key, title: "Next", type: "book", creator: "Author", catalogId,
+  });
+  assert.equal((await profile())?.wishlistFriendshipId, ids.friendshipId);
+  const byHandle = await viewer.query(api.users.getProfileByUsername, { username: "kai" });
+  assert.ok(byHandle.found);
+  assert.equal(byHandle.wishlistFriendshipId, ids.friendshipId);
+  const [event] = await events();
+  assert.equal(event.catalogId, catalogId);
+  assert.equal(event.wishlistFriendshipId, ids.friendshipId);
+  assert.deepEqual(await viewer.query(api.users.getFriendWishlist, { friendshipId: event.wishlistFriendshipId }), wishlist);
+  assert.equal(await t.query(api.users.getFriendWishlist, args), null);
+  assert.equal(await outsider.query(api.users.getFriendWishlist, args), null);
+  assert.equal((await outsider.query(api.users.getPublicProfile, { targetUserId: ids.friend }))?.wishlistFriendshipId, undefined);
+
+  await update(false);
+  assert.equal(await read(), null);
+  assert.deepEqual(await events(), []);
+  await update(true, "private");
+  assert.equal(await read(), null);
+  assert.deepEqual(await events(), []);
+  await update(true);
+  await t.run(ctx => ctx.db.patch("friendships", ids.friendshipId, { status: "pending" }));
+  assert.equal(await read(), null);
+  assert.deepEqual(await events(), []);
+  await t.run(ctx => ctx.db.delete("friendships", ids.friendshipId));
+  assert.equal(await read(), null);
+});
+
+void test("wishlist URLs round-trip separately from custom list and media URLs", () => {
+  const friendshipId = "abc123";
+  const url = friendWishlistUrl(friendshipId);
+  assert.deepEqual(parseRoutePath(url), { kind: "friendWishlist", friendshipId });
+  assert.equal(routeToPath(parseRoutePath(url)), url);
+  assert.deepEqual(parseRoutePath("/lists/abc123"), { kind: "list", listId: "abc123" });
+  assert.equal(parseRoutePath(`${url}/extra`).kind, "home");
+  assert.equal(mediaPageUrl("film123", url), `/media/film123?from=${encodeURIComponent(url)}`);
+});
+
+void test("wishlist links work for incoming friendships without usernames and empty wishlists", async () => {
+  const { t, ids, viewer } = await setup();
+  const owner = t.withIdentity({ subject: ids.privateFriend });
+  await owner.mutation(api.users.updateUserProfile, {
+    displayName: "Friend", username: "", shareWishlist: true, profilePrivacy: "friends",
+  });
+  const profile = await viewer.query(api.users.getPublicProfile, { targetUserId: ids.privateFriend });
+  assert.ok(profile?.wishlistFriendshipId);
+  assert.equal(profile.settings.username, undefined);
+  const wishlist = await viewer.query(api.users.getFriendWishlist, { friendshipId: profile.wishlistFriendshipId });
+  assert.deepEqual(wishlist?.items, []);
+});
+
+void test("finished and favourite titles link to the exact catalogue record", async () => {
+  const { t, ids, viewer } = await setup();
+  const catalogId = await t.run(async (ctx) => {
+    const catalogId = await ctx.db.insert("catalog", {
+      title: "Same Title", type: "movie", providerId: "remake", fetchedAt: 1,
+    });
+    await ctx.db.insert("mediaEntries", {
+      userId: ids.friend, title: "Same Title", type: "movie", catalogId,
+      dateWatched: 500, isFavorite: true, favoritedAt: 600,
+    });
+    return catalogId;
+  });
+  const feed = await viewer.query(api.users.getFriendActivity, {});
+  const linked = feed.filter((event) => event.title === "Same Title");
+  assert.deepEqual(linked.map((event) => event.kind), ["favorite", "finished"]);
+  for (const event of linked) {
+    assert.equal(event.catalogId, catalogId);
+    assert.equal(mediaPageUrl(event.catalogId, "/"), `/media/${catalogId}?from=%2F`);
+    assert.equal(event.wishlistFriendshipId, undefined);
+  }
+});
+
 void test("friend feed includes new event types with current audience and minimal projection", async () => {
   const { t, ids, viewer } = await setup();
+  await t.withIdentity({ subject: ids.friend }).mutation(api.users.updateUserProfile, { displayName: "Kai", shareWishlist: true });
   const records = await t.run(async (ctx) => {
     const wishlist = await ctx.db.insert("wishlistItems", {
       userId: ids.friend, title: "Next Book", type: "book", dateAdded: 600,
@@ -213,7 +322,10 @@ void test("friend feed includes new event types with current audience and minima
     ["favorite", "New Favourite"], ["list", "Explicit Public List"],
     ["list", "Public Picks"], ["wishlist", "Next Book"],
   ]);
-  assert.equal(feed.find((e) => e.title === "Public Picks")?.listId, records.list);
+  const listId = feed.find((e) => e.title === "Public Picks")?.listId;
+  assert.equal(listId, records.list);
+  assert.equal(feed.some((event) => event.title === "Hidden List"), false);
+  assert.equal((await viewer.query(api.lists.getSharedList, { listId }))?.name, "Public Picks");
   assert.equal(feed.find((e) => e.title === "Next Book")?.date, 600);
   // A private profile hides profile/journal/wishlist/favourites, while an
   // explicitly public list remains discoverable in the feed.
@@ -231,6 +343,7 @@ void test("friend feed includes new event types with current audience and minima
       showJournalStats: false,
       showContributionGraph: false,
       showHeatmapAndScatter: false,
+      showGoals: false,
     });
   }
   for (const event of feed) {
@@ -242,10 +355,11 @@ void test("friend feed includes new event types with current audience and minima
     await ctx.db.patch("lists", records.list, { visibility: "private" });
     const settings = await ctx.db.query("userSettings").withIndex("by_user", (q) => q.eq("userId", ids.friend)).first();
     await ctx.db.patch("userSettings", settings!._id, {
-      profileVisibility: { showTopMovies: false, showJournalStats: true, showContributionGraph: true, showHeatmapAndScatter: true },
+      profileVisibility: { showTopMovies: false, showJournalStats: true, showContributionGraph: true, showHeatmapAndScatter: true, showGoals: true },
     });
   });
   const hidden = await viewer.query(api.users.getFriendActivity, {});
+  assert.equal(await viewer.query(api.lists.getSharedList, { listId }), null);
   assert.equal(hidden.some((e) => e.kind === "favorite" || e.title === "Public Picks"), false);
   await t.run(async (ctx) => {
     const links = await ctx.db.query("friendships").collect();
@@ -278,7 +392,7 @@ void test("friend activity caps the merged categories at eight with deterministi
   await t.run(async (ctx) => {
     for (const userId of [ids.friend, ids.privateFriend]) {
       const settings = await ctx.db.query("userSettings").withIndex("by_user", (q) => q.eq("userId", userId)).first();
-      await ctx.db.patch("userSettings", settings!._id, { profilePrivacy: "friends" });
+      await ctx.db.patch("userSettings", settings!._id, { profilePrivacy: "friends", shareWishlist: true });
       for (let i = 0; i < 4; i++) {
         await ctx.db.insert("wishlistItems", { userId, title: `Wishlist ${i}`, type: "book", dateAdded: 1000 });
         await ctx.db.insert("lists", { userId, name: `List ${i}`, isRanked: false, visibility: "public", createdAt: 1000, updatedAt: 1000 });
@@ -627,7 +741,7 @@ void test("friends who rated handles popular titles via per-friend lookups", asy
 
 void test("friend feed includes started events ordered by dateStarted with minimal projection and privacy filtering", async () => {
   const { t, ids, viewer } = await setup();
-  const { rawIds } = await t.run(async (ctx) => {
+  const { rawIds, catalogId } = await t.run(async (ctx) => {
     const catalogId = await ctx.db.insert("catalog", {
       title: "Started Work", type: "book", providerId: "started-work", fetchedAt: 1,
     });
@@ -666,6 +780,7 @@ void test("friend feed includes started events ordered by dateStarted with minim
       progress: 25,
     });
     return {
+      catalogId,
       rawIds: [older, newer, privateStarted, pendingStarted].map((id) => id as string),
     };
   });
@@ -679,10 +794,12 @@ void test("friend feed includes started events ordered by dateStarted with minim
   assert.equal(started[0].type, "book");
   assert.equal(started[0].posterUrl, "https://example.com/newer.jpg");
   assert.equal(started[0].score, null);
+  assert.equal(started[0].catalogId, undefined);
+  assert.equal(started[1].catalogId, catalogId);
   assert.equal(feed.some((event) => event.title === "Hidden Private Start"), false);
   assert.equal(feed.some((event) => event.title === "Pending Start"), false);
   for (const event of started) {
-    for (const field of ["notes", "creator", "progress", "totalPages", "totalEpisodes", "catalogId", "userId", "_id"]) {
+    for (const field of ["notes", "creator", "progress", "totalPages", "totalEpisodes", "userId", "_id"]) {
       assert.equal(field in event, false);
     }
     for (const rawId of rawIds) {
@@ -693,6 +810,7 @@ void test("friend feed includes started events ordered by dateStarted with minim
 
 void test("friend feed event IDs are opaque, deterministic, and unique per event", async () => {
   const { t, ids, viewer } = await setup();
+  await t.withIdentity({ subject: ids.friend }).mutation(api.users.updateUserProfile, { displayName: "Kai", shareWishlist: true });
   const { rawIds, listId } = await t.run(async (ctx) => {
     await ctx.db.insert("wishlistItems", {
       userId: ids.friend, title: "Opaque Wishlist", type: "book", dateAdded: 300,
@@ -733,4 +851,40 @@ void test("friend feed event IDs are opaque, deterministic, and unique per event
     feed.map((event) => event.id),
     (await viewer.query(api.users.getFriendActivity, {})).map((event) => event.id)
   );
+});
+
+void test("yearly goals appear on visible profiles, respect showGoals, and stay visible to their owner", async () => {
+  const { t, ids, viewer } = await setup();
+  const friendClient = t.withIdentity({ subject: ids.friend });
+  await friendClient.mutation(api.users.updateYearlyGoals, {
+    yearlyGoals: [{ year: 2026, target: 24, type: "book" }],
+  });
+
+  const visible = await viewer.query(api.users.getPublicProfile, { targetUserId: ids.friend });
+  assert.deepEqual(visible?.settings.yearlyGoals, [{ year: 2026, target: 24, type: "book" }]);
+
+  await friendClient.mutation(api.users.updateUserProfile, {
+    displayName: "Kai",
+    profileVisibility: {
+      showTopMovies: true,
+      showJournalStats: true,
+      showContributionGraph: true,
+      showHeatmapAndScatter: true,
+      showGoals: false,
+    },
+  });
+  const friendView = await viewer.query(api.users.getPublicProfile, { targetUserId: ids.friend });
+  assert.equal(friendView?.canViewFull, true);
+  assert.equal(friendView?.settings.profileVisibility.showGoals, false);
+  assert.equal(friendView?.settings.yearlyGoals, undefined);
+  const ownView = await friendClient.query(api.users.getProfileByUsername, { username: "kai" });
+  assert.equal(ownView.found, true);
+  if (ownView.found) {
+    assert.deepEqual(ownView.settings.yearlyGoals, [{ year: 2026, target: 24, type: "book" }]);
+  }
+
+  await friendClient.mutation(api.users.updateUserProfile, { displayName: "Kai", profilePrivacy: "private" });
+  const hidden = await viewer.query(api.users.getPublicProfile, { targetUserId: ids.friend });
+  assert.equal(hidden?.canViewFull, false);
+  assert.equal(hidden?.settings.yearlyGoals, undefined);
 });

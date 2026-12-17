@@ -74,7 +74,8 @@ const statsVisibilityValidator = v.object({
     headHeart: v.boolean(),
     favourites: v.boolean(),
     logsOverTime: v.boolean(),
-    goals: v.boolean(),
+    // Legacy stored field from when goals lived on Stats; ignored by the app.
+    goals: v.optional(v.boolean()),
     headHeartBars: v.boolean(),
     starDistribution: v.boolean(),
     byType: v.boolean(),
@@ -96,11 +97,12 @@ export default defineSchema({
         displayName: v.optional(v.string()),
         username: v.optional(v.string()),
         // Privacy: who can open the full profile, whether the user appears in
-        // name search, and whether personal notes are shown to viewers.
-        // All optional; absent = most private defaults (friends / false / false).
+        // name search, and whether notes or wishlist entries are shared.
+        // All optional; absent = friends-only profile, sharing off.
         profilePrivacy: v.optional(profilePrivacyValidator),
         discoverable: v.optional(v.boolean()),
         shareNotes: v.optional(v.boolean()),
+        shareWishlist: v.optional(v.boolean()),
         bio: v.optional(v.string()),
         avatarStorageId: v.optional(v.id("_storage")),
         profileShowcase: v.optional(profileShowcaseValidator),
@@ -110,6 +112,7 @@ export default defineSchema({
                 showJournalStats: v.boolean(),
                 showContributionGraph: v.boolean(),
                 showHeatmapAndScatter: v.boolean(),
+                showGoals: v.optional(v.boolean()),
             })
         ),
         statsVisibility: v.optional(statsVisibilityValidator),

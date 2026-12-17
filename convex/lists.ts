@@ -5,11 +5,13 @@ import { getAuthUserId } from "@convex-dev/auth/server";
 import {
   itemStatusValidator,
   listVisibilityValidator,
+  mediaTypeValidator,
   canViewList,
   type ItemStatus,
 } from "./listHelpers";
 import { normalizeUsername } from "./users";
 import { normalizeStoredRating, type ActiveRatingSystem } from "./ratingHelpers";
+import { validateMediaFields } from "./validation";
 
 /** Returns all custom lists owned by the signed-in user, hydrated with their items. */
 export const getLists = query({
@@ -728,6 +730,10 @@ export const saveRecommendation = mutation({
     listId: v.optional(v.string()),
     membershipId: v.optional(v.string()),
     catalogId: v.optional(v.string()),
+    title: v.optional(v.string()),
+    type: v.optional(mediaTypeValidator),
+    creator: v.optional(v.string()),
+    posterUrl: v.optional(v.string()),
     expectedTitle: v.optional(v.string()),
     allowSeparate: v.optional(v.boolean()),
   },
@@ -746,6 +752,18 @@ export const saveRecommendation = mutation({
       );
     } else if (args.catalogId !== undefined) {
       source = await resolveCatalogSource(ctx, args.catalogId);
+    } else if (args.title !== undefined && args.type !== undefined) {
+      validateMediaFields({
+        title: args.title,
+        creator: args.creator,
+        posterUrl: args.posterUrl,
+      });
+      source = {
+        title: args.title.trim(),
+        type: args.type,
+        creator: args.creator,
+        posterUrl: args.posterUrl,
+      };
     } else {
       throw new ConvexError("Nothing to save.");
     }

@@ -465,6 +465,36 @@ void test("never modifies the owner's journal or list", async () => {
   assert.equal(membershipStill.itemId, entryId);
 });
 
+void test("title-only saves use server-side cross-status duplicate checks", async () => {
+  const s = await setup();
+  const { t, ids, visitor } = s;
+  const existingId = await t.run((ctx) =>
+    ctx.db.insert("wishlistItems", {
+      userId: ids.visitor,
+      title: "Solaris",
+      type: "movie",
+      dateAdded: 1,
+    })
+  );
+
+  const ambiguous = await visitor.mutation(api.lists.saveRecommendation, {
+    title: "Solaris",
+    type: "movie",
+  });
+  assert.equal(ambiguous.status, "ambiguous");
+  assert.equal(ambiguous.id, existingId);
+
+  const added = await visitor.mutation(api.lists.saveRecommendation, {
+    title: "Solaris",
+    type: "movie",
+    creator: "Andrei Tarkovsky",
+    allowSeparate: true,
+  });
+  assert.equal(added.status, "added");
+  const saved = await t.run((ctx) => ctx.db.get("wishlistItems", added.id as Id<"wishlistItems">));
+  assert.equal(saved?.creator, "Andrei Tarkovsky");
+});
+
 void test("requires authentication", async () => {
   const s = await setup();
   const { t } = s;

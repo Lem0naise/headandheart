@@ -8,6 +8,7 @@ import {
   useAction,
 } from "convex/react";
 import { ConvexError } from "convex/values";
+import { createPortal } from "react-dom";
 import { useModalDialog } from "./modalA11y";
 import { useOptionalQuery } from "./useOptionalQuery";
 import { getImportSource, IMPORT_SOURCES } from "./importSources";
@@ -69,7 +70,9 @@ import type {
   ParseResult,
 } from "./importers";
 import {
+  friendWishlistUrl,
   mediaPageUrl,
+  navigateClientPath,
   parseHomeState,
   parseRoutePath,
   serializeHomeState,
@@ -737,7 +740,6 @@ function WishlistAction({ item, listId, workspace, extraActions }: {
 }) {
   const { isAuthenticated, isLoading } = useConvexAuth();
   const save = useMutation(api.lists.saveRecommendation);
-  const addWishlist = useMutation(api.wishlist.addWishlistItem);
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState("");
   const [possible, setPossible] = useState(false);
@@ -777,7 +779,14 @@ function WishlistAction({ item, listId, workspace, extraActions }: {
       try {
         const result = listId
           ? await save({ listId, membershipId: item.membershipId, expectedTitle: item.title })
-          : await save({ catalogId: item.catalogId });
+          : item.catalogId
+          ? await save({ catalogId: item.catalogId })
+          : await save({
+              title: item.title,
+              type: item.type,
+              creator: item.creator,
+              posterUrl: item.posterUrl,
+            });
         if (result.status === "ambiguous") setPossible(true);
         else setSaved({ status: result.status === "added" ? "wishlist" : result.status, id: result.id });
       } catch {
@@ -786,7 +795,7 @@ function WishlistAction({ item, listId, workspace, extraActions }: {
         setBusy(false);
       }
     })();
-  }, [isAuthenticated, isLoading, item.catalogId, item.membershipId, item.title, item.type, listId, save]);
+  }, [isAuthenticated, isLoading, item.catalogId, item.creator, item.membershipId, item.posterUrl, item.title, item.type, listId, save]);
   const match = findExistingMediaMatch(workspace, item.title, item.type, "wishlist", item.catalogId);
   const exact = match && item.catalogId && match.catalogId === item.catalogId ? match : null;
   const current = exact
@@ -853,14 +862,15 @@ function WishlistAction({ item, listId, workspace, extraActions }: {
         if (result.status === "ambiguous") setPossible(true);
         else setSaved({ status: result.status === "added" ? "wishlist" : result.status, id: result.id });
       } else {
-        const id = await addWishlist({
+        const result = await save({
           title: item.title,
           type: item.type,
-          dateAdded: Date.now(),
           creator: item.creator,
           posterUrl: item.posterUrl,
+          allowSeparate,
         });
-        setSaved({ status: "wishlist", id });
+        if (result.status === "ambiguous") setPossible(true);
+        else setSaved({ status: result.status === "added" ? "wishlist" : result.status, id: result.id });
       }
     } catch {
       setMessage("Couldn’t save this title. Check your connection or try again.");
@@ -1165,23 +1175,56 @@ function FriendRatingsList({
   );
 }
 
+function ActivityTitleCard({ item, workspace, onClose }: {
+  item: Recommendation;
+  workspace: WorkspaceData | null;
+  onClose: () => void;
+}) {
+  const dialogRef = useModalDialog(onClose);
+  return createPortal(
+    <div className="modal-overlay" onClick={onClose}>
+      <div className="modal-content" ref={dialogRef} role="dialog" aria-modal="true" aria-label={item.title}
+        tabIndex={-1} onClick={(event) => event.stopPropagation()}>
+        <div className="flex items-start justify-between gap-3">
+          <div>
+            <h2 className="text-2xl">{item.title}</h2>
+            <p className="margin-note">{MEDIA_TYPE_MAP.get(item.type)?.label}</p>
+          </div>
+          <button type="button" className="btn btn-ghost btn-sm" onClick={onClose}>Close</button>
+        </div>
+        {item.posterUrl && <img className="w-32 rounded my-3" src={item.posterUrl} alt="" referrerPolicy="no-referrer" />}
+        <WishlistAction item={item} workspace={workspace} />
+        <FindTitlePage item={item} />
+      </div>
+    </div>,
+    document.body
+  );
+}
+
 function HomeSidebar({
   workspace,
   active,
   onOpenProfile,
   onOpenFriends,
   onOpenUsernameProfile,
-  onOpenList,
+  onNavigate,
 }: {
   workspace: WorkspaceData | null;
   active: boolean;
   onOpenProfile: () => void;
   onOpenFriends: () => void;
   onOpenUsernameProfile: (username: string) => void;
-  onOpenList: (listId: string) => void;
+  onNavigate: (url: RoutePath) => void;
 }) {
+  const handleSpaLink = (event: React.MouseEvent<HTMLAnchorElement>, url: RoutePath) => {
+    if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+    event.preventDefault();
+    onNavigate(url);
+  };
   const friendsData = useQuery(api.users.getFriendsData, active ? {} : "skip");
   const activity = useQuery(api.users.getFriendActivity, active ? {} : "skip");
+  const [previewId, setPreviewId] = useState<string | null>(null);
+  const preview = activity?.find((event) => event.id === previewId);
   const settings = workspace?.settings;
   const displayName = settings?.displayName?.trim() || "Journaler";
   const username = settings?.username;
@@ -1279,12 +1322,7 @@ function HomeSidebar({
             {activity.map((event) => {
               const media = event.type ? MEDIA_TYPE_MAP.get(event.type) : undefined;
               return (
-                <button
-                  key={event.id}
-                  type="button"
-                  className="home-sidebar-activity-item"
-                  onClick={() => event.kind === "list" && event.listId ? onOpenList(event.listId) : openFriend(event.friend)}
-                >
+                <div key={event.id} className="home-sidebar-activity-item">
                   {event.posterUrl ? (
                     <img src={event.posterUrl} alt="" className="home-sidebar-activity-poster" loading="lazy" referrerPolicy="no-referrer" />
                   ) : (
@@ -1294,10 +1332,23 @@ function HomeSidebar({
                   )}
                   <span className="min-w-0 flex-1 text-left">
                     <span className="home-sidebar-activity-text">
-                      <strong>{event.friend.displayName}</strong>{" "}
+                      <button type="button" onClick={() => openFriend(event.friend)}>
+                        <strong>{event.friend.displayName}</strong>
+                      </button>{" "}
                       {event.kind === "list" ? "created a new list called " : event.kind === "finished" ? "finished " : event.kind === "started" ? "started " : "added "}
-                      <span>{event.title}</span>
-                      {event.kind === "wishlist" ? " to Wishlist" : event.kind === "favorite" ? " to favourites" : ""}
+                      {event.listId ? (
+                        <a href={`/lists/${event.listId}`} onClick={(e) => handleSpaLink(e, `/lists/${event.listId}`)}>{event.title}</a>
+                      ) : event.catalogId ? (
+                        <a href={mediaPageUrl(event.catalogId)} onClick={(e) => handleSpaLink(e, `/media/${encodeURIComponent(event.catalogId!)}`)}>{event.title}</a>
+                      ) : (
+                        <button type="button" aria-haspopup="dialog" onClick={() => setPreviewId(event.id)}>
+                          {event.title}
+                        </button>
+                      )}
+                      {event.wishlistFriendshipId && (
+                        <> to <a href={friendWishlistUrl(event.wishlistFriendshipId)} onClick={(e) => handleSpaLink(e, friendWishlistUrl(event.wishlistFriendshipId!))}>Wishlist</a></>
+                      )}
+                      {event.kind === "favorite" && " to favourites"}
                     </span>
                     <span className="home-sidebar-activity-meta">
                       {media ? `${media.label} · ` : "Public list · "}{formatRelativeDate(event.date)}
@@ -1306,25 +1357,40 @@ function HomeSidebar({
                       ) : event.score != null ? ` · ${event.score.toFixed(1)}/5` : ""}
                     </span>
                   </span>
-                </button>
+                </div>
               );
             })}
           </div>
         )}
       </section>
+      {preview?.type && (
+        <ActivityTitleCard
+          item={{ title: preview.title, type: preview.type, posterUrl: preview.posterUrl }}
+          workspace={workspace}
+          onClose={() => setPreviewId(null)}
+        />
+      )}
     </aside>
   );
 }
 
-function SharedListPage({ listId, workspace, onToast }: {
-  listId: string;
+function SharedListPage({ listId, friendshipId, workspace, onToast }: {
+  listId?: string;
+  friendshipId?: string;
   workspace?: WorkspaceData | null;
   onToast?: (message: string) => void;
 }) {
 
   const [preview, setPreview] = useState<string | null>(null);
   const [loggingItem, setLoggingItem] = useState<Recommendation | null>(null);
-  const list = useQuery(api.lists.getSharedList, { listId });
+  const openSpaLink = (event: React.MouseEvent<HTMLAnchorElement>, href: string) => {
+    if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+    event.preventDefault();
+    navigateClientPath(href);
+  };
+  const customList = useQuery(api.lists.getSharedList, listId ? { listId } : "skip");
+  const wishlist = useQuery(api.users.getFriendWishlist, friendshipId ? { friendshipId } : "skip");
+  const list = friendshipId ? wishlist : customList;
   useEffect(() => {
     if (list && window.location.hash.startsWith("#pick-")) {
       document.getElementById(window.location.hash.slice(1))?.scrollIntoView({ block: "center" });
@@ -1344,12 +1410,16 @@ function SharedListPage({ listId, workspace, onToast }: {
   return (
     <section className="collection-content page-sheet shared-list">
       {list.username && (
-        <a className="see-all-activity-btn" href={`/u/${encodeURIComponent(list.username)}`}>
+        <a
+          className="see-all-activity-btn"
+          href={`/u/${encodeURIComponent(list.username)}`}
+          onClick={(event) => openSpaLink(event, `/u/${encodeURIComponent(list.username!)}`)}
+        >
           @{list.username}
         </a>
       )}
       <h1 className="text-3xl my-2">{list.name}</h1>
-      {list.description && <p className="whitespace-pre-line mb-2">{list.description}</p>}
+      {customList?.description && <p className="whitespace-pre-line mb-2">{customList.description}</p>}
       <p className="margin-note">
         {list.visibility === "friends" ? "Friends only" : list.visibility === "public" ? "Public" : "Private"}
         {list.isRanked && " · Ranked"} · {list.items.length} {list.items.length === 1 ? "title" : "titles"}
@@ -1357,6 +1427,7 @@ function SharedListPage({ listId, workspace, onToast }: {
       {list.items.length === 0 && <p className="mt-4">No titles yet.</p>}
       <ol>
         {list.items.map((item, index) => {
+          const itemKey = "membershipId" in item ? item.membershipId : item.key;
           const media = MEDIA_TYPE_MAP.get(item.type);
           const content = (
             <>
@@ -1369,19 +1440,25 @@ function SharedListPage({ listId, workspace, onToast }: {
             </>
           );
           return (
-            <li key={JSON.stringify([item.membershipId, item.title, item.catalogId])} id={`pick-${item.membershipId}`} className="shared-list-item">
+            <li key={JSON.stringify([itemKey, item.title, item.catalogId])} id={`pick-${itemKey}`} className="shared-list-item">
               {list.isRanked && <span className="text-xl tabular-nums shrink-0 whitespace-nowrap">#{index + 1}</span>}
               <div className="shared-pick">
                 {item.catalogId ? (
-                  <a className="shared-title" href={mediaPageUrl(item.catalogId)}>{content}</a>
+                  <a
+                    className="shared-title"
+                    href={mediaPageUrl(item.catalogId)}
+                    onClick={(event) => openSpaLink(event, mediaPageUrl(item.catalogId!))}
+                  >
+                    {content}
+                  </a>
                 ) : (
-                  <button className="shared-title" type="button" aria-expanded={preview === item.membershipId}
-                    onClick={() => setPreview(preview === item.membershipId ? null : item.membershipId)}>
+                  <button className="shared-title" type="button" aria-expanded={preview === itemKey}
+                    onClick={() => setPreview(preview === itemKey ? null : itemKey)}>
                     {content}
                   </button>
                 )}
                 <WishlistAction
-                  item={{ ...item, membershipId: item.membershipId }}
+                  item={item}
                   listId={listId}
                   workspace={workspace}
                   extraActions={workspace ? (
@@ -1389,20 +1466,13 @@ function SharedListPage({ listId, workspace, onToast }: {
                       type="button"
                       className="btn btn-ghost btn-sm"
                       aria-label="Log this title"
-                      onClick={() => setLoggingItem({
-                        title: item.title,
-                        type: item.type,
-                        creator: item.creator,
-                        posterUrl: item.posterUrl,
-                        catalogId: item.catalogId,
-                        membershipId: item.membershipId,
-                      })}
+                      onClick={() => setLoggingItem(item)}
                     >
                       Log
                     </button>
                   ) : undefined}
                 />
-                {preview === item.membershipId && (
+                {preview === itemKey && (
                   <div className="shared-preview">
                     <div className="shared-preview-head">
                       <div className="shared-preview-info">
@@ -1721,6 +1791,7 @@ function UsernameProfileRoute({
             key={profile.settings.username ?? normalizedHandle}
             entries={profile.library}
             settings={profile.settings}
+            wishlistFriendshipId={profile.wishlistFriendshipId}
             readOnly={!profile.isSelf}
             locked={!profile.canViewFull}
             lockedMessage={lockedMessage}
@@ -1959,6 +2030,9 @@ export default function App() {
     } else if (route.kind === "media") {
       title = "Media — Head & Heart";
       canonicalPath = `/media/${route.id}`;
+    } else if (route.kind === "friendWishlist") {
+      title = "Wishlist — Head & Heart";
+      canonicalPath = friendWishlistUrl(route.friendshipId);
     } else if (route.kind === "list") {
       title = "List — Head & Heart";
       canonicalPath = `/lists/${route.listId}`;
@@ -1980,6 +2054,7 @@ export default function App() {
     let robots = document.querySelector<HTMLMetaElement>('meta[name="robots"]');
     const hasFilterState =
       route.kind === "list" ||
+      route.kind === "friendWishlist" ||
       route.kind === "compare" ||
       route.kind === "manualreview" ||
       (route.kind === "home" &&
@@ -2387,6 +2462,10 @@ export default function App() {
               <ManualReviewPage />
             </Suspense>
           </ViewErrorBoundary>
+        ) : route.kind === "friendWishlist" ? (
+          <ViewErrorBoundary>
+            <SharedListPage key={route.friendshipId} friendshipId={route.friendshipId} workspace={liveWorkspace} onToast={setToast} />
+          </ViewErrorBoundary>
         ) : route.kind === "list" ? (
           <ViewErrorBoundary>
             <UserListRoute listId={route.listId} workspace={liveWorkspace} onToast={setToast} onOpenLists={() => openHomeView("lists")} />
@@ -2479,13 +2558,13 @@ export default function App() {
                   <HomeSidebar
                     workspace={workspace}
                     active={isDesktopSidebar}
-                    onOpenList={(listId) => navigate(`/lists/${encodeURIComponent(listId)}`)}
                     onOpenProfile={() => openHomeView("profile")}
                     onOpenFriends={() => openHomeView("friends")}
                     onOpenUsernameProfile={(handle) => {
                       setProfileBackView("home");
                       navigate(`/u/${encodeURIComponent(handle)}`);
                     }}
+                    onNavigate={navigate}
                   />
                 </div>
               ) : view === "settings" ? (
@@ -2515,7 +2594,6 @@ export default function App() {
                         <StatsView
                           entries={workspace.library}
                           ratingSystem={ratingSystem}
-                          yearlyGoals={workspace.settings.yearlyGoals}
                           statsVisibility={workspace.settings.statsVisibility}
                           readOnly={isReadOnly}
                           onBack={() => openHomeView("home")}
@@ -2630,7 +2708,7 @@ export default function App() {
       </main>
 
       {/* Mobile bottom bar sits outside sticky <header> to prevent fixed-positioning glitches */}
-      {hasWorkspaceShell && (route.kind === "home" || route.kind === "profile" || route.kind === "list" || route.kind === "media" || route.kind === "compare") && (
+      {hasWorkspaceShell && (route.kind === "home" || route.kind === "profile" || route.kind === "list" || route.kind === "friendWishlist" || route.kind === "media" || route.kind === "compare") && (
         <nav className="mobile-bottom-nav md:hidden" aria-label="Primary navigation">
           <button
             className={route.kind === "home" && view === "home" ? "active" : ""}
@@ -6933,11 +7011,12 @@ function SettingsPage({
   const [privacy, setPrivacy] = useState(settings.profilePrivacy ?? "friends");
   const [privacyVisibility, setPrivacyVisibility] = useState(
     settings.profileVisibility ?? {
-      showTopMovies: true, showJournalStats: true, showContributionGraph: true, showHeatmapAndScatter: true,
+      showTopMovies: true, showJournalStats: true, showContributionGraph: true, showHeatmapAndScatter: true, showGoals: true,
     }
   );
   const [discoverable, setDiscoverable] = useState(settings.discoverable ?? false);
   const [shareNotes, setShareNotes] = useState(settings.shareNotes ?? false);
+  const [shareWishlist, setShareWishlist] = useState(settings.shareWishlist ?? false);
 
   const handleSavePrivacy = async () => {
     if (savingPrivacy) return;
@@ -6949,6 +7028,7 @@ function SettingsPage({
         profileVisibility: privacyVisibility,
         discoverable,
         shareNotes,
+        shareWishlist,
       });
       onToast("Privacy settings updated.");
     } catch (error) {
@@ -7074,6 +7154,15 @@ function SettingsPage({
               <span>Show my notes to viewers</span>
               <input type="checkbox" checked={shareNotes} onChange={(e) => setShareNotes(e.target.checked)} />
             </label>
+            <label className="profile-toggle-item">
+              <span>
+                Share my Wishlist with friends
+                <small className="block opacity-75">
+                  {privacy === "private" ? "Hidden while your journal is private." : "Includes additions in Friend activity."}
+                </small>
+              </span>
+              <input type="checkbox" checked={shareWishlist} onChange={(e) => setShareWishlist(e.target.checked)} />
+            </label>
           </div>
           <div className="profile-toggle-grid mt-2">
             {([
@@ -7081,6 +7170,7 @@ function SettingsPage({
               ["showJournalStats", "Show journal stats"],
               ["showContributionGraph", "Show contribution graph"],
               ["showHeatmapAndScatter", "Show heatmap"],
+              ["showGoals", "Show yearly goals"],
             ] as const).map(([key, label]) => (
               <label key={key} className="profile-toggle-item">
                 <span>{label}</span>

@@ -1,5 +1,6 @@
 import { useMemo, useState, type FormEvent } from "react";
 import { useMutation, useQuery } from "convex/react";
+import { navigateClientPath } from "./urlState";
 import { ConvexError } from "convex/values";
 import { api } from "../convex/_generated/api";
 import type { Id } from "../convex/_generated/dataModel";
@@ -1221,6 +1222,30 @@ export default function ListsPage({
           </form>
         )}
       </section>
+
+      <a
+        href="/?status=wishlist"
+        className="page-sheet flex items-center justify-between gap-3 transition-transform hover:-translate-y-0.5"
+        onClick={(event) => {
+          if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+          event.preventDefault();
+          navigateClientPath("/?status=wishlist");
+        }}
+      >
+        <div>
+          <div className="flex items-center gap-2">
+            <h2 className="text-2xl">Wishlist</h2>
+            {workspace && (
+              <VisibilityBadge visibility={workspace.settings.shareWishlist && workspace.settings.profilePrivacy !== "private" ? "friends" : "private"} />
+            )}
+          </div>
+          <p className="margin-note">
+            {workspace && `${workspace.wishlist.length} ${workspace.wishlist.length === 1 ? "item" : "items"} · `}
+            Updates automatically from your journal
+          </p>
+        </div>
+        <span aria-hidden="true">→</span>
+      </a>
 
       {liveLists === undefined ? (
         <section className="page-sheet">

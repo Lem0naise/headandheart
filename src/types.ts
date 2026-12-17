@@ -54,6 +54,7 @@ export interface ProfileVisibility {
   showJournalStats: boolean;
   showContributionGraph: boolean;
   showHeatmapAndScatter: boolean;
+  showGoals: boolean;
 }
 
 export const DEFAULT_PROFILE_VISIBILITY: ProfileVisibility = {
@@ -61,6 +62,7 @@ export const DEFAULT_PROFILE_VISIBILITY: ProfileVisibility = {
   showJournalStats: true,
   showContributionGraph: true,
   showHeatmapAndScatter: true,
+  showGoals: true,
 };
 
 export type StatsSectionId =
@@ -68,7 +70,6 @@ export type StatsSectionId =
   | "headHeart"
   | "favourites"
   | "logsOverTime"
-  | "goals"
   | "headHeartBars"
   | "starDistribution"
   | "byType"
@@ -80,7 +81,6 @@ export interface StatsVisibility {
   headHeart: boolean;
   favourites: boolean;
   logsOverTime: boolean;
-  goals: boolean;
   headHeartBars: boolean;
   starDistribution: boolean;
   byType: boolean;
@@ -93,7 +93,6 @@ export const DEFAULT_STATS_VISIBILITY: StatsVisibility = {
   headHeart: true,
   favourites: true,
   logsOverTime: true,
-  goals: false,
   headHeartBars: false,
   starDistribution: false,
   byType: false,
@@ -125,6 +124,7 @@ export interface UserSettings {
   profilePrivacy?: ProfilePrivacy;
   discoverable?: boolean;
   shareNotes?: boolean;
+  shareWishlist?: boolean;
   bio?: string;
   avatarUrl?: string;
   profileShowcase?: ProfileShowcaseMode;
@@ -167,6 +167,7 @@ export interface PublicProfileData {
   library: MediaEntry[];
   relation: FriendRelation;
   friendshipId?: string;
+  wishlistFriendshipId?: string;
   friendCount?: number;
 }
 
