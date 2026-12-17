@@ -69,7 +69,14 @@ test("archive HTML, RSS and JSON share the same opt-in query and escape review t
     if (resource === "reviews.xml") {
       assert.match(response.headers.get("content-type"), /application\/rss\+xml/);
       assert.match(body, /<guid isPermaLink="true">/);
-    } else assert.match(body, /rel="alternate"/);
+      assert.doesNotMatch(body, /<svg/);
+      assert.match(body, /Head 5\/5 · Heart 4\/5/);
+    } else {
+      assert.match(body, /rel="alternate"/);
+      assert.match(body, /<svg class="hh-dial" width="64" height="64"/);
+      assert.match(body, /aria-label="Head 5 of 5, Heart 4 of 5, average 4.5"/);
+      assert.doesNotMatch(body, /<p>[^<]*Head 5/);
+    }
   }
   const feed = await api("@alex", "?type=book&since=100&limit=1");
   assert.equal(feed.headers.get("access-control-allow-origin"), "*");

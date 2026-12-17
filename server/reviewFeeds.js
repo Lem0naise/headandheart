@@ -1,3 +1,6 @@
+import { createElement } from "react";
+import { renderToStaticMarkup } from "react-dom/server.edge";
+import { HeadHeartDial } from "../src/HeadHeartDial.tsx";
 import { escapeHtml as escape, reviewSource } from "./reviewSource.js";
 
 const origin = "https://headandheart.app";
@@ -61,11 +64,21 @@ function archiveHtml(shell, page, args, next) {
     const cover = /^https:\/\//i.test(row.posterUrl ?? "")
       ? `<img alt="" loading="lazy" src="${escape(row.posterUrl)}">` : "";
     const description = row.notesSpoiler ? spoiler : row.excerpt;
-    return `<li><a class="archive-entry" href="/r/${encodeURIComponent(row.reviewId)}">${cover}
-      <div><small>${new Date(row.publishedAt).toISOString().slice(0, 10)} · ${types[row.type]}</small>
-      <h2>${escape(row.title)}</h2>
-      <p>${escape([row.creator, row.releaseYear, rating(row)].filter(Boolean).join(" · "))}</p>
-      ${description ? `<p class="archive-excerpt">${escape(description)}</p>` : ""}</div></a></li>`;
+    const dial = row.headRating != null && row.heartRating != null
+      ? renderToStaticMarkup(createElement(HeadHeartDial, {
+          head: row.headRating, heart: row.heartRating, size: 64,
+        }))
+      : "";
+    const metadata = [row.creator, row.releaseYear, dial ? "" : rating(row)].filter(Boolean).join(" · ");
+    return `<li><a class="archive-entry" href="/r/${encodeURIComponent(row.reviewId)}">
+      <div class="archive-summary">${cover}
+        <div class="entry-summary"><small>${new Date(row.publishedAt).toISOString().slice(0, 10)} · ${types[row.type]}</small>
+          <h2>${escape(row.title)}</h2>
+          ${metadata ? `<p>${escape(metadata)}</p>` : ""}
+        </div>
+        ${dial}
+      </div>
+      ${description ? `<p class="archive-excerpt">${escape(description)}</p>` : ""}</a></li>`;
   }).join("");
   return `<!doctype html><html lang="en"><head><meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">

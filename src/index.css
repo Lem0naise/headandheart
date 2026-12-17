@@ -6694,7 +6694,9 @@ div.home-sidebar-avatar {
 .review-archive nav { display: flex; flex-wrap: wrap; gap: .4rem; }
 .review-archive [aria-current] { background: var(--paper-raised); color: var(--hh-heart); }
 .review-archive ol { margin-block: 1rem; }
-.archive-entry { display: flex; align-items: flex-start; gap: 1rem; padding: 1.4rem 0; border-top: var(--stitch); }
+.archive-entry { display: block; padding: 1.4rem 0; border-top: var(--stitch); }
+.archive-summary { display: flex; align-items: center; gap: clamp(.5rem, 2vw, 1rem); }
+.archive-summary .entry-summary { flex: 1; min-width: 0; }
 .archive-entry img { width: 19%; max-width: 6.5rem; border-radius: .4rem; }
 .archive-entry h2 { font-size: 1.8rem; margin-block: .25rem; }
 .archive-entry:hover h2 { text-decoration: underline; }

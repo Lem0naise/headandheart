@@ -4753,7 +4753,6 @@ function PublicReviewPage({ reviewId }: { reviewId: string }) {
           <p>{[review.creator, review.releaseYear].filter(Boolean).join(" · ")}</p>
           <div className="review-score">
             <RatingBadge entry={review} size={62} />
-            {isHeadHeartEntry(review) && <span>Head {review.headRating} / 5<br />Heart {review.heartRating} / 5</span>}
           </div>
         </div>
       </div>

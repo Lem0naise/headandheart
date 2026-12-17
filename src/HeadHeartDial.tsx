@@ -1,3 +1,5 @@
+import * as React from "react";
+
 /**
  * Refined Segmented Dual-Arc Dial — Head & Heart rating visualization.
  *
@@ -85,7 +87,7 @@ export function HeadHeartDial({
   size = 34,
   highlightAxis = "both",
   className,
-}: HeadHeartDialProps) {
+}: HeadHeartDialProps): React.JSX.Element {
   const headValue = clampAxisValue(head);
   const heartValue = clampAxisValue(heart);
   const avg = ((headValue + heartValue) / 2).toFixed(1);
