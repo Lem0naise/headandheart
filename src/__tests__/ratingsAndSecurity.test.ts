@@ -2,6 +2,7 @@
 import "./catalog.test";
 import "./saveRecommendation.test";
 import "./listSharing.test";
+import "./listsPerformance.test";
 import "./friendActivity.test";
 import "./optionalQueries.test";
 import "./friendRatings.test";
