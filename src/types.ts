@@ -127,6 +127,7 @@ export interface UserSettings {
   username?: string;
   profilePrivacy?: ProfilePrivacy;
   discoverable?: boolean;
+  shareTags?: boolean;
   shareNotes?: boolean;
   shareWishlist?: boolean;
   bio?: string;

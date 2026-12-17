@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { useMutation, useQuery } from "convex/react";
+import { useAction, useMutation, useQuery } from "convex/react";
 import { ConvexError } from "convex/values";
 import { useModalDialog } from "./modalA11y";
 import { HeadHeartDial } from "./HeadHeartDial";
@@ -278,6 +278,7 @@ function ProfileEntryModal({
           </div>
           {entry.notes && (
             <ProfileSpoilerNote
+              key={entry._id}
               text={entry.notes}
               spoiler={entry.notesSpoiler}
               className={`detail-note type-${entry.type}`}
@@ -326,7 +327,7 @@ export default function ProfilePage({
   entryActions,
   onOpenOwnEntry,
 }: ProfilePageProps) {
-  const generateUploadUrl = useMutation(api.users.generateUploadUrl);
+  const uploadAvatar = useAction(api.users.uploadAvatar);
   const updateUserProfile = useMutation(api.users.updateUserProfile);
   const updateUserSettings = useMutation(api.users.updateUserSettings);
 
@@ -580,16 +581,8 @@ export default function ProfilePage({
       if (pendingBlob && uploadedAvatarRef.current?.blob === pendingBlob) {
         avatarStorageId = uploadedAvatarRef.current.storageId;
       } else if (pendingBlob) {
-        const uploadUrl = await generateUploadUrl({});
-        const res = await fetch(uploadUrl, {
-          method: "POST",
-          headers: { "Content-Type": pendingBlob.type || "image/jpeg" },
-          body: pendingBlob,
-        });
-        if (!res.ok) throw new Error("Upload failed");
-        const json = (await res.json()) as { storageId: Id<"_storage"> };
-        avatarStorageId = json.storageId;
-        uploadedAvatarRef.current = { blob: pendingBlob, storageId: json.storageId };
+        avatarStorageId = await uploadAvatar({ bytes: await pendingBlob.arrayBuffer() });
+        uploadedAvatarRef.current = { blob: pendingBlob, storageId: avatarStorageId };
       }
 
       await updateUserProfile({

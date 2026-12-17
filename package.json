@@ -15,8 +15,9 @@
     "preview": "vite preview"
   },
   "dependencies": {
-    "@convex-dev/auth": "^0.0.90",
-    "convex": "^1.31.7",
+    "@auth/core": "^0.41.3",
+    "@convex-dev/auth": "^0.0.100",
+    "convex": "^1.52.0",
     "fflate": "^0.8.4",
     "react": "^19.2.4",
     "react-dom": "^19.2.4"

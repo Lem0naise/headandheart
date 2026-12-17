@@ -1,4 +1,5 @@
 /* eslint-disable @typescript-eslint/no-floating-promises */
+import "./accountSafety.test";
 import "./catalog.test";
 import "./saveRecommendation.test";
 import "./listSharing.test";

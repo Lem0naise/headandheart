@@ -56,7 +56,6 @@ import {
   mergeTags,
   normalizeTag,
   reexperienceVerb,
-  resizeAvatarFile,
   resolveMovedNotes,
   type ColorThemeId,
   type FriendRelation,
@@ -200,31 +199,6 @@ function clearWorkspaceCache() {
   try {
     localStorage.removeItem(WORKSPACE_CACHE_KEY);
     localStorage.removeItem(LEGACY_WORKSPACE_CACHE_KEY);
-  } catch {
-    /* ignore */
-  }
-}
-
-type PendingProfile = {
-  displayName?: string;
-  username?: string;
-  bio?: string;
-  avatarDataUrl?: string;
-};
-
-function readPendingProfile(): PendingProfile | null {
-  try {
-    const raw = sessionStorage.getItem(PENDING_PROFILE_KEY);
-    if (!raw) return null;
-    return JSON.parse(raw) as PendingProfile;
-  } catch {
-    return null;
-  }
-}
-
-function writePendingProfile(value: PendingProfile) {
-  try {
-    sessionStorage.setItem(PENDING_PROFILE_KEY, JSON.stringify(value));
   } catch {
     /* ignore */
   }
@@ -1139,15 +1113,16 @@ function MediaPage({ id, workspace, onToast, onOpenUsernameProfile }: {
                 <RatingBadge entry={journalEntry} size={44} />
               </div>
             )}
-            {journalEntry.notes && (
-              <SpoilerNote
-                text={journalEntry.notes}
-                spoiler={journalEntry.notesSpoiler}
-                className="whitespace-pre-wrap mt-2"
-              />
-            )}
             {journalEntry.status === "library" && !!journalEntry.relogs?.length && <p>{journalEntry.relogs.length} earlier logs</p>}
           </a>
+          {journalEntry.notes && (
+            <SpoilerNote
+              key={journalEntry._id}
+              text={journalEntry.notes}
+              spoiler={journalEntry.notesSpoiler}
+              className="whitespace-pre-wrap mt-2"
+            />
+          )}
           {legacy && (
             <div className="flex flex-wrap items-center gap-2 mt-3">
               <button type="button" className="btn btn-secondary btn-sm" disabled={linking}
@@ -2300,7 +2275,6 @@ export default function App() {
     getCachedWorkspace()
   );
   const [toast, setToast] = useState<string | null>(null);
-  const applyingPendingProfileRef = useRef(false);
 
   // Global modals lifted to App so they work from any view (Journal or Stats)
   const [showAddModal, setShowAddModal] = useState(false);
@@ -2358,9 +2332,11 @@ export default function App() {
     liveWorkspace?.settings.colorTheme
   );
 
-  const updateUserSettings = useMutation(api.users.updateUserSettings);
-  const updateUserProfile = useMutation(api.users.updateUserProfile);
-  const generateUploadUrl = useMutation(api.users.generateUploadUrl);
+  // Discard legacy signup drafts without applying them to another account.
+  useEffect(() => {
+    clearPendingProfile();
+    try { localStorage.removeItem(PENDING_RATING_SYSTEM_KEY); } catch { /* storage disabled */ }
+  }, []);
 
   // Sync live workspace into localStorage without blocking the main thread.
   useEffect(() => {
@@ -2381,75 +2357,6 @@ export default function App() {
       clearWorkspaceCache();
     }
   }, [authLoading, isAuthenticated, currentUserId, cachedWorkspace]);
-
-  // Apply pending rating system chosen during sign-up
-  useEffect(() => {
-    if (!isAuthenticated || !liveWorkspace) return;
-    try {
-      const rawPending = localStorage.getItem(PENDING_RATING_SYSTEM_KEY);
-      const pending =
-        rawPending === "score_10" ? "stars_5" : (rawPending as RatingSystem | null);
-      if (
-        pending &&
-        ["head_heart", "stars_5", "thumbs", "none"].includes(pending)
-      ) {
-        localStorage.removeItem(PENDING_RATING_SYSTEM_KEY);
-        if (pending !== liveWorkspace.settings.ratingSystem) {
-          void updateUserSettings({ ratingSystem: pending });
-        }
-      }
-    } catch {
-      /* ignore */
-    }
-  }, [isAuthenticated, liveWorkspace, updateUserSettings]);
-
-  // Apply pending profile (name, optional bio & avatar) chosen during sign-up
-  useEffect(() => {
-    if (!isAuthenticated || !liveWorkspace || applyingPendingProfileRef.current) return;
-    const pending = readPendingProfile();
-    if (!pending) return;
-    if (!pending.displayName?.trim()) {
-      clearPendingProfile();
-      return;
-    }
-    applyingPendingProfileRef.current = true;
-    const applyProfile = async () => {
-      let avatarStorageId: Id<"_storage"> | undefined;
-      if (pending.avatarDataUrl) {
-        try {
-          const blobRes = await fetch(pending.avatarDataUrl);
-          const blob = await blobRes.blob();
-          const uploadUrl = await generateUploadUrl({});
-          const uploadRes = await fetch(uploadUrl, {
-            method: "POST",
-            headers: { "Content-Type": blob.type || "image/jpeg" },
-            body: blob,
-          });
-          if (uploadRes.ok) {
-            const json = (await uploadRes.json()) as { storageId: Id<"_storage"> };
-            avatarStorageId = json.storageId;
-          }
-        } catch {
-          /* ignore avatar upload failure on signup */
-        }
-      }
-      await updateUserProfile({
-        displayName: pending.displayName!.trim(),
-        username: pending.username,
-        bio: pending.bio?.trim() || undefined,
-        avatarStorageId,
-      });
-      clearPendingProfile();
-    };
-    void applyProfile()
-      .catch((err) => {
-        console.error("Failed to apply sign-up profile:", err);
-        setToast("Could not save sign-up profile.");
-      })
-      .finally(() => {
-        applyingPendingProfileRef.current = false;
-      });
-  }, [isAuthenticated, liveWorkspace, generateUploadUrl, updateUserProfile]);
 
   // Auto-dismiss toasts
   useEffect(() => {
@@ -3473,7 +3380,9 @@ function SignInForm({
   const [username, setUsername] = useState("");
   const [debouncedUsername, setDebouncedUsername] = useState("");
   const [bio, setBio] = useState("");
-  const [avatarDataUrl, setAvatarDataUrl] = useState<string | undefined>(undefined);
+  const { data: recoveryEnabled } = useOptionalQuery(api.auth.recoveryEnabled, {});
+  const [recovery, setRecovery] = useState<"reset" | "reset-verification" | null>(null);
+  const [resetEmail, setResetEmail] = useState("");
   const [showOptionalProfile, setShowOptionalProfile] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
@@ -3491,15 +3400,99 @@ function SignInForm({
   );
   const usernameCheckSettled = normalizedUsername === debouncedUsername && usernameCheck !== undefined;
 
-  const handleSignUpAvatar = async (file: File | null) => {
-    if (!file) return;
-    try {
-      const { dataUrl } = await resizeAvatarFile(file, 256);
-      setAvatarDataUrl(dataUrl);
-    } catch {
-      setError("Could not process that image.");
-    }
-  };
+  if (recovery) {
+    const verify = recovery === "reset-verification";
+    return (
+      <form
+        className="page-sheet w-full max-w-sm flex flex-col gap-3"
+        onSubmit={(event) => {
+          event.preventDefault();
+          const data = new FormData(event.currentTarget);
+          data.set("flow", recovery);
+          const code = data.get("code");
+          if (verify && typeof code === "string") data.set("code", code.trim());
+          setError(null);
+          setLoading(true);
+          void signIn("password", data)
+            .then(() => {
+              if (verify) onSignedIn?.();
+              else setRecovery("reset-verification");
+            })
+            .catch(() => {
+              if (verify) setError("Check the code or request a fresh one.");
+              else setRecovery("reset-verification");
+            })
+            .finally(() => setLoading(false));
+        }}
+      >
+        <h2 className="text-2xl">Reset password</h2>
+        <input
+          className="input"
+          type="email"
+          name="email"
+          aria-label="Email"
+          placeholder="Email"
+          required
+          readOnly={verify}
+          value={resetEmail}
+          onChange={(e) => setResetEmail(e.target.value)}
+        />
+        {verify && (
+          <>
+            <p role="status">
+              If this email has an account, check your inbox for a code. It expires in 10 minutes.
+            </p>
+            <input
+              className="input"
+              name="code"
+              aria-label="Recovery code"
+              autoComplete="one-time-code"
+              required
+              placeholder="Paste code"
+            />
+            <input
+              className="input"
+              name="newPassword"
+              aria-label="New password"
+              autoComplete="new-password"
+              type="password"
+              required
+              minLength={8}
+              placeholder="New password (8+ characters)"
+            />
+          </>
+        )}
+        {error && <p role="alert">{error}</p>}
+        <button className="btn btn-primary" disabled={loading}>
+          {verify ? "Set new password" : "Email me a code"}
+        </button>
+        {verify && (
+          <button
+            type="button"
+            className="btn btn-secondary"
+            disabled={loading}
+            onClick={() => {
+              setError(null);
+              setRecovery("reset");
+            }}
+          >
+            Request another code
+          </button>
+        )}
+        <button
+          type="button"
+          className="btn btn-ghost"
+          disabled={loading}
+          onClick={() => {
+            setError(null);
+            setRecovery(null);
+          }}
+        >
+          Back to sign in
+        </button>
+      </form>
+    );
+  }
 
   return (
     <div className="page-sheet w-full max-w-sm">
@@ -3540,36 +3533,22 @@ function SignInForm({
           }
           setLoading(true);
           setError(null);
+          const formData = new FormData(e.currentTarget);
           if (flow === "signUp") {
-            try {
-              localStorage.setItem(PENDING_RATING_SYSTEM_KEY, selectedSystem);
-              writePendingProfile({
-                displayName: displayName.trim(),
-                username: normalizedUsername,
-                bio: bio.trim() || undefined,
-                avatarDataUrl,
-              });
-            } catch {
-              /* ignore */
-            }
+            formData.set("username", normalizedUsername);
+            formData.set("displayName", displayName.trim());
+            formData.set("ratingSystem", selectedSystem);
+            formData.set("bio", bio.trim());
           }
-          const formData = new FormData(e.target as HTMLFormElement);
           formData.set("flow", flow);
           void signIn("password", formData)
             .then(() => {
               onSignedIn?.();
             })
-            .catch((err: Error) => {
-              const msg = err.message;
-              if (msg === "InvalidAccountId" || msg.includes("Invalid credentials")) {
-                setError("No account found with that email.");
-              } else if (msg === "InvalidSecret") {
-                setError("Incorrect password.");
-              } else if (msg === "TooManyFailedAttempts") {
-                setError("Too many attempts. Please try again later.");
-              } else {
-                setError(msg);
-              }
+            .catch(() => {
+              setError(flow === "signUp"
+                ? "Could not create your account. Check your username and email, or try signing in."
+                : "Could not sign in. Check your email and password or try again later.");
             })
             .finally(() => setLoading(false));
         }}
@@ -3621,7 +3600,10 @@ function SignInForm({
         )}
 
         <input className="input" type="email" name="email" placeholder="Email" required />
-        <input className="input" type="password" name="password" placeholder="Password" required />
+        <input className="input" type="password" name="password" autoComplete={flow === "signIn" ? "current-password" : "new-password"}
+          minLength={flow === "signUp" ? 8 : undefined} placeholder={flow === "signUp" ? "Password (8+ characters)" : "Password"} required />
+        {flow === "signIn" && recoveryEnabled && <button type="button" className="btn btn-ghost" disabled={loading}
+          onClick={() => { setRecovery("reset"); setError(null); }}>Forgot password?</button>}
 
         {flow === "signUp" && (
           <>
@@ -3653,44 +3635,12 @@ function SignInForm({
               aria-expanded={showOptionalProfile}
               onClick={() => setShowOptionalProfile((open) => !open)}
             >
-              {showOptionalProfile ? "Hide photo & bio" : "Add photo & bio (optional)"}
+              {showOptionalProfile ? "Hide bio" : "Add bio (optional)"}
             </button>
 
             {showOptionalProfile && (
               <>
-                <div className="avatar-upload-row">
-                  {avatarDataUrl ? (
-                    <img src={avatarDataUrl} alt="Avatar preview" className="avatar-preview-sm" />
-                  ) : (
-                    <div
-                      className="profile-avatar-placeholder"
-                      style={{ width: "3rem", height: "3rem", fontSize: "1.1rem" }}
-                      aria-hidden="true"
-                    >
-                      {displayName.trim() ? displayName.trim()[0].toUpperCase() : "?"}
-                    </div>
-                  )}
-                  <div className="flex flex-wrap items-center gap-2">
-                    <label className="btn btn-ghost btn-sm cursor-pointer">
-                      <span>{avatarDataUrl ? "Change photo" : "Profile photo"}</span>
-                      <input
-                        type="file"
-                        accept="image/*"
-                        className="hidden"
-                        onChange={(e) => void handleSignUpAvatar(e.target.files?.[0] ?? null)}
-                      />
-                    </label>
-                    {avatarDataUrl && (
-                      <button
-                        type="button"
-                        className="btn btn-ghost btn-sm"
-                        onClick={() => setAvatarDataUrl(undefined)}
-                      >
-                        Remove
-                      </button>
-                    )}
-                  </div>
-                </div>
+                <small>You can add a photo from your profile after signing up.</small>
                 <textarea
                   className="input resize-none"
                   rows={2}
@@ -4591,6 +4541,7 @@ const MediaCard = memo(function MediaCard({
         {/* Review / Note */}
         {item.notes && (
           <SpoilerNote
+            key={item._id}
             text={item.notes}
             spoiler={item.notesSpoiler}
             className="entry-note"
@@ -5089,6 +5040,7 @@ function MediaDetailModal({
 
           {item.notes ? (
             <SpoilerNote
+              key={item._id}
               text={item.notes}
               spoiler={item.notesSpoiler}
               className={`detail-note type-${item.type}`}
@@ -5159,6 +5111,7 @@ function MediaDetailModal({
                       </div>
                       {r.notes && (
                         <SpoilerNote
+                          key={r.id}
                           text={r.notes}
                           spoiler={Boolean(r.notesSpoiler || item.notesSpoiler)}
                           className="text-xs opacity-80 mt-1 mb-0"
@@ -7496,6 +7449,7 @@ function SettingsPage({
     }
   );
   const [discoverable, setDiscoverable] = useState(settings.discoverable ?? false);
+  const [shareTags, setShareTags] = useState(settings.shareTags ?? false);
   const [shareNotes, setShareNotes] = useState(settings.shareNotes ?? false);
   const [shareWishlist, setShareWishlist] = useState(settings.shareWishlist ?? false);
 
@@ -7508,6 +7462,7 @@ function SettingsPage({
         profilePrivacy: privacy,
         profileVisibility: privacyVisibility,
         discoverable,
+        shareTags,
         shareNotes,
         shareWishlist,
       });
@@ -7613,6 +7568,15 @@ function SettingsPage({
           <p className="text-sm opacity-75 mb-3">
             Control who can see your journal and which profile sections are visible.
           </p>
+          <h3>Who can find you</h3>
+          <div className="profile-toggle-grid mt-2">
+            <label className="profile-toggle-item">
+              <span>Let people find me by name<small className="block opacity-75">People can still look up your exact @username.</small></span>
+              <input type="checkbox" checked={discoverable} onChange={(e) => setDiscoverable(e.target.checked)} />
+            </label>
+          </div>
+          <h3 className="mt-4">Journal visibility</h3>
+          {privacy === "private" && <p className="text-sm opacity-75">Only you can see journal entries and stats. Custom lists keep their own sharing settings.</p>}
           <div className="profile-toggle-grid">
             <label className="profile-toggle-item">
               <span>Who can see my journal</span>
@@ -7628,8 +7592,8 @@ function SettingsPage({
               </select>
             </label>
             <label className="profile-toggle-item">
-              <span>Let people find me by name</span>
-              <input type="checkbox" checked={discoverable} onChange={(e) => setDiscoverable(e.target.checked)} />
+              <span>Show my tags to journal viewers</span>
+              <input type="checkbox" checked={shareTags} onChange={e => setShareTags(e.target.checked)} />
             </label>
             <label className="profile-toggle-item">
               <span>Show my notes to viewers</span>
@@ -7645,6 +7609,7 @@ function SettingsPage({
               <input type="checkbox" checked={shareWishlist} onChange={(e) => setShareWishlist(e.target.checked)} />
             </label>
           </div>
+          <h3 className="mt-4">What appears on your profile</h3>
           <div className="profile-toggle-grid mt-2">
             {([
               ["showTopMovies", "Show top favourites"],
@@ -7836,7 +7801,8 @@ function ImportModal({
       }));
 
   const [parsed, setParsed] = useState<ParseResult | null>(null);
-  const [rawCsvText, setRawCsvText] = useState<string | null>(null);
+  const [sourceFile, setSourceFile] = useState<File | null>(null);
+  const [parsing, setParsing] = useState(false);
   const [fileName, setFileName] = useState<string | null>(null);
   const [dragging, setDragging] = useState(false);
 
@@ -7867,7 +7833,7 @@ function ImportModal({
   const backfillActive =
     backfillJob?.status === "pending" || backfillJob?.status === "running";
 
-  const isBusy = importing;
+  const isBusy = importing || parsing;
 
   const handleClose = useCallback(() => {
     if (isBusy) return;
@@ -8014,57 +7980,44 @@ function ImportModal({
   }, [importMode, newRows, dedupedRows]);
 
   const processFile = useCallback(
-    async (file: File) => {
+    async (file: File, options = genericOptions) => {
       if (isBusy) return;
-      setMessage(null);
+      setParsing(true);
+      setParsed(null);
+      setMessage("Reading your export…");
       setCompletedStats(null);
       setActiveBackfillJobId(null);
       setIncludeDnf(false);
       setConfirmedReplace(false);
       setFileName(file.name);
+      setSourceFile(file);
+      let worker: Worker | undefined;
       try {
-        const { parseCsvImport, parseImportFile } = await import("./importers");
-        const lower = file.name.toLowerCase();
-        const isZip =
-          lower.endsWith(".zip") ||
-          file.type === "application/zip" ||
-          file.type === "application/x-zip-compressed";
-        if (!isZip) {
-          const text = await file.text();
-          setRawCsvText(text);
-          const result = parseCsvImport(text, file.name, genericOptions);
-          setParsed(result);
-          if (result.rows.length === 0 && result.dnfRows.length === 0) {
-            setMessage("No valid rows found in that file.");
-          }
-        } else {
-          setRawCsvText(null);
-          const result = await parseImportFile(file, genericOptions);
-          setParsed(result);
-          if (result.rows.length === 0) {
-            setMessage("No valid items found inside that archive.");
-          }
-        }
+        worker = new Worker(new URL("./import.worker.ts", import.meta.url), { type: "module" });
+        const parser = worker;
+        const result = await new Promise<ParseResult>((resolve, reject) => {
+          parser.onmessage = ({ data }) =>
+            data.error ? reject(new Error(data.error)) : resolve(data.result);
+          parser.onerror = () => reject(new Error("Could not read this export. Try a smaller CSV."));
+          parser.postMessage({ file, options });
+        });
+        setParsed(result);
+        setMessage(
+          result.rows.length || result.dnfRows.length ? null : "No valid rows found in that file.",
+        );
       } catch (error) {
-        setParsed(null);
-        setRawCsvText(null);
         setMessage(error instanceof Error ? error.message : "Could not read that file.");
+      } finally {
+        worker?.terminate();
+        setParsing(false);
       }
     },
-    [genericOptions, isBusy]
+    [genericOptions, isBusy],
   );
 
   const handleGenericOptionChange = (next: GenericImportOptions) => {
     setGenericOptions(next);
-    if (rawCsvText && parsed?.source === "generic") {
-      void import("./importers")
-        .then(({ parseCsvImport }) => {
-          setParsed(parseCsvImport(rawCsvText, fileName ?? undefined, next));
-        })
-        .catch((error: unknown) => {
-          setMessage(error instanceof Error ? error.message : "Could not re-parse CSV.");
-        });
-    }
+    if (sourceFile && parsed?.source === "generic") void processFile(sourceFile, next);
   };
 
   const handleFileUpload = (event: React.ChangeEvent<HTMLInputElement>) => {
@@ -8190,7 +8143,7 @@ function ImportModal({
 
   const resetImport = () => {
     setParsed(null);
-    setRawCsvText(null);
+    setSourceFile(null);
     setFileName(null);
     setCompletedStats(null);
     setActiveBackfillJobId(null);
