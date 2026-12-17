@@ -5,12 +5,11 @@ import {
   useConvex,
   useMutation,
   useQuery,
-  useQueries,
   useAction,
 } from "convex/react";
-import type { FunctionArgs, FunctionReference, FunctionReturnType } from "convex/server";
 import { ConvexError } from "convex/values";
 import { useModalDialog } from "./modalA11y";
+import { useOptionalQuery } from "./useOptionalQuery";
 import { handleRadioGroupKeyDown, handleTabListKeyDown } from "./filterNav";
 import { BrandEmblem, HeadHeartDial } from "./HeadHeartDial";
 import { api } from "../convex/_generated/api";
@@ -883,19 +882,6 @@ function WishlistAction({ item, listId, workspace, extraActions }: {
       {message && <p role="alert" className="text-sm">{message}</p>}
     </div>
   );
-}
-
-/** Optional detail data must never unmount the journal when its query fails. */
-function useOptionalQuery<Query extends FunctionReference<"query">>(
-  query: Query,
-  args: FunctionArgs<Query> | "skip"
-) {
-  const result = useQueries(args === "skip" ? {} : { result: { query, args } }).result as
-    FunctionReturnType<Query> | Error | undefined;
-  return {
-    data: result instanceof Error ? undefined : result,
-    error: result instanceof Error ? result : null,
-  };
 }
 
 function useCatalogPage(id?: string, optional = false) {
