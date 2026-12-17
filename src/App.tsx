@@ -99,7 +99,7 @@ const CompareView = lazy(() => import("./CompareView"));
 function scrollToElementById(id: string, attempts = 8) {
   const el = document.getElementById(id);
   if (el) {
-    el.scrollIntoView({ behavior: "smooth", block: id === "auth-card" ? "center" : "start" });
+    el.scrollIntoView({ behavior: "smooth", block: "start" });
     return;
   }
   if (attempts > 0) {
@@ -2907,7 +2907,7 @@ function Header({
                 if (route.kind !== "home") {
                   onNavigate("/", "auth-card");
                 } else {
-                  document.getElementById("auth-card")?.scrollIntoView({ behavior: "smooth", block: "center" });
+                  document.getElementById("auth-card")?.scrollIntoView({ behavior: "smooth", block: "start" });
                 }
               }}
             >
@@ -3110,6 +3110,7 @@ function SignInForm({
   const [displayName, setDisplayName] = useState("");
   const [bio, setBio] = useState("");
   const [avatarDataUrl, setAvatarDataUrl] = useState<string | undefined>(undefined);
+  const [showOptionalProfile, setShowOptionalProfile] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
 
@@ -3182,83 +3183,97 @@ function SignInForm({
         }}
       >
         {flow === "signUp" && (
-          <>
-            <input
-              className="input"
-              type="text"
-              placeholder="Your name *"
-              value={displayName}
-              onChange={(e) => setDisplayName(e.target.value)}
-              required
-            />
-            <div className="avatar-upload-row">
-              {avatarDataUrl ? (
-                <img src={avatarDataUrl} alt="Avatar preview" className="avatar-preview-sm" />
-              ) : (
-                <div
-                  className="profile-avatar-placeholder"
-                  style={{ width: "3rem", height: "3rem", fontSize: "1.1rem" }}
-                  aria-hidden="true"
-                >
-                  {displayName.trim() ? displayName.trim()[0].toUpperCase() : "?"}
-                </div>
-              )}
-              <div className="flex flex-wrap items-center gap-2">
-                <label className="btn btn-ghost btn-sm cursor-pointer">
-                  <span>{avatarDataUrl ? "Change photo" : "Profile photo (optional)"}</span>
-                  <input
-                    type="file"
-                    accept="image/*"
-                    className="hidden"
-                    onChange={(e) => void handleSignUpAvatar(e.target.files?.[0] ?? null)}
-                  />
-                </label>
-                {avatarDataUrl && (
-                  <button
-                    type="button"
-                    className="btn btn-ghost btn-sm"
-                    onClick={() => setAvatarDataUrl(undefined)}
-                  >
-                    Remove
-                  </button>
-                )}
-              </div>
-            </div>
-            <textarea
-              className="input resize-none"
-              rows={2}
-              placeholder="Short bio (optional)"
-              value={bio}
-              onChange={(e) => setBio(e.target.value)}
-            />
-          </>
+          <input
+            className="input"
+            type="text"
+            placeholder="Your name *"
+            value={displayName}
+            onChange={(e) => setDisplayName(e.target.value)}
+            required
+          />
         )}
 
         <input className="input" type="email" name="email" placeholder="Email" required />
         <input className="input" type="password" name="password" placeholder="Password" required />
 
         {flow === "signUp" && (
-          <div className="mt-1">
-            <label className="block text-xs opacity-70 mb-2">
-              How do you want to rate things? (Change anytime)
-            </label>
-            <div className="rating-system-grid">
-              {RATING_SYSTEM_OPTIONS.map((opt) => (
-                <button
-                  key={opt.value}
-                  type="button"
-                  className={`rating-system-option ${selectedSystem === opt.value ? "selected" : ""}`}
-                  onClick={() => setSelectedSystem(opt.value)}
-                >
-                  <span className="rso-preview">{opt.preview}</span>
-                  <span className="rso-text">
-                    <strong>{opt.label}</strong>
-                    <small>{opt.description}</small>
-                  </span>
-                </button>
-              ))}
+          <>
+            <div className="mt-1">
+              <label className="block text-xs opacity-70 mb-2">
+                How do you want to rate things? (Change anytime)
+              </label>
+              <div className="rating-system-grid">
+                {RATING_SYSTEM_OPTIONS.map((opt) => (
+                  <button
+                    key={opt.value}
+                    type="button"
+                    className={`rating-system-option ${selectedSystem === opt.value ? "selected" : ""}`}
+                    onClick={() => setSelectedSystem(opt.value)}
+                  >
+                    <span className="rso-preview">{opt.preview}</span>
+                    <span className="rso-text">
+                      <strong>{opt.label}</strong>
+                      <small>{opt.description}</small>
+                    </span>
+                  </button>
+                ))}
+              </div>
             </div>
-          </div>
+
+            <button
+              type="button"
+              className="btn btn-ghost btn-sm auth-optional-toggle"
+              aria-expanded={showOptionalProfile}
+              onClick={() => setShowOptionalProfile((open) => !open)}
+            >
+              {showOptionalProfile ? "Hide photo & bio" : "Add photo & bio (optional)"}
+            </button>
+
+            {showOptionalProfile && (
+              <>
+                <div className="avatar-upload-row">
+                  {avatarDataUrl ? (
+                    <img src={avatarDataUrl} alt="Avatar preview" className="avatar-preview-sm" />
+                  ) : (
+                    <div
+                      className="profile-avatar-placeholder"
+                      style={{ width: "3rem", height: "3rem", fontSize: "1.1rem" }}
+                      aria-hidden="true"
+                    >
+                      {displayName.trim() ? displayName.trim()[0].toUpperCase() : "?"}
+                    </div>
+                  )}
+                  <div className="flex flex-wrap items-center gap-2">
+                    <label className="btn btn-ghost btn-sm cursor-pointer">
+                      <span>{avatarDataUrl ? "Change photo" : "Profile photo"}</span>
+                      <input
+                        type="file"
+                        accept="image/*"
+                        className="hidden"
+                        onChange={(e) => void handleSignUpAvatar(e.target.files?.[0] ?? null)}
+                      />
+                    </label>
+                    {avatarDataUrl && (
+                      <button
+                        type="button"
+                        className="btn btn-ghost btn-sm"
+                        onClick={() => setAvatarDataUrl(undefined)}
+                      >
+                        Remove
+                      </button>
+                    )}
+                  </div>
+                </div>
+                <textarea
+                  className="input resize-none"
+                  rows={2}
+                  placeholder="Short bio (optional)"
+                  value={bio}
+                  onChange={(e) => setBio(e.target.value)}
+                />
+              </>
+            )}
+          </>
         )}
 
         <button className="btn btn-primary mt-1" type="submit" disabled={loading}>
@@ -3286,6 +3301,7 @@ function SignInForm({
                 if (next === "signIn") sessionStorage.removeItem("headandheart_open_signup");
               } catch { /* ignore */ }
               setFlow(next);
+              setShowOptionalProfile(false);
               setError(null);
             }}
           >
@@ -7184,8 +7200,7 @@ const SUPPORTED_IMPORT_SOURCES = [
   "StoryGraph",
   "IMDb",
   "BoardGameGeek",
-  "Head & Heart CSV",
-  "Any CSV",
+  "Any CSV / backup",
 ];
 
 function normalizeTitleKey(title: string): string {
@@ -7604,7 +7619,13 @@ function ImportModal({
   };
 
   const backfillPercent = backfillJob
-    ? Math.round((backfillJob.processed / Math.max(1, backfillJob.total)) * 100)
+    ? Math.round(
+        ((backfillActive || backfillJob.status === "cancelled"
+          ? backfillJob.processed
+          : backfillJob.enriched) /
+          Math.max(1, backfillJob.total)) *
+          100
+      )
     : 0;
   const backfillUnresolved = backfillJob
     ? Math.max(0, backfillJob.processed - backfillJob.enriched)
@@ -7621,7 +7642,11 @@ function ImportModal({
 
   const renderBackfillProgress = () => (
     <div className="flex flex-col gap-1">
-      <div className="import-progress-bar">
+      <div
+        className={`import-progress-bar${
+          backfillJob?.status === "done" && backfillUnresolved > 0 ? " is-partial" : ""
+        }`}
+      >
         <div
           className="progress-fill"
           style={{ width: `${backfillPercent}%` }}
@@ -7683,22 +7708,13 @@ function ImportModal({
                         ? "We’re matching your imported titles to entries already in Head & Heart first, then fetching anything still missing — like covers, creators, and ratings. You can close this window and keep journaling; this keeps running in the background."
                         : backfillJob.status === "cancelled"
                         ? `Stopped after ${backfillJob.processed} / ${backfillJob.total}. You can reopen this screen to add any remaining details later.`
-                        : `${backfillJob.enriched} item${backfillJob.enriched === 1 ? "" : "s"} updated with covers or details.${backfillUnresolved > 0 ? ` ${backfillUnresolved} still need details — you can retry from the import screen later.` : ""}`}
+                        : `${backfillJob.enriched} item${backfillJob.enriched === 1 ? "" : "s"} updated with covers or details.${backfillUnresolved > 0 ? ` ${backfillUnresolved} still need details — you can retry those below.` : ""}`}
                     </p>
                   </div>
 
                   {renderBackfillProgress()}
 
                   <div className="flex flex-wrap gap-2">
-                    {backfillActive && (
-                      <button
-                        type="button"
-                        className="btn btn-danger btn-sm"
-                        onClick={() => void cancelBackfill()}
-                      >
-                        Stop
-                      </button>
-                    )}
                     <button
                       type="button"
                       className="btn btn-primary btn-sm"
@@ -7706,6 +7722,26 @@ function ImportModal({
                     >
                       View journal
                     </button>
+                    {backfillJob?.status === "done" &&
+                      backfillUnresolved > 0 &&
+                      existingMissingCovers.length > 0 && (
+                        <button
+                          type="button"
+                          className="btn btn-secondary btn-sm"
+                          onClick={() => void enqueueBackfill(existingMissingCovers)}
+                        >
+                          Retry missing details ({existingMissingCovers.length})
+                        </button>
+                      )}
+                    {backfillActive && (
+                      <button
+                        type="button"
+                        className="btn btn-ghost btn-sm"
+                        onClick={() => void cancelBackfill()}
+                      >
+                        Stop
+                      </button>
+                    )}
                     <button
                       type="button"
                       className="btn btn-ghost btn-sm"
@@ -7779,19 +7815,17 @@ function ImportModal({
                     : "Drop a CSV or Letterboxd .zip here, or click to browse"}
                 </div>
                 <div className="import-source-pills">
-                  {SUPPORTED_IMPORT_SOURCES.map((label) => (
-                    <span
-                      key={label}
-                      className={`import-source-pill${
-                        sourceMeta &&
-                        label.toLowerCase().includes(sourceMeta.shortName.toLowerCase())
-                          ? " is-active"
-                          : ""
-                      }`}
-                    >
-                      {label}
+                  {sourceMeta ? (
+                    <span className="import-source-pill">
+                      {sourceMeta.name} · {sourceMeta.format}
                     </span>
-                  ))}
+                  ) : (
+                    SUPPORTED_IMPORT_SOURCES.map((label) => (
+                      <span key={label} className="import-source-pill">
+                        {label}
+                      </span>
+                    ))
+                  )}
                 </div>
               </div>
 

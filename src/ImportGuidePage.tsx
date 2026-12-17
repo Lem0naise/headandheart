@@ -71,7 +71,7 @@ export default function ImportGuidePage({
           <li>
             <span className="import-guide-how-num">2</span>
             <div>
-              <strong>{isAuthenticated ? "Open your journal" : "Create your free journal"}</strong>
+              <strong>{isAuthenticated ? "Open your journal" : "Create a free journal"}</strong>
               <p>
                 {isAuthenticated
                   ? "One click takes you straight to the import screen."
@@ -87,11 +87,20 @@ export default function ImportGuidePage({
             </div>
           </li>
         </ol>
-      </section>
-
-      <section className="page-sheet about-section">
-        <div className="import-guide-jump-head">
-          <h2>Jump to your source</h2>
+        <div className="import-guide-quickjump">
+          <span className="import-guide-quickjump-label">Jump to your source:</span>
+          <div className="import-guide-pills">
+            {IMPORT_SOURCES.map((source) => (
+              <a key={source.id} href={`#${source.id}`} className="import-guide-pill">
+                {source.shortName}
+              </a>
+            ))}
+          </div>
+        </div>
+        <p className="import-guide-how-note">
+          Imports skip duplicates by default and automatically add missing covers &amp; details after import.
+        </p>
+        <div className="import-guide-actions">
           <button
             type="button"
             className="btn btn-primary btn-sm"
@@ -100,17 +109,6 @@ export default function ImportGuidePage({
             {isAuthenticated ? "Open Import" : "Create journal & import →"}
           </button>
         </div>
-        <div className="import-guide-pills">
-          {IMPORT_SOURCES.map((source) => (
-            <a key={source.id} href={`#${source.id}`} className="import-guide-pill">
-              {source.shortName}
-            </a>
-          ))}
-        </div>
-        <p className="mt-3">
-          Imports skip duplicates by default, preserve your original dates, notes, tags, and
-          ratings, and automatically add missing covers &amp; details after import.
-        </p>
       </section>
 
       {IMPORT_SOURCES.map((source) => (

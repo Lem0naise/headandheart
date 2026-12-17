@@ -23,7 +23,7 @@ export const IMPORT_SOURCES: ImportSource[] = [
     steps: [
       "Sign in to Letterboxd and open Settings → Data (or use the direct link).",
       "Click Export Your Data to download your Letterboxd .zip archive.",
-      "Come back here and drop the .zip or any CSV (diary.csv, ratings.csv, reviews.csv, watched.csv, watchlist.csv) below — no unzipping needed.",
+      "Once your journal is open, drop the .zip or any CSV (diary.csv, ratings.csv, reviews.csv, watched.csv, watchlist.csv) into the import box — no unzipping needed.",
     ],
     imports:
       "Watched films, half-star ratings, written reviews/notes, tags, watchlist, and diary rewatch history.",
@@ -105,7 +105,7 @@ export const IMPORT_SOURCES: ImportSource[] = [
     mediaLabel: "All media types",
     steps: [
       "Export any spreadsheet (Notion, Google Sheets, Excel) as a CSV with at least a Title (or Name) column, or pick a previous Head & Heart CSV backup.",
-      "Drop the file into Import Journal — Head & Heart auto-detects Type, Status, Creator/Author/Director, Rating, Notes, and Date columns.",
+      "Head & Heart auto-detects Type, Status, Creator/Author/Director, Rating, Notes, and Date columns.",
       "Pick a default media type and status if your spreadsheet doesn't have those columns, choose how to handle duplicates, and click Import.",
     ],
     imports:
