@@ -1015,7 +1015,10 @@ function MediaPage({ id, workspace, onToast }: {
           <h2 className="text-2xl">Your journal</h2>
           <p>{statusLabel(journalEntry.status)} · {new Date(journalEntry.activityDate).toLocaleDateString()}{score !== null && ` · ${score}/5`}</p>
           {journalEntry.status === "library" && journalEntry.headRating != null && journalEntry.heartRating != null && (
-            <div className="detail-rating"><HeadHeartDial head={journalEntry.headRating} heart={journalEntry.heartRating} size={64} /></div>
+            <div className="detail-entry-rating">
+              <HeadHeartDial head={journalEntry.headRating} heart={journalEntry.heartRating} size={44} />
+              <span>Head {journalEntry.headRating}/5 · Heart {journalEntry.heartRating}/5</span>
+            </div>
           )}
           {journalEntry.notes && <p className="whitespace-pre-wrap mt-2">{journalEntry.notes}</p>}
           {journalEntry.status === "library" && !!journalEntry.relogs?.length && <p>{journalEntry.relogs.length} earlier logs</p>}
