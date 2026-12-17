@@ -280,7 +280,7 @@ export default function ProfilePage({
   const latestWrappedYear = useMemo(() => getAvailableYears(entries)[0], [entries]);
 
   const [editing, setEditing] = useState(false);
-  const isEditing = !readOnly && (editing || !settings.displayName);
+  const isEditing = !readOnly && (editing || !settings.displayName || !settings.username);
   const initialActivityParams = useMemo(() => new URLSearchParams(window.location.search), []);
   const [activityOpen, setActivityOpen] = useState(
     () => initialActivityParams.get("activity") === "1"
@@ -501,13 +501,18 @@ export default function ProfilePage({
       setError("Name is required.");
       return;
     }
+    if (!cleanedUsername) {
+      setError("Username is required.");
+      return;
+    }
     if (
-      cleanedUsername.length > 0 &&
       !isUnchangedUsername &&
-      cleanedUsername === debouncedUsername &&
-      usernameAvailability &&
-      !usernameAvailability.available
+      (cleanedUsername !== debouncedUsername || usernameAvailability === undefined)
     ) {
+      setError("Checking username… please try again in a moment.");
+      return;
+    }
+    if (!isUnchangedUsername && usernameAvailability && !usernameAvailability.available) {
       setError(usernameAvailability.reason ?? "That username is not available.");
       return;
     }
@@ -515,7 +520,7 @@ export default function ProfilePage({
     setError(null);
     try {
       // The server validates and normalises the handle (and reports why it was rejected).
-      const cleanUsername = username.trim().replace(/^@+/, "");
+      const cleanUsername = cleanedUsername;
 
       let avatarStorageId: Id<"_storage"> | undefined;
       if (pendingBlob && uploadedAvatarRef.current?.blob === pendingBlob) {
@@ -545,9 +550,8 @@ export default function ProfilePage({
       setPendingBlob(null);
       setClearAvatar(false);
       setEditing(false);
-      const nextHandle = cleanedUsername || undefined;
-      if (nextHandle !== settings.username) {
-        onUsernameChanged?.(nextHandle);
+      if (cleanedUsername !== settings.username) {
+        onUsernameChanged?.(cleanedUsername);
       }
       onToast("Profile updated.");
     } catch (err) {
@@ -805,7 +809,7 @@ export default function ProfilePage({
 
             <div>
               <label htmlFor="profile-username-input" className="block text-xs opacity-75 mb-1">
-                Username (optional, unlocks your shareable profile link)
+                Username *
               </label>
               <input
                 id="profile-username-input"
@@ -813,14 +817,17 @@ export default function ProfilePage({
                 className="input w-full"
                 placeholder="@yourhandle"
                 aria-describedby="profile-username-status"
+                autoCapitalize="none"
+                autoCorrect="off"
+                spellCheck={false}
                 value={username}
                 onChange={(e) => setUsername(e.target.value)}
+                required
               />
               <div id="profile-username-status" className="username-feedback" aria-live="polite">
                 {!cleanedUsername ? (
                   <span className="opacity-65">
-                    Set a @username to unlock your shareable{" "}
-                    <span className="username-url-preview">headandheart.app/u/username</span> link.
+                    Required — choose a @username for your profile link and friend activity.
                   </span>
                 ) : (
                   <>

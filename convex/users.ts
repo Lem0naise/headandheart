@@ -348,15 +348,18 @@ export function checkUsernameFormat(raw: string): UsernameFormatResult {
 }
 
 /**
- * Normalises and validates a username. Returns undefined for an empty input
- * (clears the handle) and throws a user-facing ConvexError for invalid input.
+ * Normalises and validates a required username, throwing a user-facing
+ * ConvexError when it is missing or invalid.
  */
-export function validateUsername(raw: string): string | undefined {
+export function validateUsername(raw: string): string {
+  if (!normalizeUsername(raw)) {
+    throw new ConvexError("Username is required.");
+  }
   const result = checkUsernameFormat(raw);
   if (!result.ok) {
     throw new ConvexError(result.reason);
   }
-  return result.normalized;
+  return result.normalized!;
 }
 
 /**
@@ -370,12 +373,6 @@ export const checkUsernameAvailability = query({
   },
   handler: async (ctx, args) => {
     const viewerId = await getAuthUserId(ctx);
-    if (!viewerId) {
-      return {
-        available: false,
-        reason: "Sign in to check availability.",
-      };
-    }
 
     const cleaned = normalizeUsername(args.username);
     if (!cleaned) {
@@ -385,15 +382,6 @@ export const checkUsernameAvailability = query({
       };
     }
 
-    const existing = await ctx.db
-      .query("userSettings")
-      .withIndex("by_username", (q) => q.eq("username", cleaned))
-      .first();
-
-    if (existing && existing.userId === viewerId) {
-      return { available: true, normalized: cleaned };
-    }
-
     const format = checkUsernameFormat(args.username);
     if (!format.ok) {
       return {
@@ -401,6 +389,15 @@ export const checkUsernameAvailability = query({
         normalized: format.normalized,
         reason: format.reason,
       };
+    }
+
+    const existing = await ctx.db
+      .query("userSettings")
+      .withIndex("by_username", (q) => q.eq("username", cleaned))
+      .first();
+
+    if (existing && viewerId && existing.userId === viewerId) {
+      return { available: true, normalized: cleaned };
     }
 
     if (existing) {
@@ -455,17 +452,23 @@ export const updateUserProfile = mutation({
       .withIndex("by_user", (q) => q.eq("userId", userId))
       .first();
 
-    // Re-saving an unchanged (possibly legacy) handle skips the new rules so it
-    // never blocks unrelated edits like bio or privacy.
-    const rawUsername = args.username !== undefined ? normalizeUsername(args.username) : undefined;
+    // Usernames are required now, but unchanged legacy handles remain valid so
+    // edits like bio/privacy never fail for already-valid accounts.
+    const rawUsername =
+      args.username !== undefined
+        ? normalizeUsername(args.username)
+        : existing?.username
+        ? normalizeUsername(existing.username)
+        : "";
+    if (!rawUsername) {
+      throw new ConvexError("Username is required.");
+    }
     const normalizedUsername =
-      args.username === undefined
-        ? undefined
-        : rawUsername && rawUsername === existing?.username
+      args.username === undefined || rawUsername === existing?.username
         ? rawUsername
         : validateUsername(args.username);
 
-    if (normalizedUsername && normalizedUsername !== existing?.username) {
+    if (normalizedUsername !== existing?.username) {
       const taken = await ctx.db
         .query("userSettings")
         .withIndex("by_username", (q) => q.eq("username", normalizedUsername))
@@ -476,7 +479,7 @@ export const updateUserProfile = mutation({
     }
 
     const trimmedBio = args.bio !== undefined ? args.bio.trim() || undefined : existing?.bio;
-    const nextUsername = args.username !== undefined ? normalizedUsername : existing?.username;
+    const nextUsername = normalizedUsername;
     const nextProfileVisibility = normalizeProfileVisibility({
       ...(existing?.profileVisibility ?? {}),
       ...(args.profileVisibility ?? {}),
