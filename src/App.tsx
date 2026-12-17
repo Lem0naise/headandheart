@@ -4674,7 +4674,7 @@ function ReviewPublisher({ entry }: { entry: MediaEntry }) {
   const [named, setNamed] = useState(false);
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState("");
-  const canPublish = Boolean(entry.notes?.trim() || entry.rating != null || isHeadHeartEntry(entry));
+  const canPublish = Boolean(entry.notes?.trim());
   if (error) return <p role="status">Publishing is unavailable right now.</p>;
   if (review === undefined || (!canPublish && !review)) return null;
   const showUsername = review?.showUsername ?? named;
@@ -4747,7 +4747,9 @@ function PublicReviewPage({ reviewId }: { reviewId: string }) {
       <div className="review-work">
         {review.posterUrl && <img alt="" src={review.posterUrl} referrerPolicy="no-referrer" />}
         <div className="min-w-0">
-          <h1>{review.title}</h1>
+          <h1>{review.catalogId
+            ? <a href={mediaPageUrl(review.catalogId)}>{review.title}</a>
+            : review.title}</h1>
           <p>{[review.creator, review.releaseYear].filter(Boolean).join(" · ")}</p>
           <div className="review-score">
             <RatingBadge entry={review} size={62} />
@@ -4756,11 +4758,11 @@ function PublicReviewPage({ reviewId }: { reviewId: string }) {
         </div>
       </div>
       {review.notes && <SpoilerNote text={review.notes} spoiler={review.notesSpoiler} className="review-body" />}
-      <footer>
-        {review.catalogId && <a href={mediaPageUrl(review.catalogId)}>View title →</a>}
-        {review.archiveUsername && <a href={`/u/${review.archiveUsername}/reviews`}>More reviews</a>}
-        <a href="/">Head &amp; Heart</a>
-      </footer>
+      {review.archiveUsername && (
+        <a className="review-more" href={`/u/${encodeURIComponent(review.archiveUsername)}/reviews`}>
+          More reviews by @{review.archiveUsername} →
+        </a>
+      )}
     </article>
   );
 }

@@ -6664,27 +6664,29 @@ div.home-sidebar-avatar {
 .review-link { display: block; overflow-wrap: anywhere; margin-bottom: .75rem; }
 .review-publisher [role=status]:not(:empty) { display: block; margin-top: .5rem; }
 .review-sheet { max-width: 42rem; overflow-wrap: anywhere; padding: clamp(1.2rem, 4vw, 2.4rem); }
-.review-byline, .review-sheet footer, .review-work, .review-score {
+.review-byline, .review-work, .review-score {
   display: flex;
   align-items: center;
   gap: .85rem;
 }
-.review-byline, .review-sheet footer {
+.review-byline {
   flex-wrap: wrap;
   justify-content: space-between;
   color: var(--app-muted);
   font-size: 1.08rem;
+  border-bottom: var(--stitch);
+  padding-bottom: .85rem;
 }
-.review-byline { border-bottom: var(--stitch); padding-bottom: .85rem; }
-.review-byline span, .review-sheet footer a:last-child { margin-left: auto; }
+.review-byline .see-all-activity-btn { font-size: 1.05rem; }
+.review-work h1 a:hover { text-decoration: underline; }
 .review-work { margin-block: 1.6rem; gap: clamp(1rem, 4vw, 1.8rem); }
 .review-work img { width: 25%; max-width: 8rem; border-radius: .45rem; box-shadow: 0 4px 12px var(--app-shadow); }
 .review-work h1 { font-size: clamp(2rem, 5vw, 3rem); line-height: 1.05; }
 .review-work p { margin-top: .4rem; color: var(--app-muted); font-size: 1.2rem; }
 .review-score:not(:empty) { margin-top: .85rem; line-height: 1.35; font-size: 1.1rem; }
 .review-body { white-space: pre-wrap; font-size: clamp(1.22rem, 3vw, 1.38rem); line-height: 1.55; }
-.review-sheet footer { margin-top: 1.75rem; padding-top: 1rem; border-top: var(--stitch); }
-.review-sheet footer a, .review-link { color: var(--hh-head); text-decoration: underline; text-underline-offset: .2em; }
+.review-more { display: inline-block; margin-top: 1.4rem; font-size: 1.08rem; }
+.review-more, .review-link { color: var(--hh-head); text-decoration: underline; text-underline-offset: .2em; }
 
 .review-archive { margin: 2rem auto; width: min(94%, 46rem); overflow-wrap: anywhere; }
 .review-archive header { display: flex; justify-content: space-between; color: var(--hh-head); }

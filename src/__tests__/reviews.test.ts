@@ -232,3 +232,23 @@ void test("archive filters by publication time and type with spoiler-safe pagina
   await owner.mutation(api.reviews.unpublish, { entryId });
   assert.equal((await t.query(api.reviews.getArchive, args))?.reviews[0].reviewId, first);
 });
+
+void test("publication requires written notes even with a rating, including on update", async () => {
+  const { t, ids, owner } = await setup();
+  const entryId = ids.entryId;
+  const publish = () => owner.mutation(api.reviews.publish, { entryId, showUsername: false });
+  for (const notes of [undefined, "", "   \n\t "]) {
+    await t.run(ctx => ctx.db.patch("mediaEntries", entryId, { notes, ratingSystem: "stars_5", rating: 5 }));
+    await assert.rejects(publish(), /Write a review/);
+    assert.equal(await owner.query(api.reviews.getMyReview, { entryId }), null);
+  }
+  await t.run(ctx => ctx.db.patch("mediaEntries", entryId, { notes: "Loved it." }));
+  const reviewId = await publish();
+  await t.run(ctx => ctx.db.patch("mediaEntries", entryId, {
+    notes: undefined, ratingSystem: "head_heart", headRating: 5, heartRating: 5, rating: undefined,
+  }));
+  await assert.rejects(publish(), /Write a review/);
+  assert.equal((await t.query(api.reviews.getPublicReview, { reviewId }))?.notes, "Loved it.");
+  await owner.mutation(api.reviews.unpublish, { entryId });
+  assert.equal(await t.query(api.reviews.getPublicReview, { reviewId }), null);
+});

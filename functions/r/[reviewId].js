@@ -26,7 +26,8 @@ export function reviewHtml(shell, review, id) {
   const body = `<article class="collection-content page-sheet review-sheet">
     <h1>${escapeHtml(review.title)}</h1><p>Review${escapeHtml(by)}</p>
     <p class="review-body">${review.notesSpoiler ? description : escapeHtml(review.notes ?? "")}</p>
-    <a href="/">Head &amp; Heart</a></article>`;
+    ${review.archiveUsername ? `<a class="review-more" href="/u/${encodeURIComponent(review.archiveUsername)}/reviews">More reviews by @${escapeHtml(review.archiveUsername)} →</a>` : ""}
+  </article>`;
   return shell.replace(/<title>[\s\S]*?<meta name="twitter:image:alt"[^>]*>/, () => meta)
     .replace(/<script type="application\/ld\+json">[\s\S]*?<\/script>/, "")
     .replace(/<div id="root">[\s\S]*?<\/noscript>/, () => `<div id="root">${body}</div>`);

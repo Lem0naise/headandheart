@@ -39,8 +39,8 @@ export const publish = mutation({
   handler: async (ctx, { entryId, showUsername }) => {
     const { userId, title, type, creator, releaseYear, posterUrl, catalogId, dateWatched,
       notes, notesSpoiler, rating, ratingSystem, headRating, heartRating } = await ownedEntry(ctx, entryId);
-    if (!notes?.trim() && rating == null && (headRating == null || heartRating == null)) {
-      throw new Error("Add a rating or review before publishing.");
+    if (!notes?.trim()) {
+      throw new Error("Write a review before publishing.");
     }
     // Only an explicit publish copies journal content, including after a re-log.
     const snapshot = { title, type, creator, releaseYear, posterUrl, catalogId, dateWatched,

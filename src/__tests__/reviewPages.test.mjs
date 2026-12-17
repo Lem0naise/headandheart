@@ -88,3 +88,12 @@ test("archive HTML, RSS and JSON share the same opt-in query and escape review t
     assert.equal((await api("@alex", invalid)).status, 400);
   }
 });
+
+test("only authors with a public archive get a more reviews link", () => {
+  const review = { title: "Arrival", notes: "Loved it." };
+  for (const username of [undefined, "alex"]) {
+    assert.doesNotMatch(reviewHtml(shell, { ...review, username }, "abc"), /More reviews/);
+  }
+  assert.match(reviewHtml(shell, { ...review, username: "alex", archiveUsername: "alex" }, "abc"),
+    /href="\/u\/alex\/reviews">More reviews by @alex/);
+});
