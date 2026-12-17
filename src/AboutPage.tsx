@@ -7,6 +7,14 @@ interface AboutPageProps {
   onThemeToggle: () => void;
 }
 
+const COLLABORATORS = [
+  {
+    name: "Kai Patel",
+    url: "https://kaipatel.me",
+    urlLabel: "kaipatel.me",
+  },
+] as const;
+
 const FAQS = [
   {
     q: "Is Head & Heart free?",
@@ -127,17 +135,28 @@ export default function AboutPage({
             Visit indigo.spot
           </a>
         </div>
-        <div className="maker-collaborator">
-          <h2>Collaborated with Kai Patel</h2>
-          <a
-            href="https://kaipatel.me"
-            target="_blank"
-            rel="noopener noreferrer"
-            className="btn btn-ghost btn-sm"
-          >
-            Visit kaipatel.me
-          </a>
-        </div>
+        {COLLABORATORS.length > 0 && (
+          <div className="maker-collaborators">
+            <h3>Collaborators</h3>
+            <ul className="maker-collaborators-list">
+              {COLLABORATORS.map((collaborator) => (
+                <li key={collaborator.name} className="maker-collaborator-row">
+                  <span className="maker-collaborator-name">{collaborator.name}</span>
+                  {collaborator.url && (
+                    <a
+                      href={collaborator.url}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="btn btn-ghost btn-sm"
+                    >
+                      {collaborator.urlLabel} ↗
+                    </a>
+                  )}
+                </li>
+              ))}
+            </ul>
+          </div>
+        )}
       </section>
 
       <section className="page-sheet about-section">

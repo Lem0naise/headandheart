@@ -2607,16 +2607,42 @@ dialog.modal-overlay::backdrop { background: transparent; }
   border-color: color-mix(in srgb, var(--color-primary) 35%, var(--app-border));
 }
 
-.maker-collaborator {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 0.5rem 0.75rem;
-  margin-top: 1rem;
+.maker-collaborators {
+  margin-top: 1.25rem;
+  padding-top: 1rem;
+  border-top: 1px solid var(--app-rule);
 }
 
-.maker-collaborator h2 {
+.maker-collaborators h3 {
+  font-size: 1.35rem;
+  margin: 0 0 0.65rem;
+  color: var(--app-text);
+}
+
+.maker-collaborators-list {
+  list-style: none;
   margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+}
+
+.maker-collaborator-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 0.4rem 0.75rem;
+  padding: 0.5rem 0.75rem;
+  border-radius: 10px;
+  background: var(--paper-raised);
+  border: 1px solid var(--app-border);
+}
+
+.maker-collaborator-name {
+  font-size: 1.08rem;
+  color: var(--app-text);
 }
 
 .faq-list {
