@@ -451,6 +451,73 @@ const MEDIA_TYPES: { value: MediaType; label: string; icon: JSX.Element }[] = [
 ];
 
 const MEDIA_TYPE_MAP = new Map(MEDIA_TYPES.map((item) => [item.value, item] as const));
+function parseReleaseYearField(raw: string | number | undefined | null): number | undefined {
+  if (raw === null || raw === undefined) return undefined;
+  if (typeof raw === "number") {
+    return Number.isInteger(raw) && raw >= 1000 && raw <= 2100 ? raw : undefined;
+  }
+  const trimmed = raw.trim();
+  if (!trimmed) return undefined;
+  const match = /^(\d{4})(?:$|[-/])/.exec(trimmed);
+  if (!match) return undefined;
+  const year = Number(match[1]);
+  return Number.isInteger(year) && year >= 1000 && year <= 2100 ? year : undefined;
+}
+
+/**
+ * Renders journal notes, keeping spoiler-marked notes hidden until the viewer
+ * explicitly reveals them. Used on journal cards, detail modals, title pages,
+ * and shared profile modals.
+ */
+function SpoilerNote({
+  text,
+  spoiler,
+  className,
+}: {
+  text: string;
+  spoiler?: boolean;
+  className?: string;
+}) {
+  const [revealed, setRevealed] = useState(false);
+  if (!spoiler) return <p className={className}>{text}</p>;
+  if (!revealed) {
+    return (
+      <div className="spoiler-note">
+        <p className={`${className ?? ""} spoiler-hidden`} aria-hidden="true">
+          Spoiler hidden
+        </p>
+        <button
+          type="button"
+          className="spoiler-reveal-btn"
+          onClick={(event) => {
+            event.preventDefault();
+            event.stopPropagation();
+            setRevealed(true);
+          }}
+        >
+          Reveal spoiler notes
+        </button>
+      </div>
+    );
+  }
+  return (
+    <div className="spoiler-note is-revealed">
+      <p className={className}>{text}</p>
+      <button
+        type="button"
+        className="spoiler-hide-btn"
+        onClick={(event) => {
+          event.preventDefault();
+          event.stopPropagation();
+          setRevealed(false);
+        }}
+      >
+        Hide spoiler
+      </button>
+    </div>
+  );
+}
+
 
 const RATING_SYSTEM_OPTIONS: {
   value: RatingSystem;
@@ -704,6 +771,7 @@ type Recommendation = {
   title: string;
   type: MediaType;
   creator?: string;
+  year?: string;
   posterUrl?: string;
   catalogId?: Id<"catalog">;
   membershipId?: string;
@@ -1071,7 +1139,13 @@ function MediaPage({ id, workspace, onToast, onOpenUsernameProfile }: {
                 <RatingBadge entry={journalEntry} size={44} />
               </div>
             )}
-            {journalEntry.notes && <p className="whitespace-pre-wrap mt-2">{journalEntry.notes}</p>}
+            {journalEntry.notes && (
+              <SpoilerNote
+                text={journalEntry.notes}
+                spoiler={journalEntry.notesSpoiler}
+                className="whitespace-pre-wrap mt-2"
+              />
+            )}
             {journalEntry.status === "library" && !!journalEntry.relogs?.length && <p>{journalEntry.relogs.length} earlier logs</p>}
           </a>
           {legacy && (
@@ -4475,6 +4549,12 @@ const MediaCard = memo(function MediaCard({
                 </>
               )}
             </span>
+            {item.releaseYear && (
+              <>
+                <span className="meta-dot" aria-hidden="true">·</span>
+                <span className="meta-year" title="Release year">{item.releaseYear}</span>
+              </>
+            )}
             <span className="meta-dot" aria-hidden="true">·</span>
             <span className="meta-date" title={formatRelativeDate(item.activityDate)}>
               {dnf ? `Dropped ${formatShortDate(item.activityDate)}` : formatShortDate(item.activityDate)}
@@ -4510,7 +4590,11 @@ const MediaCard = memo(function MediaCard({
 
         {/* Review / Note */}
         {item.notes && (
-          <p className="entry-note">{item.notes}</p>
+          <SpoilerNote
+            text={item.notes}
+            spoiler={item.notesSpoiler}
+            className="entry-note"
+          />
         )}
 
         {/* Clickable #tags */}
@@ -4924,6 +5008,12 @@ function MediaDetailModal({
                   {typeInfo?.icon}
                   <span>{typeInfo?.label}</span>
                 </span>
+                {item.releaseYear && (
+                  <>
+                    <span className="meta-dot" aria-hidden="true">·</span>
+                    <span className="meta-year" title="Release year">{item.releaseYear}</span>
+                  </>
+                )}
                 {item.creator && (
                   <>
                     <span className="meta-dot" aria-hidden="true">·</span>
@@ -4998,7 +5088,11 @@ function MediaDetailModal({
           )}
 
           {item.notes ? (
-            <p className={`detail-note type-${item.type}`}>{item.notes}</p>
+            <SpoilerNote
+              text={item.notes}
+              spoiler={item.notesSpoiler}
+              className={`detail-note type-${item.type}`}
+            />
           ) : (
             !dnf?.reason && <p className="text-xs opacity-45 mt-3 mb-0">No notes yet.</p>
           )}
@@ -5063,7 +5157,13 @@ function MediaDetailModal({
                           </button>
                         )}
                       </div>
-                      {r.notes && <p className="text-xs opacity-80 mt-1 mb-0">{r.notes}</p>}
+                      {r.notes && (
+                        <SpoilerNote
+                          text={r.notes}
+                          spoiler={Boolean(r.notesSpoiler || item.notesSpoiler)}
+                          className="text-xs opacity-80 mt-1 mb-0"
+                        />
+                      )}
                     </div>
                   );
                 })}
@@ -5413,6 +5513,7 @@ function ReexperienceModal({
     }
   };
   const [notes, setNotes] = useState("");
+  const [notesSpoiler, setNotesSpoiler] = useState(false);
   const [saving, setSaving] = useState(false);
 
   const dialogRef = useModalDialog(onClose);
@@ -5434,6 +5535,7 @@ function ReexperienceModal({
         dateWatched: parseLocalDateInput(dateStr),
         ...payload,
         notes: notes.trim() || undefined,
+        notesSpoiler: notes.trim() ? notesSpoiler : false,
       });
       onSuccess?.(`${verb} logged for "${entry.title}".`);
       onClose();
@@ -5505,6 +5607,14 @@ function ReexperienceModal({
             onChange={(e) => setNotes(e.target.value)}
             placeholder={`Fresh thoughts on this ${verb.toLowerCase()} (optional)…`}
           />
+          <label className="spoiler-control">
+            <input
+              type="checkbox"
+              checked={notesSpoiler}
+              onChange={(e) => setNotesSpoiler(e.target.checked)}
+            />
+            <span>Hide these notes behind a spoiler reveal</span>
+          </label>
 
           <div className="flex justify-end gap-2">
             <button type="button" className="btn btn-ghost btn-sm" onClick={onClose}>
@@ -5531,7 +5641,7 @@ type SearchPickResult = {
   type: MediaType;
 };
 
-type CatalogResolution = { id: Id<"catalog">; creator?: string };
+type CatalogResolution = { id: Id<"catalog">; creator?: string; year?: string };
 type PendingCatalog = { version: number; promise: Promise<CatalogResolution | null> };
 
 function escapeSearchRegExp(raw: string): string {
@@ -5833,7 +5943,13 @@ function MediaModal({
     return initialType ?? "movie";
   });
   const [dateStr, setDateStr] = useState(() => toLocalDateInput(existing?.activityDate ?? Date.now()));
+  const [releaseYearInput, setReleaseYearInput] = useState(() => {
+    const initialYear = existing?.releaseYear ?? parseReleaseYearField(initialPick?.year);
+    return initialYear !== undefined ? String(initialYear) : "";
+  });
+  const [releaseYearError, setReleaseYearError] = useState<string | null>(null);
   const [notes, setNotes] = useState(existing?.notes ?? "");
+  const [notesSpoiler, setNotesSpoiler] = useState(existing?.notesSpoiler ?? false);
   const [reason, setReason] = useState(existingDnf?.reason ?? "");
   const [posterUrl, setPosterUrl] = useState(initialPick?.posterUrl ?? existing?.posterUrl);
   const [isFavorite, setIsFavorite] = useState<boolean>(existingEntry?.isFavorite ?? false);
@@ -5988,13 +6104,18 @@ function MediaModal({
   const attachCatalogInBackground = (
     target: SavedTarget,
     pending: PendingCatalog | null,
-    fillCreator: boolean
+    fillCreator: boolean,
+    fillReleaseYear: boolean
   ) => {
     if (!pending) return;
     void pending.promise
       .then(async (resolved) => {
         if (!resolved) return;
-        const extra = fillCreator && resolved.creator ? { creator: resolved.creator } : {};
+        const resolvedYear = parseReleaseYearField(resolved.year);
+        const extra = {
+          ...(fillCreator && resolved.creator ? { creator: resolved.creator } : {}),
+          ...(fillReleaseYear && resolvedYear !== undefined ? { releaseYear: resolvedYear } : {}),
+        };
         try {
           if (target.status === "library") {
             await updateEntry({
@@ -6038,6 +6159,15 @@ function MediaModal({
     const timestamp = parseLocalDateInput(dateStr);
     const trimmedCreator = creator.trim() || undefined;
     const trimmedNotes = notes.trim() || undefined;
+    const parsedReleaseYear = releaseYearInput.trim()
+      ? parseReleaseYearField(releaseYearInput)
+      : undefined;
+    if (releaseYearInput.trim() && parsedReleaseYear === undefined) {
+      setReleaseYearError("Enter a 4-digit release year between 1000 and 2100.");
+      setLoading(false);
+      return;
+    }
+    setReleaseYearError(null);
     const trimmedReason = reason.trim() || undefined;
     const pendingTag = normalizeTag(tagInput);
     const finalTags =
@@ -6046,6 +6176,7 @@ function MediaModal({
         : tags;
     const backgroundCatalog = !catalogId && pendingCatalogRef.current ? pendingCatalogRef.current : null;
     const fillCreatorFromCatalog = !trimmedCreator;
+    const fillReleaseYearFromCatalog = !releaseYearInput.trim();
 
     try {
       if (isEditing && existing) {
@@ -6064,6 +6195,8 @@ function MediaModal({
             date: timestamp,
             creator: trimmedCreator,
             notes: trimmedNotes,
+            notesSpoiler,
+            releaseYear: parsedReleaseYear ?? null,
             reason: status === "dnf" ? trimmedReason : undefined,
             posterUrl,
             headRating: r.headRating,
@@ -6078,7 +6211,7 @@ function MediaModal({
             currentEpisode: type === "tvshow" && useSeasonEpisode && currentEpisode > 0 ? currentEpisode : undefined,
             tags: finalTags,
           });
-          attachCatalogInBackground({ status, id: movedId }, backgroundCatalog, fillCreatorFromCatalog);
+          attachCatalogInBackground({ status, id: movedId }, backgroundCatalog, fillCreatorFromCatalog, fillReleaseYearFromCatalog);
           onSuccess?.(`Moved to ${statusLabel(status)}.`);
         } else if (existing.status === "library") {
           const r = buildRatingPayload();
@@ -6090,6 +6223,8 @@ function MediaModal({
             dateWatched: timestamp,
             creator: trimmedCreator ?? "",
             notes: trimmedNotes ?? "",
+            notesSpoiler,
+            releaseYear: parsedReleaseYear ?? null,
             posterUrl,
             headRating: r.headRating,
             heartRating: r.heartRating,
@@ -6099,7 +6234,7 @@ function MediaModal({
             isFavorite,
             tags: finalTags,
           });
-          attachCatalogInBackground({ status: existing.status, id: existing._id }, backgroundCatalog, fillCreatorFromCatalog);
+          attachCatalogInBackground({ status: existing.status, id: existing._id }, backgroundCatalog, fillCreatorFromCatalog, fillReleaseYearFromCatalog);
           onSuccess?.("Saved.");
         } else if (existing.status === "currently") {
           await updateCurrently({
@@ -6111,6 +6246,8 @@ function MediaModal({
             progress,
             creator: trimmedCreator ?? "",
             notes: trimmedNotes ?? "",
+            notesSpoiler,
+            releaseYear: parsedReleaseYear ?? null,
             posterUrl,
             totalPages: type === "book" && totalPages > 0 ? totalPages : undefined,
             totalEpisodes: type === "tvshow" && totalEpisodes > 0 ? totalEpisodes : undefined,
@@ -6118,7 +6255,7 @@ function MediaModal({
             currentEpisode: type === "tvshow" && useSeasonEpisode && currentEpisode > 0 ? currentEpisode : undefined,
             tags: finalTags,
           });
-          attachCatalogInBackground({ status: existing.status, id: existing._id }, backgroundCatalog, fillCreatorFromCatalog);
+          attachCatalogInBackground({ status: existing.status, id: existing._id }, backgroundCatalog, fillCreatorFromCatalog, fillReleaseYearFromCatalog);
           onSuccess?.("Saved.");
         } else if (existing.status === "dnf") {
           await updateDnf({
@@ -6130,6 +6267,8 @@ function MediaModal({
             progress,
             creator: trimmedCreator ?? "",
             notes: trimmedNotes ?? "",
+            notesSpoiler,
+            releaseYear: parsedReleaseYear ?? null,
             reason: trimmedReason ?? "",
             posterUrl,
             totalPages: type === "book" && totalPages > 0 ? totalPages : undefined,
@@ -6138,7 +6277,7 @@ function MediaModal({
             currentEpisode: type === "tvshow" && useSeasonEpisode && currentEpisode > 0 ? currentEpisode : undefined,
             tags: finalTags,
           });
-          attachCatalogInBackground({ status: existing.status, id: existing._id }, backgroundCatalog, fillCreatorFromCatalog);
+          attachCatalogInBackground({ status: existing.status, id: existing._id }, backgroundCatalog, fillCreatorFromCatalog, fillReleaseYearFromCatalog);
           onSuccess?.("Saved.");
         } else {
           await updateWishlist({
@@ -6149,10 +6288,12 @@ function MediaModal({
             dateAdded: timestamp,
             creator: trimmedCreator ?? "",
             notes: trimmedNotes ?? "",
+            notesSpoiler,
+            releaseYear: parsedReleaseYear ?? null,
             posterUrl,
             tags: finalTags,
           });
-          attachCatalogInBackground({ status: existing.status, id: existing._id }, backgroundCatalog, fillCreatorFromCatalog);
+          attachCatalogInBackground({ status: existing.status, id: existing._id }, backgroundCatalog, fillCreatorFromCatalog, fillReleaseYearFromCatalog);
           onSuccess?.("Saved.");
         }
       } else if (
@@ -6164,6 +6305,10 @@ function MediaModal({
         const r = status === "library" ? buildRatingPayload() : null;
         const mergedTags = mergeTags(existingMatch.tags, finalTags);
         const mergedNotes = resolveMovedNotes(existingMatch.notes, trimmedNotes);
+        const mergedReleaseYear = parsedReleaseYear ?? existingMatch.releaseYear;
+        const mergedNotesSpoiler = trimmedNotes
+          ? notesSpoiler
+          : notesSpoiler || Boolean(existingMatch.notesSpoiler);
         const mergedCreator = trimmedCreator ?? existingMatch.creator;
         const mergedPosterUrl = posterUrl ?? existingMatch.posterUrl;
         const matchProgressSource =
@@ -6226,6 +6371,8 @@ function MediaModal({
           date: timestamp,
           creator: mergedCreator,
           notes: mergedNotes,
+          notesSpoiler: mergedNotesSpoiler,
+          releaseYear: mergedReleaseYear ?? null,
           reason: status === "dnf" ? trimmedReason : undefined,
           posterUrl: mergedPosterUrl,
           headRating: r?.headRating,
@@ -6240,7 +6387,7 @@ function MediaModal({
           currentEpisode: resolvedEpisode,
           tags: mergedTags.length > 0 ? mergedTags : undefined,
         });
-        attachCatalogInBackground({ status, id: movedId }, backgroundCatalog, fillCreatorFromCatalog);
+        attachCatalogInBackground({ status, id: movedId }, backgroundCatalog, fillCreatorFromCatalog, fillReleaseYearFromCatalog);
         onSuccess?.(`Moved from ${statusLabel(existingMatch.status)} to ${statusLabel(status)}.`);
       } else {
         if (status === "library") {
@@ -6252,6 +6399,8 @@ function MediaModal({
             dateWatched: timestamp,
             creator: trimmedCreator,
             notes: trimmedNotes,
+            notesSpoiler: notesSpoiler ? true : undefined,
+            releaseYear: parsedReleaseYear,
             posterUrl,
             headRating: r.headRating,
             heartRating: r.heartRating,
@@ -6260,7 +6409,7 @@ function MediaModal({
             isFavorite: isFavorite || undefined,
             tags: finalTags.length > 0 ? finalTags : undefined,
           });
-          attachCatalogInBackground({ status, id: createdId }, backgroundCatalog, fillCreatorFromCatalog);
+          attachCatalogInBackground({ status, id: createdId }, backgroundCatalog, fillCreatorFromCatalog, fillReleaseYearFromCatalog);
         } else if (status === "currently") {
           const createdId = await addCurrently({
             catalogId,
@@ -6270,6 +6419,8 @@ function MediaModal({
             progress,
             creator: trimmedCreator,
             notes: trimmedNotes,
+            notesSpoiler: notesSpoiler ? true : undefined,
+            releaseYear: parsedReleaseYear,
             posterUrl,
             totalPages: type === "book" && totalPages > 0 ? totalPages : undefined,
             totalEpisodes: type === "tvshow" && totalEpisodes > 0 ? totalEpisodes : undefined,
@@ -6277,7 +6428,7 @@ function MediaModal({
             currentEpisode: type === "tvshow" && useSeasonEpisode && currentEpisode > 0 ? currentEpisode : undefined,
             tags: finalTags.length > 0 ? finalTags : undefined,
           });
-          attachCatalogInBackground({ status, id: createdId }, backgroundCatalog, fillCreatorFromCatalog);
+          attachCatalogInBackground({ status, id: createdId }, backgroundCatalog, fillCreatorFromCatalog, fillReleaseYearFromCatalog);
         } else if (status === "dnf") {
           const createdId = await addDnf({
             catalogId,
@@ -6287,6 +6438,8 @@ function MediaModal({
             progress: progress > 0 ? progress : undefined,
             creator: trimmedCreator,
             notes: trimmedNotes,
+            notesSpoiler: notesSpoiler ? true : undefined,
+            releaseYear: parsedReleaseYear,
             reason: trimmedReason,
             posterUrl,
             totalPages: type === "book" && totalPages > 0 ? totalPages : undefined,
@@ -6295,7 +6448,7 @@ function MediaModal({
             currentEpisode: type === "tvshow" && useSeasonEpisode && currentEpisode > 0 ? currentEpisode : undefined,
             tags: finalTags.length > 0 ? finalTags : undefined,
           });
-          attachCatalogInBackground({ status, id: createdId }, backgroundCatalog, fillCreatorFromCatalog);
+          attachCatalogInBackground({ status, id: createdId }, backgroundCatalog, fillCreatorFromCatalog, fillReleaseYearFromCatalog);
         } else {
           const createdId = await addWishlist({
             catalogId,
@@ -6304,10 +6457,12 @@ function MediaModal({
             dateAdded: timestamp,
             creator: trimmedCreator,
             notes: trimmedNotes,
+            notesSpoiler: notesSpoiler ? true : undefined,
+            releaseYear: parsedReleaseYear,
             posterUrl,
             tags: finalTags.length > 0 ? finalTags : undefined,
           });
-          attachCatalogInBackground({ status, id: createdId }, backgroundCatalog, fillCreatorFromCatalog);
+          attachCatalogInBackground({ status, id: createdId }, backgroundCatalog, fillCreatorFromCatalog, fillReleaseYearFromCatalog);
         }
         onSuccess?.("Added.");
       }
@@ -6492,6 +6647,8 @@ function MediaModal({
                 setPosterUrl(result.poster);
                 setType(result.type);
                 setCreator(result.creator ?? "");
+                const pickedYear = parseReleaseYearField(result.year);
+                setReleaseYearInput(pickedYear !== undefined ? String(pickedYear) : "");
                 setCatalogId(result.catalogId);
                 if (!result.providerId || result.catalogId) return;
                 setLoadingCreator(true);
@@ -6504,7 +6661,7 @@ function MediaModal({
                       if (selectionVersion.current === version) setMatchFailed(true);
                       return null;
                     }
-                    let doc: { creator?: string } | null = null;
+                    let doc: { creator?: string; year?: string } | null = null;
                     try {
                       doc = await convex.query(api.catalog.get, { id });
                     } catch {
@@ -6513,8 +6670,12 @@ function MediaModal({
                     if (selectionVersion.current === version) {
                       setCatalogId(id);
                       if (doc?.creator) setCreator(old => old || doc.creator || "");
+                      const resolvedYear = parseReleaseYearField(doc?.year);
+                      if (resolvedYear !== undefined) {
+                        setReleaseYearInput(old => old || String(resolvedYear));
+                      }
                     }
-                    return { id, creator: doc?.creator };
+                    return { id, creator: doc?.creator, year: doc?.year };
                   })
                   .catch(() => {
                     if (selectionVersion.current === version) setMatchFailed(true);
@@ -6649,6 +6810,33 @@ function MediaModal({
               aria-label="Creator / director / author"
             />
 
+            {/* Optional release year */}
+            <div className="flex flex-col gap-1">
+              <label className="flex items-center gap-2 text-xs">
+                <span className="shrink-0 opacity-75">Release year</span>
+                <input
+                  className="input flex-1 min-w-0"
+                  type="number"
+                  inputMode="numeric"
+                  min={1000}
+                  max={2100}
+                  step={1}
+                  value={releaseYearInput}
+                  onChange={(e) => {
+                    setReleaseYearInput(e.target.value);
+                    if (releaseYearError) setReleaseYearError(null);
+                  }}
+                  placeholder="Optional — e.g. 1999"
+                  aria-label="Release year"
+                />
+              </label>
+              {releaseYearError && (
+                <p className="text-xs m-0" role="alert" style={{ color: "var(--color-negative)" }}>
+                  {releaseYearError}
+                </p>
+              )}
+            </div>
+
             {/* Date + quick shortcuts */}
             <div className="flex items-center gap-2 flex-wrap">
               <input
@@ -6742,6 +6930,14 @@ function MediaModal({
               onChange={(e) => setNotes(e.target.value)}
               placeholder={status === "library" ? "Jot a short review or thought (optional)…" : "Notes (optional)…"}
             />
+            <label className="spoiler-control">
+              <input
+                type="checkbox"
+                checked={notesSpoiler}
+                onChange={(e) => setNotesSpoiler(e.target.checked)}
+              />
+              <span>Hide notes behind a spoiler reveal</span>
+            </label>
 
             {/* Optional #tags input */}
             <div className="tag-editor">
@@ -7144,6 +7340,7 @@ function CompleteModal({
   const [simpleRating, setSimpleRating] = useState(selectedSystem === "thumbs" ? 1 : 4);
   const [dateWatched, setDateWatched] = useState(() => toLocalDateInput());
   const [notes, setNotes] = useState(item.notes ?? "");
+  const [notesSpoiler, setNotesSpoiler] = useState(item.notesSpoiler ?? false);
   const [loading, setLoading] = useState(false);
 
   const handleChangeSystem = (next: RatingSystem) => {
@@ -7170,6 +7367,7 @@ function CompleteModal({
         ratingSystem: hasRating && selectedSystem !== "none" ? selectedSystem : undefined,
         dateWatched: parseLocalDateInput(dateWatched),
         notes: notes.trim() || undefined,
+        notesSpoiler: notes.trim() ? notesSpoiler : false,
       });
       onSuccess?.("Finished!");
       onClose();
@@ -7237,6 +7435,14 @@ function CompleteModal({
             onChange={(e) => setNotes(e.target.value)}
             placeholder="Jot a short review or thought (optional)…"
           />
+          <label className="spoiler-control">
+            <input
+              type="checkbox"
+              checked={notesSpoiler}
+              onChange={(e) => setNotesSpoiler(e.target.checked)}
+            />
+            <span>Hide notes behind a spoiler reveal</span>
+          </label>
 
           <div className="flex gap-2 justify-end pt-1">
             <button type="button" className="btn btn-ghost btn-sm" onClick={onClose}>
@@ -7555,6 +7761,7 @@ interface BackfillTarget {
   needsPoster: boolean;
   needsCreator: boolean;
   needsCatalog: boolean;
+  needsReleaseYear: boolean;
 }
 
 const IMPORT_CHUNK_SIZE = 75;
@@ -7579,6 +7786,7 @@ function summarizeImportRows(rows: ImportedRow[]) {
   let dnf = 0;
   let rated = 0;
   let withNotes = 0;
+  let withReleaseYears = 0;
   let missingPosters = 0;
   for (const row of rows) {
     if (row.status === "library") {
@@ -7597,9 +7805,10 @@ function summarizeImportRows(rows: ImportedRow[]) {
       wishlist++;
     }
     if (row.notes) withNotes++;
+    if (row.releaseYear !== undefined) withReleaseYears++;
     if (!row.posterUrl) missingPosters++;
   }
-  return { total: rows.length, library, currently, wishlist, dnf, rated, withNotes, missingPosters };
+  return { total: rows.length, library, currently, wishlist, dnf, rated, withNotes, withReleaseYears, missingPosters };
 }
 
 function ImportModal({
@@ -7689,7 +7898,8 @@ function ImportModal({
       const needsPoster = !i.posterUrl;
       const needsCreator = supportsCreator(i.type) && !i.creator;
       const needsCatalog = !i.catalogId;
-      if (needsPoster || needsCreator || needsCatalog) {
+      const needsReleaseYear = i.releaseYear === undefined;
+      if (needsPoster || needsCreator || needsCatalog || needsReleaseYear) {
         list.push({
           id: i._id,
           status: "library",
@@ -7698,6 +7908,7 @@ function ImportModal({
           needsPoster,
           needsCreator,
           needsCatalog,
+          needsReleaseYear,
         });
       }
     });
@@ -7705,7 +7916,8 @@ function ImportModal({
       const needsPoster = !i.posterUrl;
       const needsCreator = supportsCreator(i.type) && !i.creator;
       const needsCatalog = !i.catalogId;
-      if (needsPoster || needsCreator || needsCatalog) {
+      const needsReleaseYear = i.releaseYear === undefined;
+      if (needsPoster || needsCreator || needsCatalog || needsReleaseYear) {
         list.push({
           id: i._id,
           status: "currently",
@@ -7714,6 +7926,7 @@ function ImportModal({
           needsPoster,
           needsCreator,
           needsCatalog,
+          needsReleaseYear,
         });
       }
     });
@@ -7721,7 +7934,8 @@ function ImportModal({
       const needsPoster = !i.posterUrl;
       const needsCreator = supportsCreator(i.type) && !i.creator;
       const needsCatalog = !i.catalogId;
-      if (needsPoster || needsCreator || needsCatalog) {
+      const needsReleaseYear = i.releaseYear === undefined;
+      if (needsPoster || needsCreator || needsCatalog || needsReleaseYear) {
         list.push({
           id: i._id,
           status: "wishlist",
@@ -7730,6 +7944,7 @@ function ImportModal({
           needsPoster,
           needsCreator,
           needsCatalog,
+          needsReleaseYear,
         });
       }
     });
@@ -7737,7 +7952,8 @@ function ImportModal({
       const needsPoster = !i.posterUrl;
       const needsCreator = supportsCreator(i.type) && !i.creator;
       const needsCatalog = !i.catalogId;
-      if (needsPoster || needsCreator || needsCatalog) {
+      const needsReleaseYear = i.releaseYear === undefined;
+      if (needsPoster || needsCreator || needsCatalog || needsReleaseYear) {
         list.push({
           id: i._id,
           status: "dnf",
@@ -7746,6 +7962,7 @@ function ImportModal({
           needsPoster,
           needsCreator,
           needsCatalog,
+          needsReleaseYear,
         });
       }
     });
@@ -8218,6 +8435,7 @@ function ImportModal({
                       {summary.dnf > 0 && <span><strong>{summary.dnf}</strong> DNF</span>}
                       {summary.rated > 0 && <span><strong>{summary.rated}</strong> Rated</span>}
                       {summary.withNotes > 0 && <span><strong>{summary.withNotes}</strong> Notes</span>}
+                      {summary.withReleaseYears > 0 && <span><strong>{summary.withReleaseYears}</strong> Release years</span>}
                     </div>
 
                     {parsed.warnings.map((w, idx) => (
@@ -8333,7 +8551,7 @@ function ImportModal({
                     {importMode === "skip" &&
                       `${existingMatchCount} existing item${existingMatchCount === 1 ? "" : "s"} will be skipped.`}
                     {importMode === "update" &&
-                      `${newRows.length} new will be added and ${existingMatchCount} matching item${existingMatchCount === 1 ? "" : "s"} will be updated with missing ratings, notes, or creators.`}
+                      `${newRows.length} new will be added and ${existingMatchCount} matching item${existingMatchCount === 1 ? "" : "s"} will be updated with missing ratings, notes, creators, or release years.`}
                     {importMode === "replace" &&
                       "This will erase Done, In Progress, and Wishlist before importing."}
                   </p>
@@ -8392,7 +8610,7 @@ function ImportModal({
                   <div className="flex items-center justify-between gap-2 flex-wrap">
                     <span className="text-xs opacity-75">
                       {existingMissingCovers.length > 0
-                        ? `${existingMissingCovers.length} item${existingMissingCovers.length === 1 ? "" : "s"} in your journal ${existingMissingCovers.length === 1 ? "is" : "are"} missing a cover, creator, or extra details.`
+                        ? `${existingMissingCovers.length} item${existingMissingCovers.length === 1 ? "" : "s"} in your journal ${existingMissingCovers.length === 1 ? "is" : "are"} missing a cover, creator, release year, or extra details.`
                         : "All items in your journal have covers and details."}
                     </span>
                     {!backfillActive && existingMissingCovers.length > 0 && (

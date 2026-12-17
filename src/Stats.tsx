@@ -57,6 +57,7 @@ const STATS_CONFIG_GROUPS: {
             { id: "byType", label: "By Type" },
             { id: "journey", label: "Journey & Pace" },
             { id: "vsWorld", label: "vs World" },
+            { id: "releaseDecades", label: "Release Decades" },
         ],
     },
 ];
@@ -549,6 +550,7 @@ export default function StatsView({
         byType: stats.perType.length > 0,
         journey: stats.journey.hasAny,
         vsWorld: stats.ratedCount > 0,
+        releaseDecades: stats.releaseDecades.length > 0,
     };
     const hiddenApplicable = STATS_SECTION_ORDER.filter(
         (id) => !visibility[id] && applicableSections[id]
@@ -763,6 +765,43 @@ export default function StatsView({
                         <ContributionGraph entries={entries} year={activeYear ?? undefined} />
                     </Section>
                 );
+            case "releaseDecades": {
+                const highestDecade = Math.max(...stats.releaseDecades.map((row) => row.count), 1);
+                const withYear = filteredEntries.filter(
+                    (entry) => entry.releaseYear !== undefined
+                ).length;
+                return (
+                    <Section title="Release Decades">
+                        <p className="margin-note mb-3">
+                            {withYear} of {filteredEntries.length} logged{" "}
+                            {filteredEntries.length === 1 ? "title has" : "titles have"} a release year.
+                            Older titles by release decade, not when you logged them.
+                        </p>
+                        <div>
+                            {stats.releaseDecades.map((row) => (
+                                <div className="chart-bar-row" key={row.decade}>
+                                    <span className="text-xs">{row.label}</span>
+                                    <div className="chart-bar-track">
+                                        <div
+                                            className="chart-bar-fill"
+                                            style={{
+                                                width: `${(row.count / highestDecade) * 100}%`,
+                                                background: "var(--color-primary)",
+                                            }}
+                                        />
+                                    </div>
+                                    <strong className="text-xs">{row.count}</strong>
+                                    <span className="text-xs opacity-60 w-14 text-right">
+                                        {row.averageRating !== null
+                                            ? `${row.averageRating.toFixed(1)}★`
+                                            : "—"}
+                                    </span>
+                                </div>
+                            ))}
+                        </div>
+                    </Section>
+                );
+            }
             case "vsWorld":
                 return (
                     <Section title="vs World">

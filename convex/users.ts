@@ -72,6 +72,7 @@ export const statsVisibilityValidator = v.object({
   byType: v.boolean(),
   journey: v.boolean(),
   vsWorld: v.boolean(),
+  releaseDecades: v.optional(v.boolean()),
 });
 
 export const DEFAULT_STATS_VISIBILITY = {
@@ -84,6 +85,7 @@ export const DEFAULT_STATS_VISIBILITY = {
   byType: false,
   journey: false,
   vsWorld: false,
+  releaseDecades: false,
 };
 
 function normalizeProfileVisibility(
@@ -1203,6 +1205,8 @@ export interface RawProfileMediaEntry<
   creator?: string;
   posterUrl?: string;
   notes?: string;
+  notesSpoiler?: boolean;
+  releaseYear?: number;
   isFavorite?: boolean;
   tags?: string[];
   relogs?: StoredRelog[];
@@ -1273,11 +1277,14 @@ export function projectProfileByUsername<
           creator: e.creator,
           posterUrl: e.posterUrl,
           notes: includeNotes ? e.notes : undefined,
+          notesSpoiler: includeNotes ? e.notesSpoiler : undefined,
+          releaseYear: e.releaseYear,
           isFavorite: includeFavorite ? e.isFavorite : undefined,
           tags: e.tags,
           relogs: normalized.relogs?.map((r) => ({
             ...r,
             notes: includeNotes ? r.notes : undefined,
+            notesSpoiler: includeNotes ? r.notesSpoiler : undefined,
           })),
         };
       })
@@ -1441,11 +1448,14 @@ export const getPublicProfile = query({
             creator: e.creator,
             posterUrl: e.posterUrl,
             notes: shareNotes ? e.notes : undefined,
+            notesSpoiler: shareNotes ? e.notesSpoiler : undefined,
+            releaseYear: e.releaseYear,
             isFavorite: visibility.showTopMovies ? e.isFavorite : undefined,
             tags: e.tags,
             relogs: normalized.relogs?.map((r) => ({
               ...r,
               notes: shareNotes ? r.notes : undefined,
+              notesSpoiler: shareNotes ? r.notesSpoiler : undefined,
             })),
           };
         })

@@ -1,13 +1,14 @@
 import { v } from "convex/values";
 import { query, mutation } from "./_generated/server";
 import { getAuthUserId } from "@convex-dev/auth/server";
-import { validateMediaFields } from "./validation";
+import { normalizeReleaseYear, validateMediaFields } from "./validation";
 import {
   catalogIdValidator,
   mediaTypeValidator,
   migrateListItems,
   normalizeTags,
   nullableCatalogIdValidator,
+  nullableReleaseYearValidator,
   removeListItemsForItem,
   validateCatalogRef,
 } from "./listHelpers";
@@ -47,6 +48,8 @@ export const addDnfItem = mutation({
     currentEpisode: v.optional(v.number()),
     creator: v.optional(v.string()),
     notes: v.optional(v.string()),
+    notesSpoiler: v.optional(v.boolean()),
+    releaseYear: v.optional(v.number()),
     reason: v.optional(v.string()),
     posterUrl: v.optional(v.string()),
     tags: v.optional(v.array(v.string())),
@@ -71,6 +74,8 @@ export const addDnfItem = mutation({
       currentEpisode: args.currentEpisode,
       creator: args.creator || undefined,
       notes: args.notes || undefined,
+      notesSpoiler: args.notesSpoiler === true ? true : undefined,
+      releaseYear: normalizeReleaseYear(args.releaseYear),
       reason: args.reason?.trim() || undefined,
       posterUrl: args.posterUrl,
       tags: normalizeTags(args.tags),
@@ -92,6 +97,8 @@ export const updateDnfItem = mutation({
     currentEpisode: v.optional(v.number()),
     creator: v.optional(v.string()),
     notes: v.optional(v.string()),
+    notesSpoiler: v.optional(v.boolean()),
+    releaseYear: nullableReleaseYearValidator,
     reason: v.optional(v.string()),
     posterUrl: v.optional(v.string()),
     tags: v.optional(v.array(v.string())),
@@ -116,6 +123,8 @@ export const updateDnfItem = mutation({
     if (args.currentEpisode !== undefined) updates.currentEpisode = args.currentEpisode;
     if (args.creator !== undefined) updates.creator = args.creator || undefined;
     if (args.notes !== undefined) updates.notes = args.notes || undefined;
+    if (args.notesSpoiler !== undefined) updates.notesSpoiler = args.notesSpoiler ? true : undefined;
+    if (args.releaseYear !== undefined) updates.releaseYear = normalizeReleaseYear(args.releaseYear);
     if (args.reason !== undefined) updates.reason = args.reason.trim() || undefined;
     if (args.posterUrl !== undefined) updates.posterUrl = args.posterUrl;
     if (args.tags !== undefined) updates.tags = normalizeTags(args.tags);
@@ -171,6 +180,8 @@ export const dropCurrently = mutation({
       currentEpisode: currentlyItem.currentEpisode,
       creator: currentlyItem.creator,
       notes: currentlyItem.notes,
+      notesSpoiler: currentlyItem.notesSpoiler,
+      releaseYear: currentlyItem.releaseYear,
       reason: args.reason?.trim() || undefined,
       posterUrl: currentlyItem.posterUrl,
       tags: currentlyItem.tags,
@@ -205,6 +216,8 @@ export const resumeDnf = mutation({
       currentEpisode: dnfItem.currentEpisode,
       creator: dnfItem.creator,
       notes: dnfItem.notes,
+      notesSpoiler: dnfItem.notesSpoiler,
+      releaseYear: dnfItem.releaseYear,
       posterUrl: dnfItem.posterUrl,
       tags: dnfItem.tags,
       catalogId: dnfItem.catalogId,
@@ -233,6 +246,8 @@ export const moveDnfToWishlist = mutation({
       startedAt: dnfItem.startedAt,
       creator: dnfItem.creator,
       notes: dnfItem.notes,
+      notesSpoiler: dnfItem.notesSpoiler,
+      releaseYear: dnfItem.releaseYear,
       posterUrl: dnfItem.posterUrl,
       tags: dnfItem.tags,
       catalogId: dnfItem.catalogId,

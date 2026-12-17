@@ -8,6 +8,7 @@ import "./friendRatings.test";
 import "./importLinking.test";
 import "./pagesBuild.test";
 import "./friendNotifications.test";
+import "./releaseMetadataAndSpoilers.test";
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import { convexTest } from "convex-test";
@@ -1674,6 +1675,7 @@ describe("Stats visibility settings (convex/users)", () => {
       byType: true,
       journey: true,
       vsWorld: true,
+      releaseDecades: true,
     };
     await authed.mutation(api.users.updateUserSettings, { statsVisibility: custom });
     const updated = await authed.query(api.users.getUserSettings, {});

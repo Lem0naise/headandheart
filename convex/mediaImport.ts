@@ -20,7 +20,13 @@ import {
   validateCatalogRef,
   itemStatusValidator,
 } from "./listHelpers";
-import { MAX_IMPORT_ROWS_PER_BATCH, normalizeMediaTitle, validateMediaFields } from "./validation";
+import {
+  MAX_IMPORT_ROWS_PER_BATCH,
+  normalizeMediaTitle,
+  normalizeReleaseYear,
+  parseReleaseYear,
+  validateMediaFields,
+} from "./validation";
 
 const commonFields = {
   title: v.string(),
@@ -30,6 +36,8 @@ const commonFields = {
   startedAt: v.optional(v.number()),
   creator: v.optional(v.string()),
   notes: v.optional(v.string()),
+  notesSpoiler: v.optional(v.boolean()),
+  releaseYear: v.optional(v.number()),
   posterUrl: v.optional(v.string()),
   tags: v.optional(v.array(v.string())),
   catalogId: v.optional(catalogIdValidator),
@@ -84,12 +92,14 @@ type LocalMetadata = {
   catalogId?: Id<"catalog">;
   posterUrl?: string;
   creator?: string;
+  releaseYear?: number;
 };
 
 type OwnMetadataSets = {
   catalogIds: Set<Id<"catalog">>;
   posters: Set<string>;
   creators: Set<string>;
+  releaseYears: Set<number>;
 };
 
 const BACKFILL_BATCH_SIZE = 10;
@@ -119,6 +129,7 @@ function addOwnMetadata(
     catalogId?: Id<"catalog">;
     posterUrl?: string;
     creator?: string;
+    releaseYear?: number;
   }
 ) {
   const key = metadataKey(item.type, item.title);
@@ -126,11 +137,18 @@ function addOwnMetadata(
     catalogIds: new Set<Id<"catalog">>(),
     posters: new Set<string>(),
     creators: new Set<string>(),
+    releaseYears: new Set<number>(),
   };
   if (item.catalogId) sets.catalogIds.add(item.catalogId);
   if (item.posterUrl) sets.posters.add(item.posterUrl);
   if (item.creator) sets.creators.add(item.creator);
-  if (sets.catalogIds.size > 0 || sets.posters.size > 0 || sets.creators.size > 0) {
+  if (item.releaseYear !== undefined) sets.releaseYears.add(item.releaseYear);
+  if (
+    sets.catalogIds.size > 0 ||
+    sets.posters.size > 0 ||
+    sets.creators.size > 0 ||
+    sets.releaseYears.size > 0
+  ) {
     map.set(key, sets);
   }
 }
@@ -235,6 +253,7 @@ export const importMediaRows = mutation({
         let catalogId = ownCatalogId;
         let posterUrl = onlyValue(own.posters);
         let creator = onlyValue(own.creators);
+        let releaseYear = onlyValue(own.releaseYears);
         if (catalogId) {
           const catalog = await ctx.db.get("catalog", catalogId);
           if (!catalog || catalog.type !== req.type) {
@@ -242,10 +261,11 @@ export const importMediaRows = mutation({
           } else {
             posterUrl = catalog.posterUrl ?? posterUrl;
             creator = catalog.creator ?? creator;
+            releaseYear = parseReleaseYear(catalog.year) ?? releaseYear;
           }
         }
-        if (catalogId || posterUrl || creator) {
-          localMetadata.set(key, { catalogId, posterUrl, creator });
+        if (catalogId || posterUrl || creator || releaseYear !== undefined) {
+          localMetadata.set(key, { catalogId, posterUrl, creator, releaseYear });
         }
       })
     );
@@ -262,6 +282,7 @@ export const importMediaRows = mutation({
       needsPoster: boolean;
       needsCreator: boolean;
       needsCatalog: boolean;
+      needsReleaseYear: boolean;
     }[] = [];
 
     for (const row of args.rows) {
@@ -280,6 +301,12 @@ export const importMediaRows = mutation({
         : local.catalogId;
       const effectiveCreator = row.creator ?? local.creator;
       const effectivePoster = row.posterUrl ?? local.posterUrl;
+      let effectiveReleaseYear = row.releaseYear ?? local.releaseYear;
+      if (effectiveReleaseYear === undefined && resolvedCatalogId) {
+        const linkedCatalog = await ctx.db.get("catalog", resolvedCatalogId);
+        effectiveReleaseYear = parseReleaseYear(linkedCatalog?.year);
+      }
+      const effectiveNotesSpoiler = row.notesSpoiler === true ? true : undefined;
       const identityKey = resolvedCatalogId ? `catalog:${resolvedCatalogId}` : `title:${key}`;
       const batchKey = `${row.status}|${identityKey}`;
 
@@ -325,7 +352,14 @@ export const importMediaRows = mutation({
             }
           }
           if (effectiveCreator && !match.creator) patch.creator = effectiveCreator;
-          if (row.notes && !match.notes) patch.notes = row.notes;
+          if (row.notes && !match.notes) {
+            patch.notes = row.notes;
+            if (effectiveNotesSpoiler) patch.notesSpoiler = true;
+          }
+          if (effectiveNotesSpoiler && !match.notesSpoiler) patch.notesSpoiler = true;
+          if (effectiveReleaseYear !== undefined && match.releaseYear === undefined) {
+            patch.releaseYear = effectiveReleaseYear;
+          }
           if (effectivePoster && !match.posterUrl) patch.posterUrl = effectivePoster;
           if (resolvedCatalogId && !match.catalogId) patch.catalogId = resolvedCatalogId;
           if (row.wishlistedAt && !match.wishlistedAt) patch.wishlistedAt = row.wishlistedAt;
@@ -350,10 +384,13 @@ export const importMediaRows = mutation({
 
           const finalPoster = match.posterUrl || effectivePoster;
           const finalCreator = match.creator || effectiveCreator;
+          const finalReleaseYear = match.releaseYear ?? effectiveReleaseYear;
           const needsPoster = !finalPoster;
           const needsCreator = canLookupCreator(row.type) && !finalCreator;
           const needsCatalog = !(match.catalogId ?? resolvedCatalogId);
-          if (needsPoster || needsCreator || needsCatalog) {
+          const needsReleaseYear =
+            finalReleaseYear === undefined && !(match.catalogId ?? resolvedCatalogId);
+          if (needsPoster || needsCreator || needsCatalog || needsReleaseYear) {
             backfillTargets.push({
               id: match._id,
               status: "library",
@@ -362,6 +399,7 @@ export const importMediaRows = mutation({
               needsPoster,
               needsCreator,
               needsCatalog,
+              needsReleaseYear,
             });
           }
           continue;
@@ -381,6 +419,8 @@ export const importMediaRows = mutation({
           ratingSystem: row.ratingSystem,
           creator: effectiveCreator,
           notes: row.notes,
+          notesSpoiler: effectiveNotesSpoiler,
+          releaseYear: effectiveReleaseYear,
           posterUrl: effectivePoster,
           isFavorite: row.isFavorite === true ? true : undefined,
           favoritedAt: row.isFavorite === true
@@ -394,7 +434,8 @@ export const importMediaRows = mutation({
         const needsPoster = !effectivePoster;
         const needsCreator = canLookupCreator(row.type) && !effectiveCreator;
         const needsCatalog = !resolvedCatalogId;
-        if (needsPoster || needsCreator || needsCatalog) {
+        const needsReleaseYear = effectiveReleaseYear === undefined && !resolvedCatalogId;
+        if (needsPoster || needsCreator || needsCatalog || needsReleaseYear) {
           backfillTargets.push({
             id,
             status: "library",
@@ -403,6 +444,7 @@ export const importMediaRows = mutation({
             needsPoster,
             needsCreator,
             needsCatalog,
+            needsReleaseYear,
           });
         }
       } else if (row.status === "wishlist") {
@@ -416,7 +458,14 @@ export const importMediaRows = mutation({
         if (match && strategy === "update") {
           const patch: Record<string, unknown> = {};
           if (effectiveCreator && !match.creator) patch.creator = effectiveCreator;
-          if (row.notes && !match.notes) patch.notes = row.notes;
+          if (row.notes && !match.notes) {
+            patch.notes = row.notes;
+            if (effectiveNotesSpoiler) patch.notesSpoiler = true;
+          }
+          if (effectiveNotesSpoiler && !match.notesSpoiler) patch.notesSpoiler = true;
+          if (effectiveReleaseYear !== undefined && match.releaseYear === undefined) {
+            patch.releaseYear = effectiveReleaseYear;
+          }
           if (effectivePoster && !match.posterUrl) patch.posterUrl = effectivePoster;
           if (resolvedCatalogId && !match.catalogId) patch.catalogId = resolvedCatalogId;
           if (row.startedAt && !match.startedAt) patch.startedAt = row.startedAt;
@@ -430,10 +479,13 @@ export const importMediaRows = mutation({
 
           const finalPoster = match.posterUrl || effectivePoster;
           const finalCreator = match.creator || effectiveCreator;
+          const finalReleaseYear = match.releaseYear ?? effectiveReleaseYear;
           const needsPoster = !finalPoster;
           const needsCreator = canLookupCreator(row.type) && !finalCreator;
           const needsCatalog = !(match.catalogId ?? resolvedCatalogId);
-          if (needsPoster || needsCreator || needsCatalog) {
+          const needsReleaseYear =
+            finalReleaseYear === undefined && !(match.catalogId ?? resolvedCatalogId);
+          if (needsPoster || needsCreator || needsCatalog || needsReleaseYear) {
             backfillTargets.push({
               id: match._id,
               status: "wishlist",
@@ -442,6 +494,7 @@ export const importMediaRows = mutation({
               needsPoster,
               needsCreator,
               needsCatalog,
+              needsReleaseYear,
             });
           }
           continue;
@@ -455,6 +508,8 @@ export const importMediaRows = mutation({
           startedAt: row.startedAt,
           creator: effectiveCreator,
           notes: row.notes,
+          notesSpoiler: effectiveNotesSpoiler,
+          releaseYear: effectiveReleaseYear,
           posterUrl: effectivePoster,
           tags: cleanTags,
           catalogId: resolvedCatalogId,
@@ -463,7 +518,8 @@ export const importMediaRows = mutation({
         const needsPoster = !effectivePoster;
         const needsCreator = canLookupCreator(row.type) && !effectiveCreator;
         const needsCatalog = !resolvedCatalogId;
-        if (needsPoster || needsCreator || needsCatalog) {
+        const needsReleaseYear = effectiveReleaseYear === undefined && !resolvedCatalogId;
+        if (needsPoster || needsCreator || needsCatalog || needsReleaseYear) {
           backfillTargets.push({
             id,
             status: "wishlist",
@@ -472,6 +528,7 @@ export const importMediaRows = mutation({
             needsPoster,
             needsCreator,
             needsCatalog,
+            needsReleaseYear,
           });
         }
       } else if (row.status === "currently") {
@@ -485,7 +542,14 @@ export const importMediaRows = mutation({
         if (match && strategy === "update") {
           const patch: Record<string, unknown> = {};
           if (effectiveCreator && !match.creator) patch.creator = effectiveCreator;
-          if (row.notes && !match.notes) patch.notes = row.notes;
+          if (row.notes && !match.notes) {
+            patch.notes = row.notes;
+            if (effectiveNotesSpoiler) patch.notesSpoiler = true;
+          }
+          if (effectiveNotesSpoiler && !match.notesSpoiler) patch.notesSpoiler = true;
+          if (effectiveReleaseYear !== undefined && match.releaseYear === undefined) {
+            patch.releaseYear = effectiveReleaseYear;
+          }
           if (effectivePoster && !match.posterUrl) patch.posterUrl = effectivePoster;
           if (resolvedCatalogId && !match.catalogId) patch.catalogId = resolvedCatalogId;
           if (row.totalPages && !match.totalPages) patch.totalPages = row.totalPages;
@@ -501,10 +565,13 @@ export const importMediaRows = mutation({
 
           const finalPoster = match.posterUrl || effectivePoster;
           const finalCreator = match.creator || effectiveCreator;
+          const finalReleaseYear = match.releaseYear ?? effectiveReleaseYear;
           const needsPoster = !finalPoster;
           const needsCreator = canLookupCreator(row.type) && !finalCreator;
           const needsCatalog = !(match.catalogId ?? resolvedCatalogId);
-          if (needsPoster || needsCreator || needsCatalog) {
+          const needsReleaseYear =
+            finalReleaseYear === undefined && !(match.catalogId ?? resolvedCatalogId);
+          if (needsPoster || needsCreator || needsCatalog || needsReleaseYear) {
             backfillTargets.push({
               id: match._id,
               status: "currently",
@@ -513,6 +580,7 @@ export const importMediaRows = mutation({
               needsPoster,
               needsCreator,
               needsCatalog,
+              needsReleaseYear,
             });
           }
           continue;
@@ -531,6 +599,8 @@ export const importMediaRows = mutation({
           currentEpisode: row.currentEpisode,
           creator: effectiveCreator,
           notes: row.notes,
+          notesSpoiler: effectiveNotesSpoiler,
+          releaseYear: effectiveReleaseYear,
           posterUrl: effectivePoster,
           tags: cleanTags,
           catalogId: resolvedCatalogId,
@@ -539,7 +609,8 @@ export const importMediaRows = mutation({
         const needsPoster = !effectivePoster;
         const needsCreator = canLookupCreator(row.type) && !effectiveCreator;
         const needsCatalog = !resolvedCatalogId;
-        if (needsPoster || needsCreator || needsCatalog) {
+        const needsReleaseYear = effectiveReleaseYear === undefined && !resolvedCatalogId;
+        if (needsPoster || needsCreator || needsCatalog || needsReleaseYear) {
           backfillTargets.push({
             id,
             status: "currently",
@@ -548,6 +619,7 @@ export const importMediaRows = mutation({
             needsPoster,
             needsCreator,
             needsCatalog,
+            needsReleaseYear,
           });
         }
       } else {
@@ -562,7 +634,14 @@ export const importMediaRows = mutation({
         if (match && strategy === "update") {
           const patch: Record<string, unknown> = {};
           if (effectiveCreator && !match.creator) patch.creator = effectiveCreator;
-          if (row.notes && !match.notes) patch.notes = row.notes;
+          if (row.notes && !match.notes) {
+            patch.notes = row.notes;
+            if (effectiveNotesSpoiler) patch.notesSpoiler = true;
+          }
+          if (effectiveNotesSpoiler && !match.notesSpoiler) patch.notesSpoiler = true;
+          if (effectiveReleaseYear !== undefined && match.releaseYear === undefined) {
+            patch.releaseYear = effectiveReleaseYear;
+          }
           const trimmedReason = row.reason?.trim();
           if (trimmedReason && !match.reason) patch.reason = trimmedReason;
           if (effectivePoster && !match.posterUrl) patch.posterUrl = effectivePoster;
@@ -577,10 +656,13 @@ export const importMediaRows = mutation({
 
           const finalPoster = match.posterUrl || effectivePoster;
           const finalCreator = match.creator || effectiveCreator;
+          const finalReleaseYear = match.releaseYear ?? effectiveReleaseYear;
           const needsPoster = !finalPoster;
           const needsCreator = canLookupCreator(row.type) && !finalCreator;
           const needsCatalog = !(match.catalogId ?? resolvedCatalogId);
-          if (needsPoster || needsCreator || needsCatalog) {
+          const needsReleaseYear =
+            finalReleaseYear === undefined && !(match.catalogId ?? resolvedCatalogId);
+          if (needsPoster || needsCreator || needsCatalog || needsReleaseYear) {
             backfillTargets.push({
               id: match._id,
               status: "dnf",
@@ -589,6 +671,7 @@ export const importMediaRows = mutation({
               needsPoster,
               needsCreator,
               needsCatalog,
+              needsReleaseYear,
             });
           }
           continue;
@@ -608,6 +691,8 @@ export const importMediaRows = mutation({
           currentEpisode: row.currentEpisode,
           creator: effectiveCreator,
           notes: row.notes,
+          notesSpoiler: effectiveNotesSpoiler,
+          releaseYear: effectiveReleaseYear,
           reason: row.reason?.trim() || undefined,
           posterUrl: effectivePoster,
           tags: cleanTags,
@@ -617,7 +702,8 @@ export const importMediaRows = mutation({
         const needsPoster = !effectivePoster;
         const needsCreator = canLookupCreator(row.type) && !effectiveCreator;
         const needsCatalog = !resolvedCatalogId;
-        if (needsPoster || needsCreator || needsCatalog) {
+        const needsReleaseYear = effectiveReleaseYear === undefined && !resolvedCatalogId;
+        if (needsPoster || needsCreator || needsCatalog || needsReleaseYear) {
           backfillTargets.push({
             id,
             status: "dnf",
@@ -626,6 +712,7 @@ export const importMediaRows = mutation({
             needsPoster,
             needsCreator,
             needsCatalog,
+            needsReleaseYear,
           });
         }
       }
@@ -645,6 +732,7 @@ export const patchImportedMetadata = mutation({
     ),
     posterUrl: v.optional(v.string()),
     creator: v.optional(v.string()),
+    releaseYear: v.optional(v.number()),
     catalogId: v.optional(catalogIdValidator),
   },
   handler: async (ctx, args) => {
@@ -653,11 +741,18 @@ export const patchImportedMetadata = mutation({
 
     const poster = args.posterUrl?.trim() || undefined;
     const creator = args.creator?.trim() || undefined;
-    validateMediaFields({ posterUrl: poster, creator });
-    if (!poster && !creator && !args.catalogId) return false;
+    const releaseYear = normalizeReleaseYear(args.releaseYear);
+    validateMediaFields({ posterUrl: poster, creator, releaseYear });
+    if (!poster && !creator && releaseYear === undefined && !args.catalogId) return false;
 
     const patchFor = async (
-      doc: { posterUrl?: string; creator?: string; catalogId?: unknown; type: MediaType }
+      doc: {
+        posterUrl?: string;
+        creator?: string;
+        releaseYear?: number;
+        catalogId?: unknown;
+        type: MediaType;
+      }
     ) => {
       const catalogId = args.catalogId
         ? await validateCatalogRef(ctx, args.catalogId, doc.type)
@@ -665,6 +760,9 @@ export const patchImportedMetadata = mutation({
       const patch: Record<string, unknown> = {};
       if (poster && !doc.posterUrl) patch.posterUrl = poster;
       if (creator && !doc.creator) patch.creator = creator;
+      if (releaseYear !== undefined && doc.releaseYear === undefined) {
+        patch.releaseYear = releaseYear;
+      }
       if (catalogId && !doc.catalogId) patch.catalogId = catalogId;
       return patch;
     };
@@ -710,6 +808,7 @@ type BackfillDocInfo = {
   type: MediaType;
   posterUrl?: string;
   creator?: string;
+  releaseYear?: number;
   catalogId?: Id<"catalog">;
 };
 
@@ -727,6 +826,7 @@ async function loadBackfillDoc(
       type: doc.type,
       posterUrl: doc.posterUrl,
       creator: doc.creator,
+      releaseYear: doc.releaseYear,
       catalogId: doc.catalogId,
     };
   }
@@ -739,6 +839,7 @@ async function loadBackfillDoc(
       type: doc.type,
       posterUrl: doc.posterUrl,
       creator: doc.creator,
+      releaseYear: doc.releaseYear,
       catalogId: doc.catalogId,
     };
   }
@@ -751,6 +852,7 @@ async function loadBackfillDoc(
       type: doc.type,
       posterUrl: doc.posterUrl,
       creator: doc.creator,
+      releaseYear: doc.releaseYear,
       catalogId: doc.catalogId,
     };
   }
@@ -762,16 +864,24 @@ async function loadBackfillDoc(
     type: doc.type,
     posterUrl: doc.posterUrl,
     creator: doc.creator,
+    releaseYear: doc.releaseYear,
     catalogId: doc.catalogId,
   };
 }
 
 async function buildBackfillPatch(
   ctx: MutationCtx,
-  doc: { type: MediaType; posterUrl?: string; creator?: string; catalogId?: Id<"catalog"> },
+  doc: {
+    type: MediaType;
+    posterUrl?: string;
+    creator?: string;
+    releaseYear?: number;
+    catalogId?: Id<"catalog">;
+  },
   fields: {
     posterUrl?: string;
     creator?: string;
+    releaseYear?: number;
     catalogId?: Id<"catalog">;
   }
 ): Promise<Record<string, unknown>> {
@@ -794,6 +904,14 @@ async function buildBackfillPatch(
       /* ignore invalid provider creator */
     }
   }
+  if (fields.releaseYear !== undefined && doc.releaseYear === undefined) {
+    try {
+      const releaseYear = normalizeReleaseYear(fields.releaseYear);
+      if (releaseYear !== undefined) patch.releaseYear = releaseYear;
+    } catch {
+      /* ignore invalid provider release year */
+    }
+  }
   if (fields.catalogId && !doc.catalogId) {
     try {
       const catalogId = await validateCatalogRef(ctx, fields.catalogId, doc.type);
@@ -812,6 +930,7 @@ async function patchBackfillDoc(
   fields: {
     posterUrl?: string;
     creator?: string;
+    releaseYear?: number;
     catalogId?: Id<"catalog">;
   }
 ): Promise<boolean> {
@@ -861,6 +980,7 @@ const backfillResultValidator = v.object({
   id: v.string(),
   posterUrl: v.optional(v.string()),
   creator: v.optional(v.string()),
+  releaseYear: v.optional(v.number()),
   catalogId: v.optional(catalogIdValidator),
 });
 
@@ -1011,6 +1131,7 @@ export const getBackfillBatch = internalQuery({
             needsPoster: false,
             needsCreator: false,
             needsCatalog: false,
+            needsReleaseYear: false,
           };
         }
         return {
@@ -1020,10 +1141,12 @@ export const getBackfillBatch = internalQuery({
           type: doc.type,
           posterUrl: doc.posterUrl,
           creator: doc.creator,
+          releaseYear: doc.releaseYear,
           catalogId: doc.catalogId,
           needsPoster: !doc.posterUrl,
           needsCreator: canLookupCreator(doc.type) && !doc.creator,
           needsCatalog: !doc.catalogId,
+          needsReleaseYear: doc.releaseYear === undefined,
         };
       })
     );
@@ -1057,6 +1180,7 @@ export const completeBackfillBatch = internalMutation({
         {
           posterUrl: result.posterUrl,
           creator: result.creator,
+          releaseYear: result.releaseYear,
           catalogId: result.catalogId,
         }
       );
@@ -1104,6 +1228,7 @@ export const findLocalCatalogMatch = internalQuery({
       catalogId,
       posterUrl: catalog.posterUrl,
       creator: catalog.creator,
+      releaseYear: parseReleaseYear(catalog.year),
     };
   },
 });
