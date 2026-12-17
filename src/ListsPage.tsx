@@ -651,8 +651,8 @@ export default function ListsPage({
               <button
                 type="button"
                 className="btn btn-primary btn-sm"
-                ref={pickerButton} aria-expanded={addPickerOpen} disabled={addingItems}
-                onClick={() => { resetFilters(); setAddPickerOpen(!addPickerOpen); setSelectedAddKeys(new Set()); }}
+                ref={pickerButton} aria-expanded={addPickerOpen} aria-disabled={addingItems}
+                onClick={() => { if (!addingItems) { resetFilters(); setAddPickerOpen(!addPickerOpen); setSelectedAddKeys(new Set()); } }}
               >
                 {addPickerOpen ? "Close picker" : "Add items"}
               </button>
