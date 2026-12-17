@@ -51,7 +51,7 @@ convex/
 ## Data and behavior invariants
 
 - Convex keeps the three statuses in separate tables (`mediaEntries`, `currentlyItems`, `wishlistItems`) plus `userSettings`.
-- `api.mediaEntries.getWorkspaceData` loads the four journal collections while `api.users.getUserSettings` loads settings/avatar separately; the frontend combines them and caches a stale-while-revalidate snapshot in `localStorage` (`headandheart_workspace_v4`, written asynchronously).
+- `api.mediaEntries.getWorkspaceData` loads the four journal collections while `api.users.getUserSettings` loads settings/avatar separately; the frontend combines them and caches a stale-while-revalidate snapshot in `localStorage` (`headandheart_workspace_v4`, written asynchronously). Lists reuse that live workspace to hydrate `api.lists.getListsStructure` membership rows locally (`src/listHydration.ts`), falling back to server-hydrated `api.lists.getLists` when no workspace is loaded. See `docs/performance.md` for list/friend-activity query scaling tradeoffs.
 - Home UI state (view, filters, search, sort, weight, selected item) is synced to validated URL query params via `src/urlState.ts`; use `history.pushState` for meaningful navigation and `replaceState` for transient input.
 - External lookup actions in `convex/lookup.ts` require auth, are per-instance rate limited, cached/coalesced, and support `TMDB_READ_ACCESS_TOKEN` (Bearer header) ahead of the legacy query-string `TMDB_API_KEY`.
 - Keep a single persistent `<Content>` tree across `authLoading` transitions so browser tab switches or Convex reconnects never unmount modals or reset state.

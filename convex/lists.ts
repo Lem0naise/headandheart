@@ -13,135 +13,229 @@ import { normalizeUsername } from "./users";
 import { normalizeStoredRating, type ActiveRatingSystem } from "./ratingHelpers";
 import { validateMediaFields } from "./validation";
 
-/** Returns all custom lists owned by the signed-in user, hydrated with their items. */
+type ListStatus = "library" | "currently" | "wishlist" | "dnf";
+
+type ResolvedListItem = {
+  status: ListStatus;
+  title: string;
+  type: "movie" | "book" | "tvshow" | "videogame" | "boardgame";
+  creator?: string;
+  posterUrl?: string;
+  activityDate: number;
+  headRating?: number;
+  heartRating?: number;
+  rating?: number;
+  ratingSystem?: ActiveRatingSystem;
+};
+
+const LIST_STATUS_ORDER: ListStatus[] = ["library", "currently", "wishlist", "dnf"];
+
+async function resolveListItemInStatus(
+  ctx: QueryCtx,
+  userId: Id<"users">,
+  status: ListStatus,
+  itemId: string
+): Promise<ResolvedListItem | null> {
+  if (status === "library") {
+    const id = ctx.db.normalizeId("mediaEntries", itemId);
+    const doc = id ? await ctx.db.get("mediaEntries", id) : null;
+    if (!doc || doc.userId !== userId) return null;
+    const normalized = normalizeStoredRating(doc.rating, doc.ratingSystem);
+    return {
+      status: "library",
+      title: doc.title,
+      type: doc.type,
+      creator: doc.creator,
+      posterUrl: doc.posterUrl,
+      activityDate: doc.dateWatched,
+      headRating: doc.headRating,
+      heartRating: doc.heartRating,
+      rating: normalized.rating,
+      ratingSystem: normalized.ratingSystem,
+    };
+  }
+  if (status === "currently") {
+    const id = ctx.db.normalizeId("currentlyItems", itemId);
+    const doc = id ? await ctx.db.get("currentlyItems", id) : null;
+    if (!doc || doc.userId !== userId) return null;
+    return {
+      status: "currently",
+      title: doc.title,
+      type: doc.type,
+      creator: doc.creator,
+      posterUrl: doc.posterUrl,
+      activityDate: doc.dateStarted,
+    };
+  }
+  if (status === "wishlist") {
+    const id = ctx.db.normalizeId("wishlistItems", itemId);
+    const doc = id ? await ctx.db.get("wishlistItems", id) : null;
+    if (!doc || doc.userId !== userId) return null;
+    return {
+      status: "wishlist",
+      title: doc.title,
+      type: doc.type,
+      creator: doc.creator,
+      posterUrl: doc.posterUrl,
+      activityDate: doc.dateAdded,
+    };
+  }
+  const id = ctx.db.normalizeId("dnfItems", itemId);
+  const doc = id ? await ctx.db.get("dnfItems", id) : null;
+  if (!doc || doc.userId !== userId) return null;
+  return {
+    status: "dnf",
+    title: doc.title,
+    type: doc.type,
+    creator: doc.creator,
+    posterUrl: doc.posterUrl,
+    activityDate: doc.dateDropped,
+  };
+}
+
+/**
+ * Resolves only the journal documents referenced by list memberships. Falls
+ * back to the other status tables only for legacy/corrupt memberships whose
+ * recorded status is stale, preserving the previous full-journal behavior.
+ */
+async function resolveOwnedListItem(
+  ctx: QueryCtx,
+  userId: Id<"users">,
+  status: ListStatus,
+  itemId: string
+): Promise<ResolvedListItem | null> {
+  const declared = await resolveListItemInStatus(ctx, userId, status, itemId);
+  if (declared) return declared;
+  for (const fallback of LIST_STATUS_ORDER) {
+    if (fallback === status) continue;
+    const resolved = await resolveListItemInStatus(ctx, userId, fallback, itemId);
+    if (resolved) return resolved;
+  }
+  return null;
+}
+
+async function loadListsAndMemberships(ctx: QueryCtx, userId: Id<"users">) {
+  const [lists, allListItems] = await Promise.all([
+    ctx.db.query("lists").withIndex("by_user", (q) => q.eq("userId", userId)).collect(),
+    ctx.db.query("listItems").withIndex("by_user", (q) => q.eq("userId", userId)).collect(),
+  ]);
+  const sortedLists = lists.slice().sort((a, b) => b.updatedAt - a.updatedAt);
+  const listIds = new Set(sortedLists.map((list) => list._id));
+  const itemsByList = new Map<string, typeof allListItems>();
+  for (const listItem of allListItems) {
+    if (!listIds.has(listItem.listId)) continue;
+    const arr = itemsByList.get(listItem.listId) ?? [];
+    arr.push(listItem);
+    itemsByList.set(listItem.listId, arr);
+  }
+  for (const rows of itemsByList.values()) {
+    rows.sort((a, b) => a.position - b.position || a.addedAt - b.addedAt);
+  }
+  return { sortedLists, itemsByList };
+}
+
+/**
+ * Returns all custom lists owned by the signed-in user, hydrated with their
+ * items. Only journal documents referenced by list memberships are read, so
+ * query cost scales with list size rather than the entire journal.
+ */
 export const getLists = query({
   args: {},
   handler: async (ctx) => {
     const userId = await getAuthUserId(ctx);
     if (!userId) return [];
 
-    const [lists, allListItems, library, currently, wishlist, dnf] = await Promise.all([
-      ctx.db.query("lists").withIndex("by_user", (q) => q.eq("userId", userId)).collect(),
-      ctx.db.query("listItems").withIndex("by_user", (q) => q.eq("userId", userId)).collect(),
-      ctx.db.query("mediaEntries").withIndex("by_user", (q) => q.eq("userId", userId)).collect(),
-      ctx.db.query("currentlyItems").withIndex("by_user", (q) => q.eq("userId", userId)).collect(),
-      ctx.db.query("wishlistItems").withIndex("by_user", (q) => q.eq("userId", userId)).collect(),
-      ctx.db.query("dnfItems").withIndex("by_user", (q) => q.eq("userId", userId)).collect(),
-    ]);
+    const { sortedLists, itemsByList } = await loadListsAndMemberships(ctx, userId);
 
-    const itemMap = new Map<
-      string,
-      {
-        status: "library" | "currently" | "wishlist" | "dnf";
-        title: string;
-        type: "movie" | "book" | "tvshow" | "videogame" | "boardgame";
-        creator?: string;
-        posterUrl?: string;
-        activityDate: number;
-        headRating?: number;
-        heartRating?: number;
-        rating?: number;
-        ratingSystem?: ActiveRatingSystem;
+    // Resolve each referenced journal item once via targeted id reads.
+    const uniqueRefs = new Map<string, ListStatus>();
+    for (const rows of itemsByList.values()) {
+      for (const listItem of rows) {
+        if (!uniqueRefs.has(listItem.itemId)) {
+          uniqueRefs.set(listItem.itemId, listItem.itemStatus);
+        }
       }
-    >();
-
-    for (const e of library) {
-      const normalized = normalizeStoredRating(e.rating, e.ratingSystem);
-      itemMap.set(e._id, {
-        status: "library",
-        title: e.title,
-        type: e.type,
-        creator: e.creator,
-        posterUrl: e.posterUrl,
-        activityDate: e.dateWatched,
-        headRating: e.headRating,
-        heartRating: e.heartRating,
-        rating: normalized.rating,
-        ratingSystem: normalized.ratingSystem,
-      });
     }
-    for (const c of currently) {
-      itemMap.set(c._id, {
-        status: "currently",
-        title: c.title,
-        type: c.type,
-        creator: c.creator,
-        posterUrl: c.posterUrl,
-        activityDate: c.dateStarted,
-      });
-    }
-    for (const w of wishlist) {
-      itemMap.set(w._id, {
-        status: "wishlist",
-        title: w.title,
-        type: w.type,
-        creator: w.creator,
-        posterUrl: w.posterUrl,
-        activityDate: w.dateAdded,
-      });
-    }
-    for (const d of dnf) {
-      itemMap.set(d._id, {
-        status: "dnf",
-        title: d.title,
-        type: d.type,
-        creator: d.creator,
-        posterUrl: d.posterUrl,
-        activityDate: d.dateDropped,
-      });
-    }
+    const resolvedEntries = await Promise.all(
+      [...uniqueRefs].map(async ([itemId, status]) => {
+        const resolved = await resolveOwnedListItem(ctx, userId, status, itemId);
+        return [itemId, resolved] as const;
+      })
+    );
+    const itemMap = new Map(resolvedEntries);
 
-    const itemsByList = new Map<string, typeof allListItems>();
-    for (const li of allListItems) {
-      const arr = itemsByList.get(li.listId) ?? [];
-      arr.push(li);
-      itemsByList.set(li.listId, arr);
-    }
+    return sortedLists.map((list) => {
+      const rawItems = itemsByList.get(list._id) ?? [];
+      const items = rawItems
+        .map((li) => {
+          const resolved = itemMap.get(li.itemId);
+          if (!resolved) return null;
+          return {
+            listItemId: li._id,
+            listId: li.listId,
+            itemId: li.itemId,
+            itemStatus: resolved.status,
+            position: li.position,
+            note: li.note,
+            addedAt: li.addedAt,
+            title: resolved.title,
+            type: resolved.type,
+            creator: resolved.creator,
+            posterUrl: resolved.posterUrl,
+            activityDate: resolved.activityDate,
+            headRating: resolved.headRating,
+            heartRating: resolved.heartRating,
+            rating: resolved.rating,
+            ratingSystem: resolved.ratingSystem,
+          };
+        })
+        .filter((x): x is NonNullable<typeof x> => x !== null);
 
-    return lists
-      .slice()
-      .sort((a, b) => b.updatedAt - a.updatedAt)
-      .map((list) => {
-        const rawItems = (itemsByList.get(list._id) ?? [])
-          .slice()
-          .sort((a, b) => a.position - b.position || a.addedAt - b.addedAt);
+      return {
+        _id: list._id,
+        name: list.name,
+        description: list.description,
+        isRanked: list.isRanked,
+        visibility: list.visibility ?? "private",
+        createdAt: list.createdAt,
+        updatedAt: list.updatedAt,
+        items,
+      };
+    });
+  },
+});
 
-        const items = rawItems
-          .map((li) => {
-            const resolved = itemMap.get(li.itemId);
-            if (!resolved) return null;
-            return {
-              listItemId: li._id,
-              listId: li.listId,
-              itemId: li.itemId,
-              itemStatus: resolved.status,
-              position: li.position,
-              note: li.note,
-              addedAt: li.addedAt,
-              title: resolved.title,
-              type: resolved.type,
-              creator: resolved.creator,
-              posterUrl: resolved.posterUrl,
-              activityDate: resolved.activityDate,
-              headRating: resolved.headRating,
-              heartRating: resolved.heartRating,
-              rating: resolved.rating,
-              ratingSystem: resolved.ratingSystem,
-            };
-          })
-          .filter((x): x is NonNullable<typeof x> => x !== null);
+/**
+ * Lightweight list/membership structure for clients that already have their
+ * workspace loaded (used to hydrate list items locally without re-reading the
+ * journal in this query). Exposes no journal fields beyond membership metadata.
+ */
+export const getListsStructure = query({
+  args: {},
+  handler: async (ctx) => {
+    const userId = await getAuthUserId(ctx);
+    if (!userId) return [];
 
-        return {
-          _id: list._id,
-          name: list.name,
-          description: list.description,
-          isRanked: list.isRanked,
-          visibility: list.visibility ?? "private",
-          createdAt: list.createdAt,
-          updatedAt: list.updatedAt,
-          items,
-        };
-      });
+    const { sortedLists, itemsByList } = await loadListsAndMemberships(ctx, userId);
+
+    return sortedLists.map((list) => ({
+      _id: list._id,
+      name: list.name,
+      description: list.description,
+      isRanked: list.isRanked,
+      visibility: list.visibility ?? "private",
+      createdAt: list.createdAt,
+      updatedAt: list.updatedAt,
+      items: (itemsByList.get(list._id) ?? []).map((li) => ({
+        listItemId: li._id,
+        listId: li.listId,
+        itemId: li.itemId,
+        itemStatus: li.itemStatus,
+        position: li.position,
+        note: li.note,
+        addedAt: li.addedAt,
+      })),
+    }));
   },
 });
 

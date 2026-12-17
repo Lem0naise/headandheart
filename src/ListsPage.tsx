@@ -4,6 +4,7 @@ import { navigateClientPath } from "./urlState";
 import { ConvexError } from "convex/values";
 import { api } from "../convex/_generated/api";
 import type { Id } from "../convex/_generated/dataModel";
+import { hydrateListsFromWorkspace } from "./listHydration";
 import {
   getNormalizedScore,
   type AppMode,
@@ -290,7 +291,11 @@ export default function ListsPage({
   workspace,
   initialListId,
 }: ListsPageProps) {
-  const liveLists = useQuery(api.lists.getLists, {});
+  const hasWorkspace = Boolean(workspace);
+  // Reuse the live workspace for item fields whenever it is loaded; only fall
+  // back to full server hydration when the workspace is unavailable.
+  const liveLists = useQuery(api.lists.getLists, hasWorkspace ? "skip" : {});
+  const liveStructure = useQuery(api.lists.getListsStructure, hasWorkspace ? {} : "skip");
   const createList = useMutation(api.lists.createList);
   const updateList = useMutation(api.lists.updateList);
   const deleteList = useMutation(api.lists.deleteList);
@@ -299,10 +304,13 @@ export default function ListsPage({
   const updateListItemNote = useMutation(api.lists.updateListItemNote);
   const addItemToList = useMutation(api.lists.addItemToList);
 
-  const lists: HydratedList[] = useMemo(
-    () => (liveLists ?? []) as HydratedList[],
-    [liveLists]
-  );
+  const lists: HydratedList[] = useMemo(() => {
+    if (hasWorkspace) {
+      return liveStructure ? hydrateListsFromWorkspace(liveStructure, workspace) : [];
+    }
+    return (liveLists ?? []) as HydratedList[];
+  }, [hasWorkspace, liveStructure, liveLists, workspace]);
+  const listsLoading = hasWorkspace ? liveStructure === undefined : liveLists === undefined;
 
   const [selectedListId, setSelectedListId] = useState<Id<"lists"> | null>(
     () => (initialListId ? (initialListId as Id<"lists">) : null)
@@ -1277,7 +1285,7 @@ export default function ListsPage({
         <span aria-hidden="true">→</span>
       </a>
 
-      {liveLists === undefined ? (
+      {listsLoading ? (
         <section className="page-sheet">
           <p className="margin-note">Loading lists…</p>
         </section>

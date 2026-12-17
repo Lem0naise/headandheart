@@ -895,3 +895,149 @@ void test("yearly goals appear on visible profiles, respect showGoals, and stay 
   assert.equal(hidden?.canViewFull, false);
   assert.equal(hidden?.settings.yearlyGoals, undefined);
 });
+
+void test("friend activity preserves privacy, ordering, and completeness across larger friend groups", async () => {
+  const { t, ids, viewer } = await setup();
+  await t.run(async (ctx) => {
+    // Accepted private-profile friend: only an explicitly public list is visible.
+    const privateAccepted = await ctx.db.insert("users", {});
+    await ctx.db.insert("userSettings", {
+      userId: privateAccepted,
+      username: "privateaccepted",
+      displayName: "Private Accepted",
+      ratingSystem: "head_heart",
+      profilePrivacy: "private",
+      shareWishlist: true,
+    });
+    await ctx.db.insert("friendships", {
+      requesterId: privateAccepted,
+      addresseeId: ids.viewer,
+      status: "accepted",
+      createdAt: 1,
+    });
+    await ctx.db.insert("mediaEntries", {
+      userId: privateAccepted,
+      title: "Hidden Group Entry",
+      type: "movie",
+      dateWatched: 8_000_001,
+      isFavorite: true,
+      favoritedAt: 8_000_001,
+    });
+    await ctx.db.insert("wishlistItems", {
+      userId: privateAccepted,
+      title: "Hidden Group Wishlist",
+      type: "book",
+      dateAdded: 8_000_002,
+    });
+    await ctx.db.insert("lists", {
+      userId: privateAccepted,
+      name: "Public Only",
+      isRanked: false,
+      visibility: "public",
+      createdAt: 8_000_000,
+      updatedAt: 8_000_000,
+    });
+
+    // Accepted visible friends with bounded activity in every category.
+    for (let i = 0; i < 12; i++) {
+      const friend = await ctx.db.insert("users", {});
+      await ctx.db.insert("userSettings", {
+        userId: friend,
+        username: `group${i}`,
+        displayName: `Group ${i}`,
+        ratingSystem: "head_heart",
+        profilePrivacy: i % 2 === 0 ? "friends" : "public",
+        shareWishlist: i % 3 === 0,
+        profileVisibility: {
+          showTopMovies: i % 2 === 0,
+          showJournalStats: true,
+          showContributionGraph: true,
+          showHeatmapAndScatter: true,
+          showGoals: true,
+        },
+      });
+      await ctx.db.insert("friendships", {
+        requesterId: i % 2 === 0 ? ids.viewer : friend,
+        addresseeId: i % 2 === 0 ? friend : ids.viewer,
+        status: "accepted",
+        createdAt: 1,
+      });
+      await ctx.db.insert("mediaEntries", {
+        userId: friend,
+        title: `Group Entry ${i}`,
+        type: "movie",
+        dateWatched: 2000 + i,
+        isFavorite: true,
+        favoritedAt: 2500 + i,
+      });
+      await ctx.db.insert("wishlistItems", {
+        userId: friend,
+        title: `Group Wishlist ${i}`,
+        type: "book",
+        dateAdded: 3000 + i,
+      });
+      await ctx.db.insert("currentlyItems", {
+        userId: friend,
+        title: `Group Start ${i}`,
+        type: "tvshow",
+        dateStarted: 3500 + i,
+        progress: 10,
+      });
+      await ctx.db.insert("lists", {
+        userId: friend,
+        name: `Group List ${i}`,
+        isRanked: false,
+        visibility: "public",
+        createdAt: 4000 + i,
+        updatedAt: 4000 + i,
+      });
+    }
+
+    // Pending requests must not contribute even with newer activity.
+    for (let i = 0; i < 8; i++) {
+      const pending = await ctx.db.insert("users", {});
+      await ctx.db.insert("userSettings", {
+        userId: pending,
+        username: `pending${i}`,
+        displayName: `Pending ${i}`,
+        ratingSystem: "head_heart",
+        profilePrivacy: "public",
+      });
+      await ctx.db.insert("friendships", {
+        requesterId: pending,
+        addresseeId: ids.viewer,
+        status: "pending",
+        createdAt: 1,
+      });
+      await ctx.db.insert("mediaEntries", {
+        userId: pending,
+        title: `Pending Entry ${i}`,
+        type: "movie",
+        dateWatched: 9_000_000 + i,
+      });
+    }
+  });
+
+  const feed = await viewer.query(api.users.getFriendActivity, {});
+  assert.equal(feed.length, 8);
+  assert.equal(feed[0].kind, "list");
+  assert.equal(feed[0].title, "Public Only");
+  assert.equal(feed[0].date, 8_000_000);
+  assert.equal(feed[0].friend.displayName, "Private Accepted");
+  assert.equal(feed[0].friend.username, "privateaccepted");
+  assert.equal(feed[0].friend.avatarUrl, undefined);
+  assert.equal(feed.some((event) => event.title.startsWith("Pending")), false);
+  assert.equal(feed.some((event) => event.title.startsWith("Hidden Group")), false);
+  assert.equal(feed.some((event) => event.friend.username === "privateaccepted" && event.kind !== "list"), false);
+  assert.equal(feed.some((event) => event.title.startsWith("Group ")), true);
+  assert.equal(new Set(feed.map((event) => event.id)).size, 8);
+  assert.deepEqual(feed, await viewer.query(api.users.getFriendActivity, {}));
+
+  await t.run(async (ctx) => {
+    const rows = await ctx.db.query("friendships").collect();
+    for (const row of rows) {
+      if (row.status === "accepted") await ctx.db.delete("friendships", row._id);
+    }
+  });
+  assert.deepEqual(await viewer.query(api.users.getFriendActivity, {}), []);
+});
