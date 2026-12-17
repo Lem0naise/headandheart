@@ -4375,7 +4375,7 @@ function MediaDetailModal({
           </section>
         ) : (<>
         <div className="modal-header">
-          <div className="flex items-center gap-2 min-w-0 flex-wrap">
+          <div className="flex items-center gap-1.5 min-w-0 flex-wrap">
             {!entry && (
               <span className={`status-tag status-tag-${item.status}`}>
                 {statusLabel(item.status)}
@@ -4407,8 +4407,13 @@ function MediaDetailModal({
                 <span>Favourite</span>
               </button>
             )}
+            {item.catalogId && (
+              <a className="header-utility-link" href={mediaPageUrl(item.catalogId)}>
+                Title page →
+              </a>
+            )}
           </div>
-          <button type="button" className="icon-close-btn" onClick={requestClose} aria-label="Close">
+          <button type="button" className="icon-close-btn shrink-0 self-start" onClick={requestClose} aria-label="Close">
             {Icons.close}
           </button>
         </div>
@@ -4452,18 +4457,42 @@ function MediaDetailModal({
                   {formatShortDate(item.activityDate)} ({formatRelativeDate(item.activityDate)})
                 </span>
               </div>
-              {entry && (
-                <div className="detail-entry-rating">
-                  <RatingBadge entry={entry} size={44} />
-                  {!readOnly && (friendRatingsError ? <span role="status">Friend ratings are unavailable right now.</span> : friendsWhoRated === undefined ? <span role="status">Loading friend ratings…</span> : friendsWhoRated.length > 0 ? (
-                    <button ref={friendRatingsTriggerRef} type="button" className="friend-ratings-link" onClick={() => setShowFriendRatings(true)}>
-                      {friendsWhoRated.length} {friendsWhoRated.length === 1 ? "friend has" : "friends have"} rated this →
-                    </button>
-                  ) : <span>No friends have rated this</span>)}
+            </div>
+          </div>
+
+          {entry && (!readOnly || normalizedScore !== null || isHeadHeartEntry(entry) || loadingGlobal || globalRating?.rating != null) && (
+            <div className="detail-scorecard">
+              <div className="detail-scorecard-main">
+                <RatingBadge entry={entry} size={44} />
+                {!readOnly && (friendRatingsError ? <span role="status">Friend ratings are unavailable right now.</span> : friendsWhoRated === undefined ? <span role="status">Loading friend ratings…</span> : friendsWhoRated.length > 0 ? (
+                  <button ref={friendRatingsTriggerRef} type="button" className="friend-ratings-link" onClick={() => setShowFriendRatings(true)}>
+                    {friendsWhoRated.length} {friendsWhoRated.length === 1 ? "friend has" : "friends have"} rated this →
+                  </button>
+                ) : <span>No friends have rated this</span>)}
+              </div>
+              {normalizedScore !== null && (loadingGlobal || globalRating?.rating != null) && (
+                <div className="detail-world-row">
+                  {globalRating?.rating != null ? (
+                    <>
+                      <span className="opacity-65">{globalRating.source}:</span>
+                      <strong>{globalRating.rating}/5</strong>
+                      {globalRating.votes != null && (
+                        <span className="opacity-45 text-xs">
+                          ({globalRating.votes.toLocaleString()})
+                        </span>
+                      )}
+                      <span className="ml-auto opacity-75">
+                        {normalizedScore - globalRating.rating > 0 ? "+" : ""}
+                        {(normalizedScore - globalRating.rating).toFixed(1)} vs world
+                      </span>
+                    </>
+                  ) : loadingGlobal ? (
+                    <span className="text-xs opacity-55">Checking global rating…</span>
+                  ) : null}
                 </div>
               )}
             </div>
-          </div>
+          )}
 
           {(currently || (dnf && hasProgress && (dnf.progress ?? 0) > 0)) && (
             <div className="entry-progress mt-3">
@@ -4490,7 +4519,7 @@ function MediaDetailModal({
           {item.notes ? (
             <p className={`detail-note type-${item.type}`}>{item.notes}</p>
           ) : (
-            !dnf?.reason && <p className="text-sm opacity-50 mt-3 mb-0">No notes yet.</p>
+            !dnf?.reason && <p className="text-xs opacity-45 mt-3 mb-0">No notes yet.</p>
           )}
 
           {item.tags && item.tags.length > 0 && (
@@ -4561,184 +4590,180 @@ function MediaDetailModal({
             </div>
           )}
 
-          {item.catalogId && (
-            <a className="catalog-link" href={mediaPageUrl(item.catalogId)}>View title page →</a>
-          )}
-          {normalizedScore !== null && (loadingGlobal || globalRating?.rating != null) && (
-            <div className="entry-expanded-meta">
-              {globalRating?.rating != null ? (
-                <a className="world-compare" href={item.catalogId ? mediaPageUrl(item.catalogId) : undefined}>
-                  <span className="opacity-65">{globalRating.source}:</span>
-                  <strong>{globalRating.rating}/5</strong>
-                  {globalRating.votes != null && (
-                    <span className="opacity-45 text-xs">
-                      ({globalRating.votes.toLocaleString()})
-                    </span>
-                  )}
-                  <span className="ml-auto opacity-75">
-                    {normalizedScore - globalRating.rating > 0 ? "+" : ""}
-                    {(normalizedScore - globalRating.rating).toFixed(1)} vs world
-                  </span>
-                </a>
-              ) : loadingGlobal ? (
-                <div className="text-xs opacity-50">Checking global rating…</div>
-              ) : null}
-            </div>
-          )}
         </div>
 
-        <div className="detail-footer">
-          {!readOnly && (
-            <div className="flex items-center justify-between gap-2 flex-wrap">
-              <button
-                type="button"
-                className="btn btn-ghost btn-sm"
-                aria-expanded={listsExpanded}
-                onClick={() => setListsExpanded((o) => !o)}
-              >
-                {Icons.list}
-                <span>
-                  {memberSet.size > 0 ? `In ${memberSet.size} list${memberSet.size === 1 ? "" : "s"}` : "Add to list"}
-                </span>
-              </button>
-              {confirmDelete ? (
-                <div className="flex items-center gap-2 flex-wrap">
-                  <span className="text-sm opacity-75">Delete?</span>
-                  <button
-                    type="button"
-                    className="btn btn-danger btn-sm"
-                    onClick={() => void handleDelete()}
-                    disabled={busy}
-                  >
-                    {busy ? "…" : "Confirm"}
-                  </button>
-                  <button
-                    type="button"
-                    className="btn btn-ghost btn-sm"
-                    onClick={() => setConfirmDelete(false)}
-                  >
-                    Cancel
-                  </button>
-                </div>
-              ) : (
-                <button
-                  type="button"
-                  className="btn btn-ghost btn-sm detail-delete"
-                  onClick={() => setConfirmDelete(true)}
-                  aria-label={`Delete ${item.title}`}
-                >
-                  {Icons.trash}
-                  <span>Delete</span>
-                </button>
-              )}
-              {listsExpanded && (
-                <div className="list-picker-box w-full">
-                  {listMembership && listMembership.lists.length > 0 ? (
-                    <div className="flex flex-col gap-1.5 mb-2">
-                      {listMembership.lists.map((l) => {
-                        const checked = memberSet.has(l._id);
-                        return (
-                          <label key={l._id} className="flex items-center justify-between gap-2 text-sm cursor-pointer">
-                            <span className="truncate">
-                              {l.name}
-                              {l.isRanked && <span className="text-xs opacity-55 ml-1.5">Ranked</span>}
-                            </span>
-                            <span className="ml-auto text-xs capitalize">{l.visibility}</span>
-                            <input
-                              type="checkbox"
-                              checked={checked}
-                              onChange={() => void handleToggleList(l._id, checked)}
-                            />
-                          </label>
-                        );
-                      })}
-                    </div>
-                  ) : (
-                    <p className="text-xs opacity-65 mb-2">{listError ? "Lists are unavailable right now." : "No lists yet — create your first one below."}</p>
-                  )}
+        {!readOnly && (
+          <div className="detail-footer">
+            {listsExpanded && (
+              <div className="list-picker-box w-full">
+                {listMembership && listMembership.lists.length > 0 ? (
+                  <div className="flex flex-col gap-1.5 mb-2">
+                    {listMembership.lists.map((l) => {
+                      const checked = memberSet.has(l._id);
+                      return (
+                        <label key={l._id} className="flex items-center justify-between gap-2 text-sm cursor-pointer">
+                          <span className="truncate">
+                            {l.name}
+                            {l.isRanked && <span className="text-xs opacity-55 ml-1.5">Ranked</span>}
+                          </span>
+                          <span className="ml-auto text-xs capitalize">{l.visibility}</span>
+                          <input
+                            type="checkbox"
+                            checked={checked}
+                            onChange={() => void handleToggleList(l._id, checked)}
+                          />
+                        </label>
+                      );
+                    })}
+                  </div>
+                ) : (
+                  <p className="text-xs opacity-65 mb-2">{listError ? "Lists are unavailable right now." : "No lists yet — create your first one below."}</p>
+                )}
 
-                  <form onSubmit={(e) => void handleQuickCreateList(e)} className="flex gap-1.5">
-                    <input
-                      type="text"
-                      className="input text-xs min-w-0 flex-1 !py-1.5"
-                      placeholder="New private list…"
-                      value={quickListName}
-                      onChange={(e) => setQuickListName(e.target.value)}
-                    />
-                    <button
-                      type="submit"
-                      className="btn btn-primary btn-sm"
-                      disabled={!quickListName.trim()}
-                    >
-                      + Add
-                    </button>
-                  </form>
-                </div>
-              )}
-            </div>
-          )}
+                <form onSubmit={(e) => void handleQuickCreateList(e)} className="flex gap-1.5">
+                  <input
+                    type="text"
+                    className="input text-xs min-w-0 flex-1 !py-1.5"
+                    placeholder="New private list…"
+                    value={quickListName}
+                    onChange={(e) => setQuickListName(e.target.value)}
+                  />
+                  <button
+                    type="submit"
+                    className="btn btn-primary btn-sm"
+                    disabled={!quickListName.trim()}
+                  >
+                    + Add
+                  </button>
+                </form>
+              </div>
+            )}
 
-          <div className="flex items-center justify-end gap-2 flex-wrap">
-            {!readOnly && wishlist && (
-              <button
-                type="button"
-                className="btn btn-accent btn-sm"
-                onClick={() => void handleStart()}
-                disabled={busy}
-              >
-                {Icons.play}
-                <span>Start</span>
-              </button>
-            )}
-            {!readOnly && currently && onDrop && (
-              <button type="button" className="btn btn-ghost btn-sm" onClick={onDrop}>
-                Drop (DNF)
-              </button>
-            )}
-            {!readOnly && currently && onComplete && (
-              <button type="button" className="btn btn-accent btn-sm" onClick={onComplete}>
-                {Icons.check}
-                <span>Finish</span>
-              </button>
-            )}
-            {!readOnly && dnf && (
-              <>
+            <div className="detail-footer-row">
+              <div className="detail-footer-left">
                 <button
                   type="button"
                   className="btn btn-ghost btn-sm"
-                  onClick={() => void handleDnfToWishlist()}
-                  disabled={busy}
+                  aria-expanded={listsExpanded}
+                  onClick={() => setListsExpanded((o) => !o)}
                 >
-                  To Wishlist
+                  {Icons.list}
+                  <span>
+                    {memberSet.size > 0 ? `In ${memberSet.size} list${memberSet.size === 1 ? "" : "s"}` : "Add to list"}
+                  </span>
                 </button>
-                <button
-                  type="button"
-                  className="btn btn-accent btn-sm"
-                  onClick={() => void handleResumeDnf()}
-                  disabled={busy}
-                >
-                  {Icons.play}
-                  <span>Pick back up</span>
-                </button>
-              </>
-            )}
-            {!readOnly && entry && onReexperience && (
-              <button type="button" className="btn btn-ghost btn-sm" onClick={onReexperience}>
-                {Icons.repeat}
-                <span>{reexperienceVerb(entry.type)}</span>
-              </button>
-            )}
-            {!readOnly && (
-              <button type="button" className="btn btn-ghost btn-sm" onClick={onEdit}>
-                {Icons.edit}
-                <span>Edit</span>
-              </button>
-            )}
-            <button type="button" className="btn btn-primary btn-sm" onClick={requestClose}>
-              Close
-            </button>
+                {confirmDelete ? (
+                  <div className="flex items-center gap-2 flex-wrap">
+                    <span className="text-sm opacity-75">Delete?</span>
+                    <button
+                      type="button"
+                      className="btn btn-danger btn-sm"
+                      onClick={() => void handleDelete()}
+                      disabled={busy}
+                    >
+                      {busy ? "…" : "Confirm"}
+                    </button>
+                    <button
+                      type="button"
+                      className="btn btn-ghost btn-sm"
+                      onClick={() => setConfirmDelete(false)}
+                    >
+                      Cancel
+                    </button>
+                  </div>
+                ) : (
+                  <button
+                    type="button"
+                    className="btn btn-ghost btn-sm detail-delete"
+                    onClick={() => setConfirmDelete(true)}
+                    aria-label={`Delete ${item.title}`}
+                  >
+                    {Icons.trash}
+                    <span>Delete</span>
+                  </button>
+                )}
+              </div>
+
+              <div className="detail-footer-right">
+                {entry && (
+                  <>
+                    {onReexperience && (
+                      <button type="button" className="btn btn-ghost btn-sm" onClick={onReexperience}>
+                        {Icons.repeat}
+                        <span>{reexperienceVerb(entry.type)}</span>
+                      </button>
+                    )}
+                    <button type="button" className="btn btn-primary btn-sm" onClick={onEdit}>
+                      {Icons.edit}
+                      <span>Edit</span>
+                    </button>
+                  </>
+                )}
+                {currently && (
+                  <>
+                    {onDrop && (
+                      <button type="button" className="btn btn-ghost btn-sm" onClick={onDrop}>
+                        Drop
+                      </button>
+                    )}
+                    <button type="button" className="btn btn-ghost btn-sm" onClick={onEdit}>
+                      {Icons.edit}
+                      <span>Edit</span>
+                    </button>
+                    {onComplete && (
+                      <button type="button" className="btn btn-accent btn-sm" onClick={onComplete}>
+                        {Icons.check}
+                        <span>Finish</span>
+                      </button>
+                    )}
+                  </>
+                )}
+                {wishlist && (
+                  <>
+                    <button type="button" className="btn btn-ghost btn-sm" onClick={onEdit}>
+                      {Icons.edit}
+                      <span>Edit</span>
+                    </button>
+                    <button
+                      type="button"
+                      className="btn btn-accent btn-sm"
+                      onClick={() => void handleStart()}
+                      disabled={busy}
+                    >
+                      {Icons.play}
+                      <span>Start</span>
+                    </button>
+                  </>
+                )}
+                {dnf && (
+                  <>
+                    <button
+                      type="button"
+                      className="btn btn-ghost btn-sm"
+                      onClick={() => void handleDnfToWishlist()}
+                      disabled={busy}
+                    >
+                      Wishlist
+                    </button>
+                    <button type="button" className="btn btn-ghost btn-sm" onClick={onEdit}>
+                      {Icons.edit}
+                      <span>Edit</span>
+                    </button>
+                    <button
+                      type="button"
+                      className="btn btn-accent btn-sm"
+                      onClick={() => void handleResumeDnf()}
+                      disabled={busy}
+                    >
+                      {Icons.play}
+                      <span>Pick back up</span>
+                    </button>
+                  </>
+                )}
+              </div>
+            </div>
           </div>
-        </div>
+        )}
         </>)}
       </div>
     </dialog>

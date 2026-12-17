@@ -973,7 +973,38 @@ dialog.modal-overlay::backdrop { background: transparent; }
   border-top: 1px solid var(--app-rule);
 }
 
-.detail-footer .detail-delete { color: var(--color-negative); }
+.detail-footer-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+}
+
+.detail-footer-left,
+.detail-footer-right {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0.45rem;
+}
+
+.detail-footer-right {
+  margin-left: auto;
+}
+
+.detail-footer .detail-delete {
+  color: var(--color-negative);
+  border-color: transparent;
+  background: transparent;
+  opacity: 0.85;
+}
+
+.detail-footer .detail-delete:hover {
+  opacity: 1;
+  background: color-mix(in srgb, var(--color-negative) 12%, transparent);
+  border-color: color-mix(in srgb, var(--color-negative) 30%, transparent);
+}
 
 @media (max-width: 420px) {
   .modal-content.detail-modal-content { padding: 1rem; }
@@ -1032,16 +1063,52 @@ dialog.modal-overlay::backdrop { background: transparent; }
   color: var(--app-muted);
 }
 
+.detail-scorecard {
+  margin-top: 0.85rem;
+  border-radius: 10px;
+  background: var(--tape);
+  border: 1px solid var(--app-rule);
+  overflow: hidden;
+}
+
+.detail-scorecard-main {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0.55rem 0.75rem;
+  padding: 0.55rem 0.75rem;
+  font-size: 0.88rem;
+  color: var(--app-muted);
+}
+
+.detail-scorecard-main .friend-ratings-link {
+  min-height: 36px;
+  display: inline-flex;
+  align-items: center;
+}
+
+.detail-world-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.45rem;
+  padding: 0.45rem 0.75rem;
+  border-top: 1px solid var(--app-rule);
+  font-size: 0.8rem;
+  color: var(--app-text);
+}
+
 .modal-content.detail-modal-content .icon-close-btn {
-  width: 2.35rem;
-  height: 2.35rem;
+  width: 2.15rem;
+  height: 2.15rem;
   padding: 0;
   flex-shrink: 0;
   margin-inline-start: auto;
+  align-self: flex-start;
   align-items: center;
   justify-content: center;
   border: 1px solid var(--app-border);
-  border-radius: 9px;
+  border-radius: 999px;
   background: transparent;
   color: var(--app-muted);
   transition: background-color 0.12s ease, border-color 0.12s ease, color 0.12s ease;
@@ -1059,15 +1126,19 @@ dialog.modal-overlay::backdrop { background: transparent; }
   outline-offset: 2px;
 }
 
+.detail-modal-content .detail-footer .btn {
+  min-height: 38px;
+}
+
 @media (max-width: 767px) {
   .modal-content.detail-modal-content .icon-close-btn {
     width: 44px;
     height: 44px;
   }
-}
 
-.detail-modal-content .detail-footer .btn {
-  min-height: 44px;
+  .detail-modal-content .detail-footer .btn {
+    min-height: 44px;
+  }
 }
 
 .detail-note {
@@ -3262,6 +3333,27 @@ dialog.modal-overlay::backdrop { background: transparent; }
 .username-status-err {
   color: color-mix(in srgb, var(--color-negative) 84%, var(--app-text));
   font-weight: 600;
+}
+
+/* Top utility bar links in detail modals */
+.header-utility-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.25rem;
+  padding: 0.22rem 0.6rem;
+  border-radius: 999px;
+  border: 1px solid var(--app-border);
+  background: transparent;
+  font-size: 0.8rem;
+  line-height: 1.2;
+  color: var(--color-primary);
+  text-decoration: none;
+  transition: background-color 0.12s ease, border-color 0.12s ease;
+}
+
+.header-utility-link:hover {
+  background: var(--tape);
+  border-color: color-mix(in srgb, var(--color-primary) 50%, var(--app-border));
 }
 
 /* Favourite button on cards and modals */
