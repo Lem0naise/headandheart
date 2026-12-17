@@ -522,3 +522,21 @@ void test("repeated manual saves stay idempotent even with allowSeparate", async
   assert.equal(retry.status, "wishlist");
   assert.equal(retry.id, first.id);
 });
+
+void test("batch list additions are atomic, owner-only and idempotent", async () => {
+  const s = await setup();
+  const {listId, membershipId} = await seedSharedItem(s, {title: "First"});
+  const {entryId} = await seedSharedItem(s, {title: "Second"});
+  const item = {itemStatus: "library" as const, itemId: entryId};
+  const args = {listId, items: [item, item]};
+  assert.equal(await s.owner.query(api.lists.ownsList, {listId}), true);
+  assert.equal(await s.visitor.query(api.lists.ownsList, {listId}), false);
+  await assert.rejects(s.visitor.mutation(api.lists.addItemsToList, args));
+  await assert.rejects(s.owner.mutation(api.lists.addItemsToList, {listId, items: [item, {...item, itemId: "missing"}]}));
+  await assert.rejects(s.owner.mutation(api.lists.addItemsToList, {listId, items: Array(101).fill(item)}));
+  assert.deepEqual(await s.owner.mutation(api.lists.addItemsToList, args), {added: 1, skipped: 1});
+  assert.deepEqual(await s.owner.mutation(api.lists.addItemsToList, args), {added: 0, skipped: 2});
+  for (const orderedListItemIds of [[membershipId], [membershipId, membershipId]]) {
+    await assert.rejects(s.owner.mutation(api.lists.reorderListItems, {listId, orderedListItemIds}));
+  }
+});

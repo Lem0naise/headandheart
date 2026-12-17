@@ -1,4 +1,4 @@
-import { useMemo, useState, type FormEvent } from "react";
+import { useRef, useMemo, useState, type FormEvent } from "react";
 import { useMutation, useQuery } from "convex/react";
 import { navigateClientPath } from "./urlState";
 import { ConvexError } from "convex/values";
@@ -537,21 +537,36 @@ export default function ListsPage({
     ].sort((a, b) => b.date - a.date);
   }, [workspace]);
 
+  const addBatch = useMutation(api.lists.addItemsToList);
+  const pickerButton = useRef<HTMLButtonElement>(null);
+  const [query, setQuery] = useState("");
+  const [kind, setKind] = useState("");
+  const [status, setStatus] = useState("");
+  const [sort, setSort] = useState("recent");
+  const [limit, setLimit] = useState(40);
+  const resetFilters = () => {
+    setQuery(""); setKind(""); setStatus(""); setSort("recent"); setLimit(40);
+  };
+  const closePicker = () => {
+    setAddPickerOpen(false);
+    setSelectedAddKeys(new Set());
+    pickerButton.current?.focus();
+  };
   const handleAddSelectedItems = async (listId: Id<"lists">) => {
-    if (selectedAddKeys.size === 0 || addingItems) return;
+    if (!selectedAddKeys.size || addingItems) return;
     setAddingItems(true);
-    let added = 0;
     try {
-      for (const key of selectedAddKeys) {
-        const [status, id] = key.split(":");
-        const found = journalItems.find((row) => row.status === status && row.item._id === id);
-        if (!found) continue;
-        await addItemToList({ listId, itemStatus: found.status, itemId: found.item._id });
-        added++;
-      }
-      setSelectedAddKeys(new Set());
-      setAddPickerOpen(false);
-      onToast(`Added ${added} item${added === 1 ? "" : "s"} to the list.`);
+      const byKey = new Map(journalItems.map(row => [row.status + ":" + row.item._id, row]));
+      const items = Array.from(selectedAddKeys).flatMap(key => {
+        const row = byKey.get(key);
+        return row ? [{itemStatus: row.status, itemId: row.item._id}] : [];
+      });
+      const { added, skipped } = items.length ? await addBatch({listId, items}) : {added: 0, skipped: 0};
+      const unavailable = selectedAddKeys.size - items.length;
+      closePicker();
+      onToast(`Added ${added} ${added === 1 ? "item" : "items"}.` +
+        (skipped ? ` ${skipped} already in list.` : "") +
+        (unavailable ? ` ${unavailable} no longer available.` : ""));
     } catch (err) {
       onToast(errorMessage(err, "Could not add some items."));
     } finally {
@@ -636,9 +651,10 @@ export default function ListsPage({
               <button
                 type="button"
                 className="btn btn-primary btn-sm"
-                onClick={() => { setAddPickerOpen((open) => !open); setSelectedAddKeys(new Set()); }}
+                ref={pickerButton} aria-expanded={addPickerOpen} disabled={addingItems}
+                onClick={() => { resetFilters(); setAddPickerOpen(!addPickerOpen); setSelectedAddKeys(new Set()); }}
               >
-                {addPickerOpen ? "Close add" : "Add items"}
+                {addPickerOpen ? "Close picker" : "Add items"}
               </button>
               <button
                 type="button"
@@ -813,59 +829,73 @@ export default function ListsPage({
         )}
 
         {addPickerOpen && (
-          <section className="page-sheet">
-            <div className="flex items-center justify-between gap-2 mb-3">
-              <h2 className="text-xl">Add from journal</h2>
-              <span className="text-xs opacity-70">{journalItems.length} entries</span>
-            </div>
+          <section className="page-sheet" aria-label="Add from journal" onKeyDown={event => {
+            if (event.key === "Escape" && !addingItems) { event.stopPropagation(); closePicker(); }
+          }}>
+            <h2 className="text-xl mb-3">Add from journal</h2>
             {(() => {
-              const existing = new Set(selectedList.items.map((i) => i.itemId));
-              const available = journalItems.filter((row) => !existing.has(row.item._id));
-              if (available.length === 0) {
-                return <p className="margin-note">Every journal entry is already in this list.</p>;
-              }
+              const existing = new Set(selectedList.items.map(i => i.itemId));
+              const available = journalItems.filter(row => !existing.has(row.item._id));
+              const needle = query.trim().toLowerCase();
+              const matches = available.filter(row =>
+                (!kind || row.item.type === kind) && (!status || row.status === status) &&
+                [row.item.title, row.item.creator].some(value => value?.toLowerCase().includes(needle)));
+              if (sort === "title") matches.sort((a,b) => a.item.title.localeCompare(b.item.title));
+              const shown = matches.slice(0, limit);
+              const shownKeys = shown.map(row => row.status + ":" + row.item._id);
+              const combined = new Set([...selectedAddKeys, ...shownKeys]);
               return (
-                <>
-                  <div className="friends-list max-h-80 overflow-y-auto">
-                    {available.map((row) => {
-                      const key = `${row.status}:${row.item._id}`;
-                      const checked = selectedAddKeys.has(key);
-                      return (
-                        <label key={key} className="friend-row cursor-pointer">
-                          <span className="friend-row-main">
-                            <span className="min-w-0 flex-1">
-                              <strong className="block truncate">{row.item.title}</strong>
-                              <span className="text-xs opacity-65">
-                                {statusLabel(row.status)} · {mediaShortLabel(row.item.type)}
-                              </span>
-                            </span>
-                          </span>
-                          <input
-                            type="checkbox"
-                            checked={checked}
-                            onChange={(e) =>
-                              setSelectedAddKeys((current) => {
-                                const next = new Set(current);
-                                if (e.target.checked) next.add(key); else next.delete(key);
-                                return next;
-                              })
-                            }
-                          />
-                        </label>
-                      );
-                    })}
+                <fieldset disabled={addingItems} className="min-w-0">
+                  <input autoFocus type="search" className="input" placeholder="Search titles or creators"
+                    aria-label="Search titles or creators" value={query} onChange={e => {setQuery(e.target.value); setLimit(40);}} />
+                  <div className="picker-filters">
+                    <select className="select" aria-label="Media type" value={kind} onChange={e => {setKind(e.target.value); setLimit(40);}}>
+                      <option value="">All media</option>
+                      {MEDIA_TYPE_ORDER.map(type => <option key={type} value={type}>{mediaShortLabel(type)}</option>)}
+                    </select>
+                    <select className="select" aria-label="Journal status" value={status} onChange={e => {setStatus(e.target.value); setLimit(40);}}>
+                      <option value="">All statuses</option>
+                      {(["library","currently","wishlist","dnf"] as const).map(mode => <option key={mode} value={mode}>{statusLabel(mode)}</option>)}
+                    </select>
+                    <select className="select" aria-label="Sort results" value={sort} onChange={e => setSort(e.target.value)}>
+                      <option value="recent">Recent</option><option value="title">A–Z</option>
+                    </select>
                   </div>
-                  <div className="flex justify-end mt-3">
-                    <button
-                      type="button"
-                      className="btn btn-primary btn-sm"
-                      disabled={selectedAddKeys.size === 0 || addingItems}
-                      onClick={() => void handleAddSelectedItems(selectedList._id)}
-                    >
-                      {addingItems ? "Adding…" : `Add selected (${selectedAddKeys.size})`}
+                  <div className="flex justify-between items-center flex-wrap gap-1">
+                    <span role="status">{shown.length} of {matches.length} matches</span>
+                    <button type="button" className="btn btn-ghost btn-sm" disabled={!shown.length || combined.size > 100 || combined.size === selectedAddKeys.size}
+                      onClick={() => setSelectedAddKeys(combined)}>Select shown</button>
+                  </div>
+                  <div className="picker-results" key={JSON.stringify([query,kind,status,sort])}>
+                    {!available.length ? <p>{journalItems.length ? "Everything in your journal is already on this list." : "Your journal is empty."}</p> :
+                      !shown.length && <p>No matches. <button className="btn btn-ghost" type="button" onClick={resetFilters}>Reset filters</button></p>}
+                    {shown.map(({item, status: mode}, index) => {
+                      const key = shownKeys[index];
+                      const checked = selectedAddKeys.has(key);
+                      return <label key={key} className="picker-row">
+                        {item.posterUrl && <img alt="" src={item.posterUrl} loading="lazy" referrerPolicy="no-referrer" />}
+                        <span className="min-w-0 flex-1">
+                          <strong className="block truncate">{item.title}</strong>
+                          <span className="block truncate text-sm opacity-75">{[item.creator, mediaShortLabel(item.type), statusLabel(mode)].filter(Boolean).join(" · ")}</span>
+                        </span>
+                        <input type="checkbox" checked={checked} disabled={!checked && selectedAddKeys.size >= 100}
+                          onChange={e => {
+                            const next = new Set(selectedAddKeys);
+                            if (e.target.checked) next.add(key); else next.delete(key);
+                            setSelectedAddKeys(next);
+                          }} />
+                      </label>;
+                    })}
+                    {shown.length < matches.length && <button type="button" className="btn btn-secondary w-full" onClick={() => setLimit(limit + 40)}>Show more</button>}
+                  </div>
+                  <div className="picker-footer">
+                    <span aria-live="polite">{selectedAddKeys.size}/100 selected</span>
+                    <button className="btn btn-ghost btn-sm" type="button" disabled={!selectedAddKeys.size} onClick={() => setSelectedAddKeys(new Set())}>Clear</button>
+                    <button className="btn btn-primary btn-sm" type="button" disabled={!selectedAddKeys.size} onClick={() => void handleAddSelectedItems(selectedList._id)}>
+                      {addingItems ? "Adding…" : `Add ${selectedAddKeys.size}`}
                     </button>
                   </div>
-                </>
+                </fieldset>
               );
             })()}
           </section>

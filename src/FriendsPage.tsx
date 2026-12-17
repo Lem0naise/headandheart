@@ -480,7 +480,7 @@ export default function FriendsPage({
         ) : (
           <div className="friends-list">
             {friends.map((friend) => (
-              <div className="friend-row" key={friend.userId}>
+              <div className="friend-row accepted-friend" key={friend.userId}>
                 <button
                   type="button"
                   className="friend-row-main"
@@ -498,15 +498,18 @@ export default function FriendsPage({
                   </div>
                 </button>
                 <div className="friend-row-actions">
-                  <button
-                    type="button"
-                    className="btn btn-primary btn-sm"
-                    aria-label={`View profile for ${friend.displayName}`}
-                    onClick={() => openUserProfile(friend)}
-                  >
-                    View Profile
-                  </button>
-                  {removalAction(friend.userId, friend.friendshipId, friend.displayName)}
+                  <button type="button" className="btn btn-ghost friend-more"
+                    aria-label={`Actions for ${friend.displayName}`} popoverTarget={`actions-${friend.userId}`}>•••</button>
+                  <div id={`actions-${friend.userId}`} popover="auto" className="friend-popover"
+                    onToggle={event => {
+                      if (event.currentTarget.matches(":popover-open")) setConfirmRemovalId(null);
+                    }}
+                    onClick={event => {
+                      if (confirmRemovalId === friend.friendshipId && (event.target as Element).closest("button")) event.currentTarget.hidePopover();
+                    }}>
+                    <strong>{friend.displayName}</strong>
+                    {removalAction(friend.userId, friend.friendshipId, friend.displayName)}
+                  </div>
                 </div>
               </div>
             ))}

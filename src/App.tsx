@@ -1659,9 +1659,8 @@ function UserListRoute({
   onOpenLists: () => void;
 }) {
   const { isAuthenticated } = useConvexAuth();
-  const ownLists = useQuery(api.lists.getLists, isAuthenticated ? {} : "skip");
-  const isOwned = Boolean(isAuthenticated && ownLists?.some((list) => String(list._id) === listId));
-  if (isAuthenticated && ownLists === undefined) {
+  const isOwned = useQuery(api.lists.ownsList, isAuthenticated ? { listId } : "skip");
+  if (isAuthenticated && isOwned === undefined) {
     return <p className="collection-content" role="status">Loading list…</p>;
   }
   if (isOwned) {
@@ -4950,11 +4949,11 @@ function MediaDetailModal({
 
           {(entry
             ? !readOnly || normalizedScore !== null || isHeadHeartEntry(entry)
-            : !readOnly && !friendRatingsError && Boolean(friendsWhoRated && friendsWhoRated.length > 0)) && (
+            : !readOnly) && (
             <div className="detail-scorecard">
               <div className="detail-scorecard-main">
                 {entry && <RatingBadge entry={entry} size={44} />}
-                {!readOnly && (entry ? (
+                {!readOnly && (
                   friendRatingsError ? (
                     <span role="status">Friend ratings are unavailable right now.</span>
                   ) : friendsWhoRated === undefined ? (
@@ -4966,11 +4965,7 @@ function MediaDetailModal({
                   ) : (
                     <span>No friends have rated this</span>
                   )
-                ) : friendsWhoRated && friendsWhoRated.length > 0 ? (
-                  <button ref={friendRatingsTriggerRef} type="button" className="friend-ratings-link" onClick={() => setShowFriendRatings(true)}>
-                    {friendsWhoRated.length} {friendsWhoRated.length === 1 ? "friend has" : "friends have"} rated this →
-                  </button>
-                ) : null)}
+                )}
               </div>
             </div>
           )}

@@ -257,21 +257,16 @@ export const deleteList = mutation({
   },
 });
 
-export const addItemToList = mutation({
-  args: {
-    listId: v.id("lists"),
-    itemStatus: itemStatusValidator,
-    itemId: v.string(),
-    note: v.optional(v.string()),
-  },
-  handler: async (ctx, args) => {
+export const ownsList = query({
+  args: { listId: v.string() },
+  handler: async (ctx, { listId }) => {
     const userId = await getAuthUserId(ctx);
-    if (!userId) throw new Error("Not authenticated");
+    const id = ctx.db.normalizeId("lists", listId);
+    return Boolean(userId && id && (await ctx.db.get("lists", id))?.userId === userId);
+  },
+});
 
-    const list = await ctx.db.get("lists", args.listId);
-    if (!list) throw new ConvexError("List not found.");
-    if (list.userId !== userId) throw new Error("Not authorized");
-
+async function verifyListItem(ctx: MutationCtx, userId: Id<"users">, args: { itemStatus: ItemStatus; itemId: string }) {
     // Verify the referenced item actually exists and belongs to this user
     let verifiedItemId: string;
     if (args.itemStatus === "library") {
@@ -300,6 +295,52 @@ export const addItemToList = mutation({
       verifiedItemId = doc._id;
     }
 
+    return verifiedItemId;
+}
+
+export const addItemsToList = mutation({
+  args: {
+    listId: v.id("lists"),
+    items: v.array(v.object({ itemStatus: itemStatusValidator, itemId: v.string() })),
+  },
+  handler: async (ctx, { listId, items }) => {
+    const userId = await getAuthUserId(ctx);
+    if (!userId || (await ctx.db.get("lists", listId))?.userId !== userId) throw new Error("Not authorized");
+    if (!items.length || items.length > 100) throw new ConvexError("Choose between 1 and 100 entries.");
+    const rows = await ctx.db.query("listItems").withIndex("by_list", q => q.eq("listId", listId)).collect();
+    const seen = new Set(rows.map(row => row.itemId));
+    let position = rows.reduce((max, row) => Math.max(max, row.position), -1);
+    const ids = await Promise.all(items.map(item => verifyListItem(ctx, userId, item)));
+    const now = Date.now();
+    let added = 0;
+    for (const [index, itemId] of ids.entries()) {
+      if (seen.has(itemId)) continue;
+      seen.add(itemId);
+      await ctx.db.insert("listItems", { userId, listId, itemId, itemStatus: items[index].itemStatus,
+        position: ++position, addedAt: now });
+      added++;
+    }
+    if (added) await ctx.db.patch("lists", listId, { updatedAt: now });
+    return { added, skipped: items.length - added };
+  },
+});
+
+export const addItemToList = mutation({
+  args: {
+    listId: v.id("lists"),
+    itemStatus: itemStatusValidator,
+    itemId: v.string(),
+    note: v.optional(v.string()),
+  },
+  handler: async (ctx, args) => {
+    const userId = await getAuthUserId(ctx);
+    if (!userId) throw new Error("Not authenticated");
+
+    const list = await ctx.db.get("lists", args.listId);
+    if (!list) throw new ConvexError("List not found.");
+    if (list.userId !== userId) throw new Error("Not authorized");
+
+    const verifiedItemId = await verifyListItem(ctx, userId, args);
     const existing = await ctx.db
       .query("listItems")
       .withIndex("by_list", (q) => q.eq("listId", args.listId))
@@ -364,9 +405,14 @@ export const reorderListItems = mutation({
       .collect();
     const allowed = new Set(rows.map((r) => r._id));
 
+    if (args.orderedListItemIds.length !== rows.length ||
+        new Set(args.orderedListItemIds).size !== rows.length ||
+        args.orderedListItemIds.some(id => !allowed.has(id))) {
+      throw new ConvexError("List contents changed. Check the order and try again.");
+    }
     for (let i = 0; i < args.orderedListItemIds.length; i++) {
       const id = args.orderedListItemIds[i];
-      if (!allowed.has(id)) continue;
+
       await ctx.db.patch("listItems", id, { position: i });
     }
     await ctx.db.patch("lists", args.listId, { updatedAt: Date.now() });
