@@ -1082,7 +1082,7 @@ dialog.modal-overlay::backdrop { background: transparent; }
 }
 
 .detail-scorecard-main .friend-ratings-link {
-  min-height: 36px;
+  min-height: 44px;
   display: inline-flex;
   align-items: center;
 }
@@ -3340,7 +3340,7 @@ dialog.modal-overlay::backdrop { background: transparent; }
   display: inline-flex;
   align-items: center;
   gap: 0.25rem;
-  padding: 0.22rem 0.6rem;
+  padding: 0.24rem 0.55rem;
   border-radius: 999px;
   border: 1px solid var(--app-border);
   background: transparent;
@@ -3361,12 +3361,13 @@ dialog.modal-overlay::backdrop { background: transparent; }
   display: inline-flex;
   align-items: center;
   gap: 0.25rem;
-  padding: 0.2rem 0.45rem;
+  padding: 0.24rem 0.55rem;
   border-radius: 999px;
   border: 1px solid var(--app-border);
   background: transparent;
   color: var(--app-muted);
   font-size: 0.8rem;
+  line-height: 1.2;
   cursor: pointer;
   transition: color 0.12s ease, border-color 0.12s ease, background-color 0.12s ease;
 }

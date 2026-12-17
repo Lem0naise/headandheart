@@ -4477,7 +4477,7 @@ function MediaDetailModal({
                       <span className="opacity-65">{globalRating.source}:</span>
                       <strong>{globalRating.rating}/5</strong>
                       {globalRating.votes != null && (
-                        <span className="opacity-45 text-xs">
+                        <span className="opacity-60 text-xs">
                           ({globalRating.votes.toLocaleString()})
                         </span>
                       )}

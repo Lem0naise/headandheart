@@ -227,12 +227,12 @@ function ProfileEntryModal({
           {entry.notes && (
             <p className={`detail-note type-${entry.type}`}>{entry.notes}</p>
           )}
-          {actions && (
-            <div className="detail-footer">
-              <div className="profile-entry-actions">{actions}</div>
-            </div>
-          )}
         </div>
+        {actions && (
+          <div className="detail-footer">
+            <div className="profile-entry-actions">{actions}</div>
+          </div>
+        )}
       </div>
     </div>
   );
