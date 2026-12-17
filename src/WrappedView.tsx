@@ -291,7 +291,7 @@ export default function WrappedView({
                             Log at least one finished movie, book, show, or game and your pocket-journal Year in Review will appear right here.
                         </p>
                         <button type="button" onClick={onBack} className="btn btn-primary btn-sm">
-                            Return to Journal
+                            ← Back to Profile
                         </button>
                     </div>
                 </section>
@@ -640,15 +640,6 @@ export default function WrappedView({
                                             </span>
                                         )}
                                     </div>
-                                </div>
-
-                                <div className="flex flex-wrap gap-x-5 gap-y-1 text-sm">
-                                    <span className="margin-note">
-                                        Most common: <strong style={{ color: "var(--app-text)" }}>{wrapped.stats.hotZone}</strong>
-                                    </span>
-                                    <span className="margin-note">
-                                        Empty corners: <strong style={{ color: "var(--app-text)" }}>{wrapped.stats.voidZone}</strong>
-                                    </span>
                                 </div>
                             </div>
 
@@ -1228,7 +1219,7 @@ export default function WrappedView({
                     )}
                 </div>
                 <button type="button" onClick={onBack} className="btn btn-primary btn-sm">
-                    ← Return to Stats
+                    ← Back to Profile
                 </button>
             </div>
         </article>
@@ -1283,7 +1274,6 @@ export default function WrappedView({
                             <h2>{stats.personality.icon} {stats.personality.title}</h2>
                             <p>{stats.headHeartInsight}</p>
                         </div>
-                        <p className="margin-note text-center">Most common pairing · {stats.hotZone}</p>
                     </>
                 ) : (
                     <>

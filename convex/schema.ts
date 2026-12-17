@@ -69,6 +69,19 @@ const yearlyGoalValidator = v.object({
     type: v.optional(mediaTypeValidator),
 });
 
+const statsVisibilityValidator = v.object({
+    journalStats: v.boolean(),
+    headHeart: v.boolean(),
+    favourites: v.boolean(),
+    logsOverTime: v.boolean(),
+    goals: v.boolean(),
+    headHeartBars: v.boolean(),
+    starDistribution: v.boolean(),
+    byType: v.boolean(),
+    journey: v.boolean(),
+    vsWorld: v.boolean(),
+});
+
 // The schema is normally optional, but Convex Auth
 // requires indexes defined on `authTables`.
 // The schema provides more precise TypeScript types.
@@ -99,6 +112,7 @@ export default defineSchema({
                 showHeatmapAndScatter: v.boolean(),
             })
         ),
+        statsVisibility: v.optional(statsVisibilityValidator),
         yearlyGoals: v.optional(v.array(yearlyGoalValidator)),
     })
         .index("by_user", ["userId"])

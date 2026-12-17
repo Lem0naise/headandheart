@@ -1,10 +1,13 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { Fragment, useEffect, useMemo, useRef, useState } from "react";
 import { useAction, useMutation, useQuery } from "convex/react";
 import { ConvexError } from "convex/values";
 import { api } from "../convex/_generated/api";
 import { handleTabListKeyDown } from "./filterNav";
+import { useModalDialog } from "./modalA11y";
+import { HeadHeartDial } from "./HeadHeartDial";
 import type { Id } from "../convex/_generated/dataModel";
 import {
+    DEFAULT_STATS_VISIBILITY,
     computeJournalStats,
     computeYearLongestWeekStreak,
     countEntriesByMediaType,
@@ -13,11 +16,14 @@ import {
     getAvailableYears,
     getEntriesForYear,
     getNormalizedScore,
+    isHeadHeartEntry,
     type HeadHeartEntry,
     type MediaEntry,
     type MediaType,
     type MediaTypeFilter,
     type RatingSystem,
+    type StatsSectionId,
+    type StatsVisibility,
     type YearlyGoal,
 } from "./types";
 
@@ -27,8 +33,48 @@ interface StatsProps {
     yearlyGoals?: YearlyGoal[];
     readOnly?: boolean;
     onBack: () => void;
-    onOpenWrapped?: (year: number) => void;
+    statsVisibility?: StatsVisibility;
     onToast?: (msg: string) => void;
+}
+
+const STATS_CONFIG_GROUPS: {
+    label: string;
+    items: { id: StatsSectionId; label: string }[];
+}[] = [
+    {
+        label: "Core",
+        items: [
+            { id: "journalStats", label: "Journal Stats" },
+            { id: "headHeart", label: "Head & Heart" },
+            { id: "favourites", label: "Favourites" },
+            { id: "logsOverTime", label: "Logs over time" },
+        ],
+    },
+    {
+        label: "Advanced",
+        items: [
+            { id: "goals", label: "Yearly Goals" },
+            { id: "headHeartBars", label: "Head & Heart Ratings" },
+            { id: "starDistribution", label: "Rating Distribution" },
+            { id: "byType", label: "By Type" },
+            { id: "journey", label: "Journey & Pace" },
+            { id: "vsWorld", label: "vs World" },
+        ],
+    },
+];
+
+const STATS_SECTION_ORDER: StatsSectionId[] = STATS_CONFIG_GROUPS.flatMap((group) =>
+    group.items.map((item) => item.id)
+);
+
+const STATS_SECTION_LABELS: Record<StatsSectionId, string> = Object.fromEntries(
+    STATS_CONFIG_GROUPS.flatMap((group) =>
+        group.items.map((item) => [item.id, item.label])
+    )
+) as Record<StatsSectionId, string>;
+
+function resolveStatsVisibility(visibility?: StatsVisibility): StatsVisibility {
+    return { ...DEFAULT_STATS_VISIBILITY, ...(visibility ?? {}) };
 }
 
 const GOAL_TYPE_OPTIONS: { value: "" | MediaType; label: string }[] = [
@@ -71,7 +117,7 @@ export default function StatsView({
     yearlyGoals,
     readOnly = false,
     onBack,
-    onOpenWrapped,
+    statsVisibility,
     onToast,
 }: StatsProps) {
     const currentYear = new Date().getFullYear();
@@ -79,6 +125,67 @@ export default function StatsView({
     const [selectedYear, setSelectedYear] = useState<number | null>(null);
     const activeYear =
         selectedYear !== null && availableYears.includes(selectedYear) ? selectedYear : null;
+
+    const [visibility, setVisibility] = useState<StatsVisibility>(() =>
+        resolveStatsVisibility(statsVisibility)
+    );
+    useEffect(() => {
+        setVisibility(resolveStatsVisibility(statsVisibility));
+    }, [statsVisibility]);
+
+    const [configOpen, setConfigOpen] = useState(false);
+    const [isDesktop, setIsDesktop] = useState<boolean>(() => {
+        if (typeof window === "undefined") return true;
+        if (typeof window.matchMedia === "function") {
+            return window.matchMedia("(min-width: 640px)").matches;
+        }
+        return window.innerWidth >= 640;
+    });
+    useEffect(() => {
+        const update = () => {
+            if (typeof window.matchMedia === "function") {
+                setIsDesktop(window.matchMedia("(min-width: 640px)").matches);
+            } else {
+                setIsDesktop(window.innerWidth >= 640);
+            }
+        };
+        const mediaQuery =
+            typeof window.matchMedia === "function"
+                ? window.matchMedia("(min-width: 640px)")
+                : null;
+        update();
+        window.addEventListener("resize", update);
+        mediaQuery?.addEventListener?.("change", update);
+        return () => {
+            window.removeEventListener("resize", update);
+            mediaQuery?.removeEventListener?.("change", update);
+        };
+    }, []);
+
+    const configAnchorRef = useRef<HTMLDivElement | null>(null);
+    useEffect(() => {
+        if (!configOpen) return;
+        const handleKeyDown = (e: KeyboardEvent) => {
+            if (e.key === "Escape") setConfigOpen(false);
+        };
+        const handleOutsideMouseDown = (e: MouseEvent) => {
+            if (!isDesktop) return;
+            if (configAnchorRef.current && !configAnchorRef.current.contains(e.target as Node)) {
+                setConfigOpen(false);
+            }
+        };
+        document.addEventListener("keydown", handleKeyDown);
+        document.addEventListener("mousedown", handleOutsideMouseDown);
+        document.addEventListener("click", handleOutsideMouseDown);
+        return () => {
+            document.removeEventListener("keydown", handleKeyDown);
+            document.removeEventListener("mousedown", handleOutsideMouseDown);
+            document.removeEventListener("click", handleOutsideMouseDown);
+        };
+    }, [configOpen, isDesktop]);
+
+    const [showAdvanced, setShowAdvanced] = useState(false);
+    const isVsWorldVisible = Boolean(visibility.vsWorld || showAdvanced);
 
     const filteredEntries = useMemo(
         () => (activeYear === null ? entries : getEntriesForYear(entries, activeYear)),
@@ -95,9 +202,42 @@ export default function StatsView({
         () => (hhMediaFilter === "all" ? stats : computeJournalStats(filteredHhEntries)),
         [hhMediaFilter, stats, filteredHhEntries]
     );
-    const worldComparison = useWorldComparison(filteredEntries);
+    const worldComparison = useWorldComparison(filteredEntries, isVsWorldVisible);
 
-    const wrappedYear = activeYear ?? availableYears[0];
+    const updateVisibilitySettings = useMutation(api.users.updateUserSettings);
+    const handleToggleVisibility = (id: StatsSectionId, checked: boolean) => {
+        if (readOnly) return;
+        const previous = visibility;
+        const next = { ...visibility, [id]: checked };
+        setVisibility(next);
+        void updateVisibilitySettings({ statsVisibility: next }).catch((err) => {
+            setVisibility(previous);
+            const msg =
+                err instanceof ConvexError
+                    ? String(err.data)
+                    : err instanceof Error
+                    ? err.message
+                    : "Couldn't save stats settings.";
+            onToast?.(msg || "Couldn't save stats settings.");
+        });
+    };
+    const handleResetVisibility = () => {
+        if (readOnly) return;
+        const previous = visibility;
+        const next = { ...DEFAULT_STATS_VISIBILITY };
+        setVisibility(next);
+        void updateVisibilitySettings({ statsVisibility: next }).catch((err) => {
+            setVisibility(previous);
+            const msg =
+                err instanceof ConvexError
+                    ? String(err.data)
+                    : err instanceof Error
+                    ? err.message
+                    : "Couldn't reset stats settings.";
+            onToast?.(msg || "Couldn't reset stats settings.");
+        });
+    };
+
     const goalYear = activeYear ?? new Date().getFullYear();
 
     const goalYearEntries = useMemo(
@@ -197,22 +337,500 @@ export default function StatsView({
         return { starBuckets, starTotal };
     }, [filteredEntries]);
 
-    const showGoalsSection = !readOnly || activeYearGoals.length > 0;
+    const applicableSections: Record<StatsSectionId, boolean> = {
+        journalStats: entries.length > 0,
+        headHeart: stats.hhEntries.length > 0,
+        favourites: stats.favorites.length > 0,
+        logsOverTime: entries.length > 0,
+        goals: !readOnly || activeYearGoals.length > 0,
+        headHeartBars: stats.hhEntries.length > 0,
+        starDistribution: scaleDistributions.starTotal > 0,
+        byType: stats.perType.length > 0,
+        journey: stats.journey.hasAny,
+        vsWorld: stats.ratedCount > 0,
+    };
+    const hiddenApplicable = STATS_SECTION_ORDER.filter(
+        (id) => !visibility[id] && applicableSections[id]
+    );
+    const visibleMainSections = STATS_SECTION_ORDER.filter(
+        (id) => id !== "journalStats" && visibility[id] && applicableSections[id]
+    );
+
+    const summaryGrid = (
+        <div className="stats-grid">
+            <StatCard
+                label="Finished"
+                value={stats.total.toString()}
+                detail={activeYear !== null ? `in ${activeYear}` : "entries"}
+            />
+            <StatCard
+                label="Average"
+                value={stats.ratedCount > 0 ? stats.averageRating.toFixed(1) : "—"}
+                detail={stats.ratedCount > 0 ? `across ${stats.ratedCount} rated` : "no ratings yet"}
+            />
+            <StatCard label="Top type" value={stats.topTypeLabel} detail={`${stats.topTypeCount} logged`} />
+            <StatCard
+                label={activeYear !== null && activeYear !== currentYear ? "Best streak" : "Streak"}
+                value={`${
+                    activeYear !== null && activeYear !== currentYear
+                        ? computeYearLongestWeekStreak(entries, activeYear)
+                        : stats.currentStreak
+                }`}
+                detail="weeks"
+            />
+        </div>
+    );
+
+    const renderGoalSection = () => (
+        <Section title={`${goalYear} Goals`}>
+            <div className="flex flex-col gap-3.5">
+                {activeYearGoals.length === 0 ? (
+                    <p className="margin-note">
+                        Set a calm, zero-guilt pace for {goalYear} — track a media type or your total journal.
+                    </p>
+                ) : (
+                    <div className="flex flex-col gap-3">
+                        {activeYearGoals.map((goal) => {
+                            const current = goal.type
+                                ? goalYearEntries.filter((e) => e.type === goal.type).length
+                                : goalYearEntries.length;
+                            const label = goal.type ? friendlyType(goal.type) : "total titles";
+                            const pct = Math.min(100, Math.round((current / Math.max(1, goal.target)) * 100));
+                            const reached = current >= goal.target;
+                            const accent = mediaAccentColor(goal.type);
+
+                            return (
+                                <div
+                                    key={`${goal.year}-${goal.type ?? "all"}`}
+                                    className="stats-goal-row"
+                                >
+                                    <div className="flex items-center justify-between gap-2 mb-2">
+                                        <div className="flex flex-wrap items-baseline gap-2 min-w-0">
+                                            <span className="text-base font-medium">
+                                                <strong>{current}</strong> / {goal.target} {label} in {goal.year}
+                                            </span>
+                                            {reached ? (
+                                                <span
+                                                    className="text-xs px-2 py-0.5 rounded-full"
+                                                    style={{
+                                                        background: "color-mix(in srgb, var(--color-accent) 20%, transparent)",
+                                                        color: "var(--accent-videogame)",
+                                                    }}
+                                                >
+                                                    ✓ Goal reached
+                                                </span>
+                                            ) : (
+                                                <span className="text-xs opacity-60">{pct}%</span>
+                                            )}
+                                        </div>
+                                        {!readOnly && (
+                                            <button
+                                                type="button"
+                                                onClick={() => void handleDeleteGoal(goal)}
+                                                disabled={savingGoal}
+                                                className="action-btn action-btn-danger text-base leading-none px-2 py-0.5"
+                                                title={`Remove ${label} goal`}
+                                                aria-label={`Remove ${label} goal`}
+                                            >
+                                                ×
+                                            </button>
+                                        )}
+                                    </div>
+                                    <div className="chart-bar-track !h-2">
+                                        <div
+                                            className="chart-bar-fill transition-all duration-300"
+                                            style={{
+                                                width: `${pct}%`,
+                                                background: reached ? "var(--color-accent)" : accent,
+                                            }}
+                                        />
+                                    </div>
+                                </div>
+                            );
+                        })}
+                    </div>
+                )}
+
+                {!readOnly && (
+                    <div className="pt-1">
+                        {!addingGoal ? (
+                            <button
+                                type="button"
+                                onClick={() => {
+                                    setAddingGoal(true);
+                                    setGoalError(null);
+                                }}
+                                className="btn btn-ghost btn-sm"
+                            >
+                                + Add goal
+                            </button>
+                        ) : (
+                            <form
+                                onSubmit={(e) => void handleSaveGoal(e)}
+                                className="flex flex-wrap items-end gap-2.5 rounded-lg p-3"
+                                style={{
+                                    background: "var(--desk)",
+                                    border: "1px solid var(--app-border)",
+                                }}
+                            >
+                                <label className="flex flex-col gap-1 text-xs" style={{ color: "var(--app-muted)" }}>
+                                    <span>Media type</span>
+                                    <select
+                                        className="select"
+                                        value={goalType}
+                                        onChange={(e) => setGoalType(e.target.value as "" | MediaType)}
+                                        disabled={savingGoal}
+                                    >
+                                        {GOAL_TYPE_OPTIONS.map((opt) => (
+                                            <option key={opt.value || "all"} value={opt.value}>
+                                                {opt.label}
+                                            </option>
+                                        ))}
+                                    </select>
+                                </label>
+                                <label className="flex flex-col gap-1 text-xs" style={{ color: "var(--app-muted)" }}>
+                                    <span>Target in {goalYear}</span>
+                                    <input
+                                        type="number"
+                                        min={1}
+                                        max={9999}
+                                        step={1}
+                                        className="input w-28"
+                                        value={goalTarget}
+                                        onChange={(e) => setGoalTarget(e.target.value)}
+                                        disabled={savingGoal}
+                                        required
+                                    />
+                                </label>
+                                <div className="flex items-center gap-2">
+                                    <button
+                                        type="submit"
+                                        className="btn btn-primary btn-sm"
+                                        disabled={savingGoal}
+                                    >
+                                        {savingGoal ? "Saving…" : "Save"}
+                                    </button>
+                                    <button
+                                        type="button"
+                                        className="btn btn-ghost btn-sm"
+                                        disabled={savingGoal}
+                                        onClick={() => {
+                                            setAddingGoal(false);
+                                            setGoalError(null);
+                                        }}
+                                    >
+                                        Cancel
+                                    </button>
+                                </div>
+                                {goalError && (
+                                    <p className="w-full text-xs mt-1" style={{ color: "var(--color-negative)" }}>
+                                        {goalError}
+                                    </p>
+                                )}
+                            </form>
+                        )}
+                    </div>
+                )}
+            </div>
+        </Section>
+    );
+
+    const renderSection = (id: StatsSectionId): React.ReactNode => {
+        switch (id) {
+            case "journalStats":
+                return <Section title="Journal Stats">{summaryGrid}</Section>;
+            case "goals":
+                return renderGoalSection();
+            case "headHeart":
+                return (
+                    <Section title="Head & Heart">
+                        <MediaTypeFilterBar
+                            entries={stats.hhEntries}
+                            value={hhMediaFilter}
+                            onChange={setHhMediaFilter}
+                            ariaLabel="Filter Head & Heart section by media type"
+                        />
+                        {filteredHhEntries.length === 0 ? (
+                            <p className="margin-note py-4">
+                                {activeYear !== null
+                                    ? `No Head & Heart ratings for ${friendlyType(hhMediaFilter)} in ${activeYear}.`
+                                    : `No Head & Heart ratings for ${friendlyType(hhMediaFilter)} yet.`}
+                            </p>
+                        ) : (
+                            <div className="grid grid-cols-1 lg:grid-cols-[minmax(0,1fr)_auto] gap-6 items-center">
+                                <div>
+                                    <h3 className="stats-section-title">{hhSectionStats.personality.title}</h3>
+                                    <div className="mt-4 flex items-center gap-3">
+                                        <span className="text-3xl" aria-hidden="true">{hhSectionStats.personality.icon}</span>
+                                        <div>
+                                            <p className="font-semibold">
+                                                Head {hhSectionStats.averageHead.toFixed(1)} · Heart {hhSectionStats.averageHeart.toFixed(1)}
+                                            </p>
+                                            <p className="margin-note">{hhSectionStats.headHeartInsight}</p>
+                                        </div>
+                                    </div>
+                                </div>
+                                <div className="flex flex-col items-center pl-7 pb-6 pt-1">
+                                    <TasteGalaxy entries={filteredHhEntries} />
+                                </div>
+                            </div>
+                        )}
+                    </Section>
+                );
+            case "headHeartBars":
+                return (
+                    <Section title="Head & Heart Ratings">
+                        <div className="grid grid-cols-1 lg:grid-cols-2 gap-8">
+                            <RatingDistribution title="Head" counts={hhSectionStats.headDistribution} color="var(--color-secondary)" />
+                            <RatingDistribution title="Heart" counts={hhSectionStats.heartDistribution} color="var(--color-primary)" />
+                        </div>
+                    </Section>
+                );
+            case "starDistribution":
+                return (
+                    <Section title="Rating Distribution">
+                        <div className="grid grid-cols-1 gap-8">
+                            <BucketDistribution
+                                title={`5-Star Ratings (${scaleDistributions.starTotal})`}
+                                buckets={scaleDistributions.starBuckets}
+                                color="var(--color-primary)"
+                            />
+                        </div>
+                    </Section>
+                );
+            case "byType":
+                return (
+                    <Section title="By Type">
+                        <div className="grid grid-cols-1 md:grid-cols-2 gap-x-8 gap-y-5">
+                            {stats.perType.slice().sort((a, b) => b.count - a.count).map((media) => (
+                                <div key={media.type}>
+                                    <div className="flex items-baseline justify-between gap-3">
+                                        <h3 className="stats-section-title capitalize">{friendlyType(media.type)}</h3>
+                                        <span className="text-sm opacity-60">{media.count} logged</span>
+                                    </div>
+                                    {media.best && <p className="margin-note">Top: {media.best}</p>}
+                                    {media.hhCount > 0 && (
+                                        <div className="mt-3 grid grid-cols-[4rem_1fr] gap-2.5 text-xs items-center">
+                                            <span>Head {media.avgHead.toFixed(1)}</span>
+                                            <div className="chart-bar-track">
+                                                <div className="chart-bar-fill" style={{ width: `${media.avgHead * 20}%`, background: "var(--color-secondary)" }} />
+                                            </div>
+                                            <span>Heart {media.avgHeart.toFixed(1)}</span>
+                                            <div className="chart-bar-track">
+                                                <div className="chart-bar-fill" style={{ width: `${media.avgHeart * 20}%`, background: "var(--color-primary)" }} />
+                                            </div>
+                                        </div>
+                                    )}
+                                </div>
+                            ))}
+                        </div>
+                    </Section>
+                );
+            case "favourites":
+                return (
+                    <Section title="Favourites">
+                        <div className="favorites-list">
+                            {stats.favorites.map(({ entry, score }, index) => (
+                                <div className="favorite-item" key={entry._id}>
+                                    <span className="favorite-rank">{index + 1}</span>
+                                    {entry.posterUrl && <img src={entry.posterUrl} alt="" className="favorite-poster" />}
+                                    <span className="min-w-0 flex-1">
+                                        <strong className="block truncate">{entry.title}</strong>
+                                        <span className="text-xs opacity-65 capitalize">{friendlyType(entry.type)}</span>
+                                    </span>
+                                    {isHeadHeartEntry(entry) ? (
+                                        <HeadHeartDial
+                                            head={entry.headRating}
+                                            heart={entry.heartRating}
+                                            size={32}
+                                        />
+                                    ) : (
+                                        score !== null && <span className="diary-score">{score.toFixed(1)}</span>
+                                    )}
+                                </div>
+                            ))}
+                        </div>
+                    </Section>
+                );
+            case "journey":
+                return (
+                    <Section title="Journey &amp; Pace">
+                        <div className="stats-grid">
+                            {stats.journey.avgFinishMs !== null && (
+                                <StatCard
+                                    label="Avg to finish"
+                                    value={formatDuration(stats.journey.avgFinishMs)}
+                                    detail={`across ${stats.journey.finishCount} tracked`}
+                                />
+                            )}
+                            {stats.journey.avgWishlistMs !== null && (
+                                <StatCard
+                                    label="Avg wishlist wait"
+                                    value={formatDuration(stats.journey.avgWishlistMs)}
+                                    detail={`across ${stats.journey.wishlistCount} tracked`}
+                                />
+                            )}
+                            {stats.journey.fastestFinish && (
+                                <StatCard
+                                    label="Fastest finish"
+                                    value={formatDuration(stats.journey.fastestFinish.ms)}
+                                    detail={stats.journey.fastestFinish.title}
+                                />
+                            )}
+                            {stats.journey.longestWishlist && (
+                                <StatCard
+                                    label="Longest wishlist → done"
+                                    value={formatDuration(stats.journey.longestWishlist.ms)}
+                                    detail={stats.journey.longestWishlist.title}
+                                />
+                            )}
+                        </div>
+                        {stats.journey.byType.length > 0 && (
+                            <div className="mt-5">
+                                <p className="margin-note mb-2">Mean time to finish by media type</p>
+                                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                                    {stats.journey.byType.map((row) => (
+                                        <div
+                                            key={row.type}
+                                            className="flex items-baseline justify-between gap-2 py-1.5 border-b"
+                                            style={{ borderColor: "var(--app-rule)" }}
+                                        >
+                                            <span className="capitalize text-sm">{friendlyType(row.type)}</span>
+                                            <span className="text-sm opacity-80">
+                                                <strong>{formatDuration(row.avgMs)}</strong>{" "}
+                                                <span className="opacity-60 text-xs">({row.count})</span>
+                                            </span>
+                                        </div>
+                                    ))}
+                                </div>
+                            </div>
+                        )}
+                        {stats.journey.longestInProgress && (
+                            <p className="margin-note mt-4">
+                                Longest in progress: <strong>{stats.journey.longestInProgress.title}</strong> ({formatDuration(stats.journey.longestInProgress.ms)})
+                            </p>
+                        )}
+                    </Section>
+                );
+            case "logsOverTime":
+                return (
+                    <Section title={activeYear !== null ? `Logs over time (${activeYear})` : "Logs over time"}>
+                        <ContributionGraph entries={entries} year={activeYear ?? undefined} />
+                    </Section>
+                );
+            case "vsWorld":
+                return (
+                    <Section title="vs World">
+                        {worldComparison.loading ? (
+                            <p className="margin-note">Loading…</p>
+                        ) : worldComparison.compared === 0 ? (
+                            <p className="margin-note">Comparisons available for rated movies, shows, and books.</p>
+                        ) : (
+                            <>
+                                <h3 className="stats-section-title">{worldComparison.label}</h3>
+                                <p className="text-sm opacity-75">{worldComparison.description}</p>
+                                <p className="margin-note mt-2 text-xs">
+                                    Compared {worldComparison.compared} of {worldComparison.eligibleCount} eligible rated titles
+                                    {worldComparison.eligibleCount > worldComparison.sampleSize
+                                        ? ` (${worldComparison.sampleSize} most recent sample)`
+                                        : ""}. Movies, TV and books with a world rating are eligible; games are excluded.
+                                </p>
+                                <div className="stats-grid mt-4">
+                                    <StatCard label="Compared" value={worldComparison.compared.toString()} detail={`of ${worldComparison.eligibleCount} eligible`} />
+                                    <StatCard label="Avg gap" value={`${worldComparison.averageDifference.toFixed(1)}`} detail="points" />
+                                    <StatCard label="Big gaps" value={`${worldComparison.bigDisagreements}%`} detail="≥1 point" />
+                                </div>
+                                {worldComparison.details.length > 0 && (
+                                    <div className="world-compare-details mt-4">
+                                        {worldComparison.details.slice(0, 8).map((row) => (
+                                            <div key={row.title} className="world-compare-detail-row">
+                                                <span className="min-w-0 truncate">{row.title}</span>
+                                                <span className="text-xs opacity-75">
+                                                    You {row.score.toFixed(1)} · World {row.global.toFixed(1)} ·{" "}
+                                                    <strong>{row.diff > 0 ? "+" : ""}{row.diff.toFixed(1)}</strong>
+                                                </span>
+                                            </div>
+                                        ))}
+                                    </div>
+                                )}
+                            </>
+                        )}
+                    </Section>
+                );
+            default:
+                return null;
+        }
+    };
+
+    const configPanel = (
+        <>
+            <p className="margin-note" style={{ marginTop: 0 }}>
+                Choose which sections appear on your main Stats page. Unchecked sections stay tucked inside Advanced stats.
+            </p>
+            {STATS_CONFIG_GROUPS.map((group) => (
+                <Fragment key={group.label}>
+                    <p className="stats-config-group-label">{group.label}</p>
+                    {group.items.map((item) => (
+                        <label key={item.id} className="stats-config-item">
+                            <input
+                                type="checkbox"
+                                checked={visibility[item.id]}
+                                onChange={(e) => handleToggleVisibility(item.id, e.target.checked)}
+                            />
+                            <span>{item.label}</span>
+                        </label>
+                    ))}
+                </Fragment>
+            ))}
+            <p className="stats-config-note">
+                Only changes your own Stats page. To hide sections from other people, adjust Profile &amp; privacy in Settings.
+            </p>
+            <div className="stats-config-footer">
+                <button
+                    type="button"
+                    className="btn btn-ghost btn-sm"
+                    onClick={handleResetVisibility}
+                >
+                    Reset to defaults
+                </button>
+                <button
+                    type="button"
+                    className="btn btn-primary btn-sm"
+                    onClick={() => setConfigOpen(false)}
+                >
+                    Done
+                </button>
+            </div>
+        </>
+    );
 
     return (
         <div className="flex flex-col gap-5 pb-12">
-            <section className="page-sheet">
+            <section className="page-sheet stats-header-sheet">
                 <div className="flex flex-wrap items-center justify-between gap-3">
                     <h1 className="text-4xl">Journal Stats</h1>
                     <div className="flex flex-wrap items-center gap-2">
-                        {onOpenWrapped && availableYears.length > 0 && wrappedYear !== undefined && (
-                            <button
-                                type="button"
-                                onClick={() => onOpenWrapped(wrappedYear)}
-                                className="btn btn-primary btn-sm"
-                            >
-                                ✨ {wrappedYear} Wrapped
-                            </button>
+                        {!readOnly && (
+                            <div className="stats-config-anchor" ref={configAnchorRef}>
+                                <button
+                                    type="button"
+                                    onClick={() => setConfigOpen((open) => !open)}
+                                    className="btn btn-ghost btn-sm"
+                                    aria-expanded={configOpen}
+                                    aria-haspopup="dialog"
+                                >
+                                    Configure stats
+                                </button>
+                                {configOpen && isDesktop && (
+                                    <div
+                                        className="stats-config-popover"
+                                        role="dialog"
+                                        aria-label="Configure stats"
+                                    >
+                                        {configPanel}
+                                    </div>
+                                )}
+                            </div>
                         )}
                         <button type="button" onClick={onBack} className="btn btn-ghost btn-sm">
                             ← Back
@@ -249,405 +867,74 @@ export default function StatsView({
                     </div>
                 )}
 
-                <div className="stats-grid mt-5">
-                    <StatCard
-                        label="Finished"
-                        value={stats.total.toString()}
-                        detail={activeYear !== null ? `in ${activeYear}` : "entries"}
-                    />
-                    <StatCard
-                        label="Average"
-                        value={stats.ratedCount > 0 ? stats.averageRating.toFixed(1) : "—"}
-                        detail={stats.ratedCount > 0 ? `across ${stats.ratedCount} rated` : "no ratings yet"}
-                    />
-                    <StatCard label="Top type" value={stats.topTypeLabel} detail={`${stats.topTypeCount} logged`} />
-                    <StatCard
-                        label={activeYear !== null && activeYear !== currentYear ? "Best streak" : "Streak"}
-                        value={`${
-                            activeYear !== null && activeYear !== currentYear
-                                ? computeYearLongestWeekStreak(entries, activeYear)
-                                : stats.currentStreak
-                        }`}
-                        detail="weeks"
-                    />
-                </div>
+                {visibility.journalStats && <div className="mt-5">{summaryGrid}</div>}
             </section>
 
-            {showGoalsSection && (
-                <Section title={`${goalYear} Goals`}>
-                    <div className="flex flex-col gap-3.5">
-                        {activeYearGoals.length === 0 ? (
-                            <p className="margin-note">
-                                Set a calm, zero-guilt pace for {goalYear} — track a media type or your total journal.
-                            </p>
-                        ) : (
-                            <div className="flex flex-col gap-3">
-                                {activeYearGoals.map((goal) => {
-                                    const current = goal.type
-                                        ? goalYearEntries.filter((e) => e.type === goal.type).length
-                                        : goalYearEntries.length;
-                                    const label = goal.type ? friendlyType(goal.type) : "total titles";
-                                    const pct = Math.min(100, Math.round((current / Math.max(1, goal.target)) * 100));
-                                    const reached = current >= goal.target;
-                                    const accent = mediaAccentColor(goal.type);
+            {visibleMainSections.map((id) => (
+                <Fragment key={id}>{renderSection(id)}</Fragment>
+            ))}
 
-                                    return (
-                                        <div
-                                            key={`${goal.year}-${goal.type ?? "all"}`}
-                                            className="rounded-lg px-3.5 py-3"
-                                            style={{
-                                                background: "var(--paper-raised)",
-                                                border: "1px solid var(--app-border)",
-                                            }}
-                                        >
-                                            <div className="flex items-center justify-between gap-2 mb-2">
-                                                <div className="flex flex-wrap items-baseline gap-2 min-w-0">
-                                                    <span className="text-base font-medium">
-                                                        <strong>{current}</strong> / {goal.target} {label} in {goal.year}
-                                                    </span>
-                                                    {reached ? (
-                                                        <span
-                                                            className="text-xs px-2 py-0.5 rounded-full"
-                                                            style={{
-                                                                background: "color-mix(in srgb, var(--color-accent) 20%, transparent)",
-                                                                color: "var(--accent-videogame)",
-                                                            }}
-                                                        >
-                                                            ✓ Goal reached
-                                                        </span>
-                                                    ) : (
-                                                        <span className="text-xs opacity-60">{pct}%</span>
-                                                    )}
-                                                </div>
-                                                {!readOnly && (
-                                                    <button
-                                                        type="button"
-                                                        onClick={() => void handleDeleteGoal(goal)}
-                                                        disabled={savingGoal}
-                                                        className="action-btn action-btn-danger text-base leading-none px-2 py-0.5"
-                                                        title={`Remove ${label} goal`}
-                                                        aria-label={`Remove ${label} goal`}
-                                                    >
-                                                        ×
-                                                    </button>
-                                                )}
-                                            </div>
-                                            <div className="chart-bar-track !h-2">
-                                                <div
-                                                    className="chart-bar-fill transition-all duration-300"
-                                                    style={{
-                                                        width: `${pct}%`,
-                                                        background: reached ? "var(--color-accent)" : accent,
-                                                    }}
-                                                />
-                                            </div>
-                                        </div>
-                                    );
-                                })}
-                            </div>
-                        )}
-
-                        {!readOnly && (
-                            <div className="pt-1">
-                                {!addingGoal ? (
-                                    <button
-                                        type="button"
-                                        onClick={() => {
-                                            setAddingGoal(true);
-                                            setGoalError(null);
-                                        }}
-                                        className="btn btn-ghost btn-sm"
-                                    >
-                                        + Add goal
-                                    </button>
-                                ) : (
-                                    <form
-                                        onSubmit={(e) => void handleSaveGoal(e)}
-                                        className="flex flex-wrap items-end gap-2.5 rounded-lg p-3"
-                                        style={{
-                                            background: "var(--desk)",
-                                            border: "1px solid var(--app-border)",
-                                        }}
-                                    >
-                                        <label className="flex flex-col gap-1 text-xs" style={{ color: "var(--app-muted)" }}>
-                                            <span>Media type</span>
-                                            <select
-                                                className="select"
-                                                value={goalType}
-                                                onChange={(e) => setGoalType(e.target.value as "" | MediaType)}
-                                                disabled={savingGoal}
-                                            >
-                                                {GOAL_TYPE_OPTIONS.map((opt) => (
-                                                    <option key={opt.value || "all"} value={opt.value}>
-                                                        {opt.label}
-                                                    </option>
-                                                ))}
-                                            </select>
-                                        </label>
-                                        <label className="flex flex-col gap-1 text-xs" style={{ color: "var(--app-muted)" }}>
-                                            <span>Target in {goalYear}</span>
-                                            <input
-                                                type="number"
-                                                min={1}
-                                                max={9999}
-                                                step={1}
-                                                className="input w-28"
-                                                value={goalTarget}
-                                                onChange={(e) => setGoalTarget(e.target.value)}
-                                                disabled={savingGoal}
-                                                required
-                                            />
-                                        </label>
-                                        <div className="flex items-center gap-2">
-                                            <button
-                                                type="submit"
-                                                className="btn btn-primary btn-sm"
-                                                disabled={savingGoal}
-                                            >
-                                                {savingGoal ? "Saving…" : "Save"}
-                                            </button>
-                                            <button
-                                                type="button"
-                                                className="btn btn-ghost btn-sm"
-                                                disabled={savingGoal}
-                                                onClick={() => {
-                                                    setAddingGoal(false);
-                                                    setGoalError(null);
-                                                }}
-                                            >
-                                                Cancel
-                                            </button>
-                                        </div>
-                                        {goalError && (
-                                            <p className="w-full text-xs mt-1" style={{ color: "var(--color-negative)" }}>
-                                                {goalError}
-                                            </p>
-                                        )}
-                                    </form>
-                                )}
-                            </div>
-                        )}
-                    </div>
-                </Section>
-            )}
-
-            {filteredEntries.length === 0 ? (
+            {filteredEntries.length === 0 && (
                 <div className="empty-state">
                     <p className="empty-line">No stats yet.</p>
                     <p className="empty-sub">Log a finished title first.</p>
                 </div>
-            ) : (
-                <>
-                    {stats.hhEntries.length > 0 && (
-                        <>
-                            <Section title="Head & Heart">
-                                <MediaTypeFilterBar
-                                    entries={stats.hhEntries}
-                                    value={hhMediaFilter}
-                                    onChange={setHhMediaFilter}
-                                    ariaLabel="Filter Head & Heart section by media type"
-                                />
-                                {filteredHhEntries.length === 0 ? (
-                                    <p className="margin-note py-4">
-                                        {activeYear !== null
-                                            ? `No Head & Heart ratings for ${friendlyType(hhMediaFilter)} in ${activeYear}.`
-                                            : `No Head & Heart ratings for ${friendlyType(hhMediaFilter)} yet.`}
-                                    </p>
-                                ) : (
-                                    <>
-                                        <div className="grid grid-cols-1 lg:grid-cols-[minmax(0,1fr)_auto] gap-6 items-center">
-                                            <div>
-                                                <h3 className="stats-section-title">{hhSectionStats.personality.title}</h3>
-                                                <div className="mt-4 flex items-center gap-3">
-                                                    <span className="text-3xl" aria-hidden="true">{hhSectionStats.personality.icon}</span>
-                                                    <div>
-                                                        <p className="font-semibold">
-                                                            Head {hhSectionStats.averageHead.toFixed(1)} · Heart {hhSectionStats.averageHeart.toFixed(1)}
-                                                        </p>
-                                                        <p className="margin-note">{hhSectionStats.headHeartInsight}</p>
-                                                    </div>
-                                                </div>
-                                            </div>
-                                            <TasteGalaxy entries={filteredHhEntries} />
-                                        </div>
-                                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 mt-5 text-sm">
-                                            <p className="margin-note">Most common: {hhSectionStats.hotZone}</p>
-                                            <p className="margin-note">Empty corners: {hhSectionStats.voidZone}</p>
-                                        </div>
-                                    </>
-                                )}
-                            </Section>
-
-                            <Section title="Head & Heart Ratings">
-                                <div className="grid grid-cols-1 lg:grid-cols-2 gap-8">
-                                    <RatingDistribution title="Head" counts={hhSectionStats.headDistribution} color="var(--color-secondary)" />
-                                    <RatingDistribution title="Heart" counts={hhSectionStats.heartDistribution} color="var(--color-primary)" />
-                                </div>
-                            </Section>
-                        </>
-                    )}
-
-                    {scaleDistributions.starTotal > 0 && (
-                        <Section title="Rating Distribution">
-                            <div className="grid grid-cols-1 gap-8">
-                                <BucketDistribution
-                                    title={`5-Star Ratings (${scaleDistributions.starTotal})`}
-                                    buckets={scaleDistributions.starBuckets}
-                                    color="var(--color-primary)"
-                                />
-                            </div>
-                        </Section>
-                    )}
-
-                    <Section title="By Type">
-                        <div className="grid grid-cols-1 md:grid-cols-2 gap-x-8 gap-y-5">
-                            {stats.perType.slice().sort((a, b) => b.count - a.count).map((media) => (
-                                <div key={media.type}>
-                                    <div className="flex items-baseline justify-between gap-3">
-                                        <h3 className="stats-section-title capitalize">{friendlyType(media.type)}</h3>
-                                        <span className="text-sm opacity-60">{media.count} logged</span>
-                                    </div>
-                                    {media.best && <p className="margin-note">Top: {media.best}</p>}
-                                    {media.hhCount > 0 && (
-                                        <div className="mt-3 grid grid-cols-[4rem_1fr] gap-2.5 text-xs items-center">
-                                            <span>Head {media.avgHead.toFixed(1)}</span>
-                                            <div className="chart-bar-track">
-                                                <div className="chart-bar-fill" style={{ width: `${media.avgHead * 20}%`, background: "var(--color-secondary)" }} />
-                                            </div>
-                                            <span>Heart {media.avgHeart.toFixed(1)}</span>
-                                            <div className="chart-bar-track">
-                                                <div className="chart-bar-fill" style={{ width: `${media.avgHeart * 20}%`, background: "var(--color-primary)" }} />
-                                            </div>
-                                        </div>
-                                    )}
-                                </div>
-                            ))}
-                        </div>
-                    </Section>
-
-                    {stats.favorites.length > 0 && (
-                        <Section title="Favorites">
-                            <div className="favorites-list">
-                                {stats.favorites.map(({ entry, score }, index) => (
-                                    <div className="favorite-item" key={entry._id}>
-                                        <span className="favorite-rank">{index + 1}</span>
-                                        {entry.posterUrl && <img src={entry.posterUrl} alt="" className="favorite-poster" />}
-                                        <span className="min-w-0 flex-1">
-                                            <strong className="block truncate">{entry.title}</strong>
-                                            <span className="text-xs opacity-65 capitalize">{friendlyType(entry.type)}</span>
-                                        </span>
-                                        {score !== null && <span className="diary-score">{score.toFixed(1)}</span>}
-                                    </div>
-                                ))}
-                            </div>
-                        </Section>
-                    )}
-
-                    {stats.journey.hasAny && (
-                        <Section title="Journey &amp; Pace">
-                            <div className="stats-grid">
-                                {stats.journey.avgFinishMs !== null && (
-                                    <StatCard
-                                        label="Avg to finish"
-                                        value={formatDuration(stats.journey.avgFinishMs)}
-                                        detail={`across ${stats.journey.finishCount} tracked`}
-                                    />
-                                )}
-                                {stats.journey.avgWishlistMs !== null && (
-                                    <StatCard
-                                        label="Avg wishlist wait"
-                                        value={formatDuration(stats.journey.avgWishlistMs)}
-                                        detail={`across ${stats.journey.wishlistCount} tracked`}
-                                    />
-                                )}
-                                {stats.journey.fastestFinish && (
-                                    <StatCard
-                                        label="Fastest finish"
-                                        value={formatDuration(stats.journey.fastestFinish.ms)}
-                                        detail={stats.journey.fastestFinish.title}
-                                    />
-                                )}
-                                {stats.journey.longestWishlist && (
-                                    <StatCard
-                                        label="Longest wishlist → done"
-                                        value={formatDuration(stats.journey.longestWishlist.ms)}
-                                        detail={stats.journey.longestWishlist.title}
-                                    />
-                                )}
-                            </div>
-                            {stats.journey.byType.length > 0 && (
-                                <div className="mt-5">
-                                    <p className="margin-note mb-2">Mean time to finish by media type</p>
-                                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-                                        {stats.journey.byType.map((row) => (
-                                            <div
-                                                key={row.type}
-                                                className="flex items-baseline justify-between gap-2 py-1.5 border-b"
-                                                style={{ borderColor: "var(--app-rule)" }}
-                                            >
-                                                <span className="capitalize text-sm">{friendlyType(row.type)}</span>
-                                                <span className="text-sm opacity-80">
-                                                    <strong>{formatDuration(row.avgMs)}</strong>{" "}
-                                                    <span className="opacity-60 text-xs">({row.count})</span>
-                                                </span>
-                                            </div>
-                                        ))}
-                                    </div>
-                                </div>
-                            )}
-                            {stats.journey.longestInProgress && (
-                                <p className="margin-note mt-4">
-                                    Longest in progress: <strong>{stats.journey.longestInProgress.title}</strong> ({formatDuration(stats.journey.longestInProgress.ms)})
-                                </p>
-                            )}
-                        </Section>
-                    )}
-
-                    <Section title={activeYear !== null ? `Logs over time (${activeYear})` : "Logs over time"}>
-                        <ContributionGraph entries={entries} year={activeYear ?? undefined} />
-                    </Section>
-
-                    {stats.ratedCount > 0 && (
-                        <Section title="vs World">
-                            {worldComparison.loading ? (
-                                <p className="margin-note">Loading…</p>
-                            ) : worldComparison.compared === 0 ? (
-                                <p className="margin-note">Comparisons available for rated movies, shows, and books.</p>
-                            ) : (
-                                <>
-                                    <h3 className="stats-section-title">{worldComparison.label}</h3>
-                                    <p className="text-sm opacity-75">{worldComparison.description}</p>
-                                    <p className="margin-note mt-2 text-xs">
-                                        Compared {worldComparison.compared} of {worldComparison.eligibleCount} eligible rated titles
-                                        {worldComparison.eligibleCount > worldComparison.sampleSize
-                                            ? ` (${worldComparison.sampleSize} most recent sample)`
-                                            : ""}. Movies, TV and books with a world rating are eligible; games are excluded.
-                                    </p>
-                                    <div className="stats-grid mt-4">
-                                        <StatCard label="Compared" value={worldComparison.compared.toString()} detail={`of ${worldComparison.eligibleCount} eligible`} />
-                                        <StatCard label="Avg gap" value={`${worldComparison.averageDifference.toFixed(1)}`} detail="points" />
-                                        <StatCard label="Big gaps" value={`${worldComparison.bigDisagreements}%`} detail="≥1 point" />
-                                    </div>
-                                    {worldComparison.details.length > 0 && (
-                                        <div className="world-compare-details mt-4">
-                                            {worldComparison.details.slice(0, 8).map((row) => (
-                                                <div key={row.title} className="world-compare-detail-row">
-                                                    <span className="min-w-0 truncate">{row.title}</span>
-                                                    <span className="text-xs opacity-75">
-                                                        You {row.score.toFixed(1)} · World {row.global.toFixed(1)} ·{" "}
-                                                        <strong>{row.diff > 0 ? "+" : ""}{row.diff.toFixed(1)}</strong>
-                                                    </span>
-                                                </div>
-                                            ))}
-                                        </div>
-                                    )}
-                                </>
-                            )}
-                        </Section>
-                    )}
-
-                </>
             )}
+
+            {hiddenApplicable.length > 0 && (
+                <div className="stats-advanced-wrap">
+                    <button
+                        type="button"
+                        className="stats-advanced-toggle"
+                        aria-expanded={showAdvanced}
+                        onClick={() => setShowAdvanced((open) => !open)}
+                    >
+                        {showAdvanced
+                            ? "Hide advanced stats"
+                            : `Advanced stats (${hiddenApplicable.length})`}
+                    </button>
+                    {showAdvanced ? (
+                        hiddenApplicable.map((id) => (
+                            <Fragment key={id}>{renderSection(id)}</Fragment>
+                        ))
+                    ) : (
+                        <p className="stats-advanced-preview">
+                            {hiddenApplicable.map((id) => STATS_SECTION_LABELS[id]).join(" · ")}
+                        </p>
+                    )}
+                </div>
+            )}
+
+            {configOpen && !isDesktop && !readOnly && (
+                <MobileStatsConfigModal onClose={() => setConfigOpen(false)}>
+                    {configPanel}
+                </MobileStatsConfigModal>
+            )}
+        </div>
+    );
+}
+
+function MobileStatsConfigModal({
+    onClose,
+    children,
+}: {
+    onClose: () => void;
+    children: React.ReactNode;
+}) {
+    const dialogRef = useModalDialog(onClose);
+    return (
+        <div className="modal-overlay" onClick={onClose}>
+            <div
+                ref={dialogRef}
+                tabIndex={-1}
+                className="modal-content stats-config-modal"
+                role="dialog"
+                aria-modal="true"
+                aria-label="Configure stats"
+                onClick={(e) => e.stopPropagation()}
+            >
+                {children}
+            </div>
         </div>
     );
 }
@@ -1082,7 +1369,7 @@ export function TasteGalaxy({ entries }: { entries: HeadHeartEntry[] }) {
     });
 
     return (
-        <div className="relative p-2 rounded inline-block" style={{ border: "1px solid var(--app-border)" }}>
+        <div className="relative inline-block">
             <div className="grid grid-cols-6 gap-1 w-[240px] h-[240px]">
                 {grid.map((row, rIndex) =>
                     row.map((count, cIndex) => {
@@ -1129,7 +1416,7 @@ export function TasteGalaxy({ entries }: { entries: HeadHeartEntry[] }) {
 
 type LinkedEntry = MediaEntry & { catalogId: Id<"catalog"> };
 
-function useWorldComparison(entries: MediaEntry[]) {
+function useWorldComparison(entries: MediaEntry[], enabled = true) {
     const getGlobalRating = useAction(api.lookup.getGlobalRating);
 
     const candidates = useMemo(
@@ -1163,7 +1450,7 @@ function useWorldComparison(entries: MediaEntry[]) {
     );
     const linkedRatings = useQuery(
         api.catalog.ratings,
-        linkedIds.length > 0 ? { ids: linkedIds } : "skip"
+        enabled && linkedIds.length > 0 ? { ids: linkedIds } : "skip"
     );
     const globalByCatalogId = useMemo(() => {
         const map = new Map<string, number>();
@@ -1193,6 +1480,7 @@ function useWorldComparison(entries: MediaEntry[]) {
     const unlinkedDetails = legacy?.entries === unlinkedEntries ? legacy.details : [];
 
     useEffect(() => {
+        if (!enabled) return;
         if (unlinkedEntries.length === 0) return;
         let cancelled = false;
         void Promise.all(
@@ -1221,10 +1509,10 @@ function useWorldComparison(entries: MediaEntry[]) {
             }
         });
         return () => { cancelled = true; };
-    }, [unlinkedEntries, getGlobalRating]);
+    }, [enabled, unlinkedEntries, getGlobalRating]);
 
-    const linkedLoading = linkedIds.length > 0 && linkedRatings === undefined;
-    const loading = linkedLoading || unlinkedLoading;
+    const linkedLoading = enabled && linkedIds.length > 0 && linkedRatings === undefined;
+    const loading = enabled && (linkedLoading || unlinkedLoading);
     const details = [...linkedDetails, ...unlinkedDetails];
     const comparisons = details.map((row) => row.diff);
     const eligibleCount = useMemo(

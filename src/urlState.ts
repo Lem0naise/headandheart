@@ -1,6 +1,7 @@
 import type {
   AppMode,
   MediaType,
+  RatingTypeFilter,
   RoutePath,
   SortOption,
   StatusFilter,
@@ -30,6 +31,7 @@ export interface HomeUiState {
   tagFilter: string | null;
   searchQuery: string;
   sortOption: SortOption;
+  ratingTypeFilter: RatingTypeFilter;
   headWeight: number;
   inspectingKey: InspectingKey | null;
   wrappedYear?: number;
@@ -43,6 +45,7 @@ export const DEFAULT_HOME_UI_STATE: HomeUiState = {
   tagFilter: null,
   searchQuery: "",
   sortOption: "dateNewest",
+  ratingTypeFilter: "all",
   headWeight: 50,
   inspectingKey: null,
 };
@@ -57,6 +60,15 @@ const SORT_OPTIONS: readonly SortOption[] = [
   "alphaZA",
   "rating",
   "ratingAscending",
+  "ratingHead",
+  "ratingHeart",
+  "ratingDiff",
+];
+const RATING_TYPE_FILTERS: readonly Exclude<RatingTypeFilter, "all">[] = [
+  "head_heart",
+  "stars_5",
+  "thumbs",
+  "unrated",
 ];
 const ITEM_STATUSES: readonly AppMode[] = ["library", "currently", "wishlist", "dnf"];
 
@@ -129,19 +141,34 @@ export function parseHomeState(search: string): HomeUiState {
 
   const searchQuery = (params.get("q") ?? "").slice(0, MAX_QUERY_LENGTH);
 
+  const ratingTypeRaw = params.get("ratingType");
+  const ratingTypeFilter: RatingTypeFilter =
+    ratingTypeRaw &&
+    RATING_TYPE_FILTERS.includes(ratingTypeRaw as Exclude<RatingTypeFilter, "all">)
+      ? (ratingTypeRaw as Exclude<RatingTypeFilter, "all">)
+      : "all";
+
   const sortRaw = params.get("sort");
-  const sortOption =
+  let sortOption: SortOption =
     sortRaw && SORT_OPTIONS.includes(sortRaw as SortOption)
       ? (sortRaw as SortOption)
       : "dateNewest";
 
   const weightRaw = params.get("weight");
   let headWeight = 50;
+  let legacyWeight: number | null = null;
   if (weightRaw !== null) {
     const parsed = Number.parseInt(weightRaw, 10);
     if (Number.isFinite(parsed) && parsed >= 0 && parsed <= 100) {
       headWeight = parsed;
+      legacyWeight = parsed;
     }
+  }
+  // Legacy ?sort=rating&weight= URLs: map strongly skewed weights to the
+  // dedicated Head/Heart sorts, which now replace weight bias.
+  if (sortRaw === "rating" && legacyWeight !== null) {
+    if (legacyWeight >= 75) sortOption = "ratingHead";
+    else if (legacyWeight <= 25) sortOption = "ratingHeart";
   }
 
   const inspectingKey = parseInspectingKey(params.get("item"));
@@ -170,6 +197,7 @@ export function parseHomeState(search: string): HomeUiState {
     tagFilter,
     searchQuery,
     sortOption,
+    ratingTypeFilter,
     headWeight,
     inspectingKey,
     wrappedYear,
@@ -185,6 +213,7 @@ export function isDefaultHomeState(state: HomeUiState): boolean {
     state.tagFilter === null &&
     state.searchQuery === "" &&
     state.sortOption === DEFAULT_HOME_UI_STATE.sortOption &&
+    state.ratingTypeFilter === DEFAULT_HOME_UI_STATE.ratingTypeFilter &&
     state.headWeight === DEFAULT_HOME_UI_STATE.headWeight &&
     state.inspectingKey === null &&
     state.wrappedYear === undefined &&
@@ -200,7 +229,7 @@ export function serializeHomeState(state: HomeUiState, hash?: string): string {
   if (state.tagFilter) params.set("tag", state.tagFilter);
   if (state.searchQuery) params.set("q", state.searchQuery);
   if (state.sortOption !== "dateNewest") params.set("sort", state.sortOption);
-  if (state.headWeight !== 50) params.set("weight", String(state.headWeight));
+  if (state.ratingTypeFilter !== "all") params.set("ratingType", state.ratingTypeFilter);
   if (state.inspectingKey) {
     params.set("item", `${state.inspectingKey.status}:${state.inspectingKey.id}`);
   }

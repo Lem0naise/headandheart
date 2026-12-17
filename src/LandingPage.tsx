@@ -1,4 +1,5 @@
 import { useState, type ReactNode } from "react";
+import { HeadHeartDial } from "./HeadHeartDial";
 import type { RatingSystem, RoutePath } from "./types";
 
 interface LandingPageProps {
@@ -72,8 +73,7 @@ const DEMO_ENTRIES: DemoEntry[] = [
 function renderDemoRating(entry: DemoEntry, system: RatingSystem) {
   if (entry.status !== "Done" || system === "none") return null;
   if (system === "head_heart" && entry.head != null && entry.heart != null) {
-    const avg = ((entry.head + entry.heart) / 2).toFixed(1);
-    return <span className="card-rating" style={{ color: "var(--color-accent)" }}>{avg}</span>;
+    return <HeadHeartDial head={entry.head} heart={entry.heart} size={34} />;
   }
   if (system === "stars_5" && entry.stars != null) {
     const full = Math.floor(entry.stars);
@@ -208,29 +208,26 @@ export default function LandingPage({
                   <h3 className="entry-title">{entry.title}</h3>
                   {renderDemoRating(entry, previewSystem)}
                 </div>
-                <div className="entry-controls">
-                  <span
-                    className={`status-tag ${
-                      entry.status === "Done" ? "status-tag-library" : "status-tag-currently"
-                    }`}
-                  >
-                    {entry.status}
-                  </span>
-                </div>
                 <div className="entry-meta">
-                  <span className="meta-type">{entry.typeLabel}</span>
+                  <span className="meta-type-status">
+                    <span className="meta-type">{entry.typeLabel}</span>
+                    {(entry.status !== "Done" || previewSystem === "none") && (
+                      <>
+                        <span className="meta-dot" aria-hidden="true">·</span>
+                        <span
+                          className={`meta-status ${
+                            entry.status === "Done" ? "meta-status-library" : "meta-status-currently"
+                          }`}
+                        >
+                          {entry.status}
+                        </span>
+                      </>
+                    )}
+                  </span>
                   <span className="meta-dot">·</span>
                   <span className="meta-creator">{entry.creator}</span>
                   <span className="meta-dot">·</span>
                   <span className="meta-date">{entry.date}</span>
-                  {previewSystem === "head_heart" && entry.head != null && entry.heart != null && (
-                    <>
-                      <span className="meta-dot">·</span>
-                      <span className="meta-hh">
-                        Head {entry.head} · Heart {entry.heart}
-                      </span>
-                    </>
-                  )}
                 </div>
                 {entry.progress && (
                   <div className="entry-progress">
