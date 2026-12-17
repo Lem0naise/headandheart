@@ -9,10 +9,19 @@ import {
 } from "convex/react";
 import { ConvexError } from "convex/values";
 import { createPortal } from "react-dom";
+import type { FunctionReturnType } from "convex/server";
 import { useModalDialog } from "./modalA11y";
 import { useOptionalQuery } from "./useOptionalQuery";
 import { getImportSource, IMPORT_SOURCES } from "./importSources";
 import { sortFriendsByRatingDifference, type FriendRatingRow } from "./friendRatings";
+import {
+  getFriendNotificationState,
+  getUnseenActivityIds,
+  markFriendActivitySeen,
+  readSeenActivityIds,
+  subscribeSeenActivity,
+  type FriendNotificationState,
+} from "./friendNotifications";
 import { handleRadioGroupKeyDown, handleTabListKeyDown } from "./filterNav";
 import { BrandEmblem, HeadHeartDial } from "./HeadHeartDial";
 import { api } from "../convex/_generated/api";
@@ -1201,6 +1210,185 @@ function ActivityTitleCard({ item, workspace, onClose }: {
   );
 }
 
+type FriendActivityEvent = FunctionReturnType<typeof api.users.getFriendActivity>[number];
+
+/** Seen friend-activity IDs for the signed-in user (localStorage-backed, synced across tabs). */
+function useSeenFriendActivityIds(userId: string | null | undefined): readonly string[] | null {
+  return useSyncExternalStore(
+    subscribeSeenActivity,
+    () => (userId ? readSeenActivityIds(userId) : null),
+    () => null
+  );
+}
+
+/** Small accent dot used on nav items when friends have something new. */
+function NotificationDot({ state, className = "" }: { state: FriendNotificationState; className?: string }) {
+  if (!state.showDot) return null;
+  return (
+    <>
+      <span className={`notif-dot ${className}`.trim()} aria-hidden="true" />
+      <span className="sr-only">{` (${state.label})`}</span>
+    </>
+  );
+}
+
+function FriendActivityList({
+  activity,
+  seenIds,
+  onSeen,
+  onNavigate,
+  onOpenFriend,
+  onPreview,
+  variant = "sidebar",
+}: {
+  activity: FriendActivityEvent[];
+  seenIds: readonly string[] | null;
+  onSeen: (activityIds: string[]) => void;
+  onNavigate: (url: RoutePath) => void;
+  onOpenFriend: (friend: { username?: string }) => void;
+  onPreview: (id: string) => void;
+  variant?: "sidebar" | "page";
+}) {
+  const activityKey = activity.map((event) => event.id).join("|");
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  const activityIds = useMemo(() => activity.map((event) => event.id), [activityKey]);
+  // Freeze the seen snapshot for this visit so "New" tags stay visible while reading.
+  const [initialSeenIds] = useState<readonly string[] | null>(() => seenIds);
+  const newIds = useMemo(
+    () => new Set(getUnseenActivityIds(activityIds, initialSeenIds)),
+    [activityIds, initialSeenIds]
+  );
+
+  useEffect(() => {
+    onSeen(activityIds);
+  }, [activityIds, onSeen]);
+
+  const handleSpaLink = (event: React.MouseEvent<HTMLAnchorElement>, url: RoutePath) => {
+    if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+    event.preventDefault();
+    onNavigate(url);
+  };
+
+  return (
+    <div className={`home-sidebar-activity${variant === "page" ? " friend-activity-page-list" : ""}`}>
+      {activity.map((event) => {
+        const media = event.type ? MEDIA_TYPE_MAP.get(event.type) : undefined;
+        const isNew = newIds.has(event.id);
+        return (
+          <div key={event.id} className={`home-sidebar-activity-item${isNew ? " is-new" : ""}`}>
+            {event.posterUrl ? (
+              <img src={event.posterUrl} alt="" className="home-sidebar-activity-poster" loading="lazy" referrerPolicy="no-referrer" />
+            ) : (
+              <span className="home-sidebar-activity-placeholder" aria-hidden="true">
+                {media?.icon ?? Icons.list}
+              </span>
+            )}
+            <span className="min-w-0 flex-1 text-left">
+              <span className="home-sidebar-activity-text">
+                {isNew && <span className="activity-new-tag">New<span className="sr-only">:</span></span>}
+                {event.friend.username ? (
+                  <button type="button" onClick={() => onOpenFriend(event.friend)}>
+                    <strong>{event.friend.displayName}</strong>
+                  </button>
+                ) : (
+                  <strong>{event.friend.displayName}</strong>
+                )}{" "}
+                {event.kind === "list" ? "created a new list called " : event.kind === "finished" ? "finished " : event.kind === "started" ? "started " : "added "}
+                {event.listId ? (
+                  <a
+                    href={`/lists/${event.listId}`}
+                    onClick={(clickEvent) => handleSpaLink(clickEvent, `/lists/${event.listId}`)}
+                  >
+                    {event.title}
+                  </a>
+                ) : event.catalogId ? (
+                  <a
+                    href={mediaPageUrl(event.catalogId)}
+                    onClick={(clickEvent) => handleSpaLink(clickEvent, `/media/${encodeURIComponent(event.catalogId!)}`)}
+                  >
+                    {event.title}
+                  </a>
+                ) : event.type ? (
+                  <button type="button" aria-haspopup="dialog" onClick={() => onPreview(event.id)}>
+                    {event.title}
+                  </button>
+                ) : (
+                  <span>{event.title}</span>
+                )}
+                {event.wishlistFriendshipId ? (
+                  <> to <a
+                    href={friendWishlistUrl(event.wishlistFriendshipId)}
+                    onClick={(clickEvent) => handleSpaLink(clickEvent, friendWishlistUrl(event.wishlistFriendshipId!))}
+                  >Wishlist</a></>
+                ) : event.kind === "wishlist" ? " to Wishlist" : null}
+                {event.kind === "favorite" && " to favourites"}
+              </span>
+              <span className="home-sidebar-activity-meta">
+                {media ? `${media.label} · ` : "Public list · "}{formatRelativeDate(event.date)}
+                {event.headRating != null && event.heartRating != null ? (
+                  <HeadHeartDial head={event.headRating} heart={event.heartRating} size={36} />
+                ) : event.score != null ? ` · ${event.score.toFixed(1)}/5` : ""}
+              </span>
+            </span>
+          </div>
+        );
+      })}
+    </div>
+  );
+}
+
+/**
+ * Friend activity list shared by the desktop sidebar and the Friends page (all viewports).
+ * Rendering it with data marks the shown events as seen; events that were unseen when the
+ * feed first loaded keep a "new" marker for the rest of this visit.
+ */
+function FriendActivityFeed({
+  activity,
+  seenIds,
+  onSeen,
+  onNavigate,
+  onOpenFriend,
+  workspace,
+  variant = "sidebar",
+}: {
+  activity: FriendActivityEvent[] | undefined;
+  seenIds: readonly string[] | null;
+  onSeen: (activityIds: string[]) => void;
+  onNavigate: (url: RoutePath) => void;
+  onOpenFriend: (friend: { username?: string }) => void;
+  workspace: WorkspaceData | null;
+  variant?: "sidebar" | "page";
+}) {
+  const [previewId, setPreviewId] = useState<string | null>(null);
+  const preview = activity?.find((event) => event.id === previewId);
+  if (activity === undefined) {
+    return <p className="home-sidebar-empty" role="status">Loading activity…</p>;
+  }
+  if (activity.length === 0) {
+    return <p className="home-sidebar-empty">Friends’ finishes, starts, wishlist additions, favourites, and public lists will show up here.</p>;
+  }
+  return (
+    <>
+      <FriendActivityList
+        activity={activity}
+        seenIds={seenIds}
+        onSeen={onSeen}
+        onNavigate={onNavigate}
+        onOpenFriend={onOpenFriend}
+        onPreview={setPreviewId}
+        variant={variant}
+      />
+      {preview?.type && (
+        <ActivityTitleCard
+          item={{ title: preview.title, type: preview.type, posterUrl: preview.posterUrl }}
+          workspace={workspace}
+          onClose={() => setPreviewId(null)}
+        />
+      )}
+    </>
+  );
+}
+
 function HomeSidebar({
   workspace,
   active,
@@ -1208,6 +1396,8 @@ function HomeSidebar({
   onOpenFriends,
   onOpenUsernameProfile,
   onNavigate,
+  seenActivityIds,
+  onActivitySeen,
 }: {
   workspace: WorkspaceData | null;
   active: boolean;
@@ -1215,16 +1405,11 @@ function HomeSidebar({
   onOpenFriends: () => void;
   onOpenUsernameProfile: (username: string) => void;
   onNavigate: (url: RoutePath) => void;
+  seenActivityIds: readonly string[] | null;
+  onActivitySeen: (activityIds: string[]) => void;
 }) {
-  const handleSpaLink = (event: React.MouseEvent<HTMLAnchorElement>, url: RoutePath) => {
-    if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
-    event.preventDefault();
-    onNavigate(url);
-  };
   const friendsData = useQuery(api.users.getFriendsData, active ? {} : "skip");
   const activity = useQuery(api.users.getFriendActivity, active ? {} : "skip");
-  const [previewId, setPreviewId] = useState<string | null>(null);
-  const preview = activity?.find((event) => event.id === previewId);
   const settings = workspace?.settings;
   const displayName = settings?.displayName?.trim() || "Journaler";
   const username = settings?.username;
@@ -1313,63 +1498,15 @@ function HomeSidebar({
         <div className="home-sidebar-heading">
           <h2>Friend activity</h2>
         </div>
-        {activity === undefined ? (
-          <p className="home-sidebar-empty" role="status">Loading activity…</p>
-        ) : activity.length === 0 ? (
-          <p className="home-sidebar-empty">Friends’ finishes, starts, wishlist additions, favourites, and public lists will show up here.</p>
-        ) : (
-          <div className="home-sidebar-activity">
-            {activity.map((event) => {
-              const media = event.type ? MEDIA_TYPE_MAP.get(event.type) : undefined;
-              return (
-                <div key={event.id} className="home-sidebar-activity-item">
-                  {event.posterUrl ? (
-                    <img src={event.posterUrl} alt="" className="home-sidebar-activity-poster" loading="lazy" referrerPolicy="no-referrer" />
-                  ) : (
-                    <span className="home-sidebar-activity-placeholder" aria-hidden="true">
-                      {media?.icon ?? Icons.list}
-                    </span>
-                  )}
-                  <span className="min-w-0 flex-1 text-left">
-                    <span className="home-sidebar-activity-text">
-                      <button type="button" onClick={() => openFriend(event.friend)}>
-                        <strong>{event.friend.displayName}</strong>
-                      </button>{" "}
-                      {event.kind === "list" ? "created a new list called " : event.kind === "finished" ? "finished " : event.kind === "started" ? "started " : "added "}
-                      {event.listId ? (
-                        <a href={`/lists/${event.listId}`} onClick={(e) => handleSpaLink(e, `/lists/${event.listId}`)}>{event.title}</a>
-                      ) : event.catalogId ? (
-                        <a href={mediaPageUrl(event.catalogId)} onClick={(e) => handleSpaLink(e, `/media/${encodeURIComponent(event.catalogId!)}`)}>{event.title}</a>
-                      ) : (
-                        <button type="button" aria-haspopup="dialog" onClick={() => setPreviewId(event.id)}>
-                          {event.title}
-                        </button>
-                      )}
-                      {event.wishlistFriendshipId && (
-                        <> to <a href={friendWishlistUrl(event.wishlistFriendshipId)} onClick={(e) => handleSpaLink(e, friendWishlistUrl(event.wishlistFriendshipId!))}>Wishlist</a></>
-                      )}
-                      {event.kind === "favorite" && " to favourites"}
-                    </span>
-                    <span className="home-sidebar-activity-meta">
-                      {media ? `${media.label} · ` : "Public list · "}{formatRelativeDate(event.date)}
-                      {event.headRating != null && event.heartRating != null ? (
-                        <HeadHeartDial head={event.headRating} heart={event.heartRating} size={36} />
-                      ) : event.score != null ? ` · ${event.score.toFixed(1)}/5` : ""}
-                    </span>
-                  </span>
-                </div>
-              );
-            })}
-          </div>
-        )}
-      </section>
-      {preview?.type && (
-        <ActivityTitleCard
-          item={{ title: preview.title, type: preview.type, posterUrl: preview.posterUrl }}
+        <FriendActivityFeed
+          activity={activity}
+          seenIds={seenActivityIds}
+          onSeen={onActivitySeen}
+          onNavigate={onNavigate}
+          onOpenFriend={openFriend}
           workspace={workspace}
-          onClose={() => setPreviewId(null)}
         />
-      )}
+      </section>
     </aside>
   );
 }
@@ -2112,6 +2249,34 @@ export default function App() {
     isAuthenticated ? {} : "skip"
   ) as string | null | undefined;
 
+  // Friend notification dot: pending incoming requests + unseen friend activity.
+  // Same queries as the sidebar/Friends page, so Convex shares the subscriptions.
+  const friendNotificationsEnabled = isAuthenticated && typeof currentUserId === "string";
+  const { data: notificationFriendsData } = useOptionalQuery(
+    api.users.getFriendsData,
+    friendNotificationsEnabled ? {} : "skip"
+  );
+  const { data: notificationActivity } = useOptionalQuery(
+    api.users.getFriendActivity,
+    friendNotificationsEnabled ? {} : "skip"
+  );
+  const seenActivityIds = useSeenFriendActivityIds(friendNotificationsEnabled ? currentUserId : null);
+  const friendNotification = useMemo(
+    () =>
+      getFriendNotificationState({
+        incomingRequestCount: notificationFriendsData?.incomingRequests.length ?? 0,
+        activityIds: (notificationActivity ?? []).map((event) => event.id),
+        seenIds: seenActivityIds,
+      }),
+    [notificationFriendsData, notificationActivity, seenActivityIds]
+  );
+  const handleFriendActivitySeen = useCallback(
+    (activityIds: string[]) => {
+      if (typeof currentUserId === "string") markFriendActivitySeen(currentUserId, activityIds);
+    },
+    [currentUserId]
+  );
+
   const [colorTheme, setColorTheme, resetColorTheme] = useColorTheme(
     liveWorkspace?.settings.colorTheme
   );
@@ -2382,6 +2547,7 @@ export default function App() {
         onThemeToggle={toggleTheme}
         isEffectivelyAuthenticated={hasWorkspaceShell}
         readOnly={isReadOnly}
+        friendNotification={friendNotification}
         onAddClick={handleOpenAdd}
         onOpenImport={() => {
           setImportSourceHint(null);
@@ -2415,6 +2581,7 @@ export default function App() {
               onClick={() => openHomeView("friends")}
             >
               Friends{myFriendCount !== undefined ? ` (${myFriendCount})` : ""}
+              <NotificationDot state={friendNotification} />
             </button>
           </nav>
         )}
@@ -2565,6 +2732,8 @@ export default function App() {
                       navigate(`/u/${encodeURIComponent(handle)}`);
                     }}
                     onNavigate={navigate}
+                    seenActivityIds={seenActivityIds}
+                    onActivitySeen={handleFriendActivitySeen}
                   />
                 </div>
               ) : view === "settings" ? (
@@ -2679,6 +2848,24 @@ export default function App() {
                           setProfileBackView("friends");
                           navigate(`/u/${encodeURIComponent(handle)}`);
                         }}
+                        activitySection={(
+                          <section className="page-sheet almanac-section friend-activity-section" aria-labelledby="friend-activity-heading">
+                            <h2 id="friend-activity-heading" className="stats-section-title">Friend Activity</h2>
+                            <FriendActivityFeed
+                              variant="page"
+                              activity={notificationActivity}
+                              seenIds={seenActivityIds}
+                              onSeen={handleFriendActivitySeen}
+                              onNavigate={navigate}
+                              onOpenFriend={(friend) => {
+                                if (!friend.username) return;
+                                setProfileBackView("friends");
+                                navigate(`/u/${encodeURIComponent(friend.username)}`);
+                              }}
+                              workspace={workspace}
+                            />
+                          </section>
+                        )}
                       />
                     </Suspense>
                   </ViewErrorBoundary>
@@ -2735,10 +2922,14 @@ export default function App() {
                 : ""
             }
             aria-current={(route.kind === "home" && (view === "profile" || view === "friends" || view === "wrapped")) || isViewingOwnUsernameRoute ? "page" : undefined}
-            onClick={() => openHomeView("profile")}
+            onClick={() => openHomeView(friendNotification.showDot ? "friends" : "profile")}
           >
-            {Icons.user}
+            <span className="mobile-nav-icon">
+              {Icons.user}
+              {friendNotification.showDot && <span className="notif-dot notif-dot-corner" aria-hidden="true" />}
+            </span>
             <span>Social</span>
+            {friendNotification.showDot && <span className="sr-only">{` (${friendNotification.label})`}</span>}
           </button>
           <button
             className={route.kind === "home" && view === "settings" ? "active" : ""}
@@ -2814,6 +3005,7 @@ function Header({
   onThemeToggle,
   isEffectivelyAuthenticated,
   readOnly,
+  friendNotification,
   onAddClick,
   onOpenImport,
   onOpenExport,
@@ -2830,6 +3022,7 @@ function Header({
   onThemeToggle: () => void;
   isEffectivelyAuthenticated: boolean;
   readOnly: boolean;
+  friendNotification: FriendNotificationState;
   onAddClick: () => void;
   onOpenImport: () => void;
   onOpenExport: () => void;
@@ -2914,6 +3107,7 @@ function Header({
                   onClick={() => onViewChange(viewName)}
                 >
                   {label}
+                  {viewName === "friends" && <NotificationDot state={friendNotification} />}
                 </button>
               );
             })}
@@ -3012,11 +3206,14 @@ function Header({
               <button
                 type="button"
                 className="menu-btn"
-                aria-label="Menu"
+                aria-label={friendNotification.showDot ? `Menu (${friendNotification.label})` : "Menu"}
                 aria-expanded={menuOpen}
                 onClick={() => setMenuOpen((o) => !o)}
               >
                 {menuOpen ? Icons.close : Icons.menu}
+                {friendNotification.showDot && !menuOpen && (
+                  <span className="notif-dot notif-dot-corner menu-btn-notif-dot" aria-hidden="true" />
+                )}
               </button>
 
               {menuOpen && (
@@ -3052,6 +3249,15 @@ function Header({
                   >
                     {Icons.user}
                     <span>Profile</span>
+                  </button>
+                  <button
+                    type="button"
+                    className="dropdown-item dropdown-item-desktop-only"
+                    onClick={() => { onViewChange("friends"); setMenuOpen(false); }}
+                  >
+                    {Icons.user}
+                    <span>Friends</span>
+                    <NotificationDot state={friendNotification} />
                   </button>
                   {!readOnly && (
                     <button

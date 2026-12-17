@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import { useMutation, useQuery } from "convex/react";
 import { ConvexError } from "convex/values";
 import { api } from "../convex/_generated/api";
@@ -9,6 +9,8 @@ import ProfilePage from "./ProfilePage";
 interface FriendsPageProps {
   onToast: (msg: string) => void;
   onOpenUsernameProfile?: (username: string) => void;
+  /** Friend activity feed, rendered by App so the desktop sidebar and this page share it. */
+  activitySection?: ReactNode;
 }
 
 function AvatarCircle({ name, avatarUrl }: { name: string; avatarUrl?: string }) {
@@ -50,6 +52,7 @@ function errorMessage(err: unknown, fallback: string): string {
 export default function FriendsPage({
   onToast,
   onOpenUsernameProfile,
+  activitySection,
 }: FriendsPageProps) {
   const [searchText, setSearchText] = useState("");
   const debouncedSearch = useDebouncedValue(searchText.trim(), SEARCH_DEBOUNCE_MS);
@@ -459,6 +462,8 @@ export default function FriendsPage({
           )}
         </section>
       )}
+
+      {activitySection}
 
       {/* Accepted Friends */}
       <section className="page-sheet almanac-section">
