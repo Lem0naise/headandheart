@@ -301,3 +301,7 @@ export function mediaPageUrl(id: string, from?: string): string {
   if (!source || source.startsWith("/media/")) return `/media/${id}`;
   return `/media/${id}?from=${encodeURIComponent(source)}`;
 }
+
+export function friendActivityMediaUrl(id: string): string {
+  return mediaPageUrl(id, "/?view=friends");
+}

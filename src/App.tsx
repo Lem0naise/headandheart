@@ -90,6 +90,7 @@ import type {
 import {
   friendWishlistUrl,
   mediaPageUrl,
+  friendActivityMediaUrl,
   navigateClientPath,
   parseHomeState,
   parseRoutePath,
@@ -1043,6 +1044,8 @@ function MediaPage({ id, workspace, onToast, onOpenUsernameProfile }: {
     ? "← Back to list"
     : safeFrom?.startsWith("/u/") || safeFrom?.startsWith("/compare/")
     ? "← Back to profile"
+    : safeFrom === "/?view=friends"
+    ? "← Back to Friends"
     : safeFrom?.startsWith("/?view=lists")
     ? "← Back to lists"
     : "← Back";
@@ -1298,7 +1301,6 @@ function FriendActivityList({
   activity,
   seenIds,
   onSeen,
-  onNavigate,
   onOpenFriend,
   onPreview,
   variant = "sidebar",
@@ -1306,7 +1308,6 @@ function FriendActivityList({
   activity: FriendActivityEvent[];
   seenIds: readonly string[] | null;
   onSeen: (activityIds: string[]) => void;
-  onNavigate: (url: RoutePath) => void;
   onOpenFriend: (friend: { username?: string }) => void;
   onPreview: (id: string) => void;
   variant?: "sidebar" | "page";
@@ -1325,10 +1326,10 @@ function FriendActivityList({
     onSeen(activityIds);
   }, [activityIds, onSeen]);
 
-  const handleSpaLink = (event: React.MouseEvent<HTMLAnchorElement>, url: RoutePath) => {
+  const handleSpaLink = (event: React.MouseEvent<HTMLAnchorElement>) => {
     if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
     event.preventDefault();
-    onNavigate(url);
+    navigateClientPath(event.currentTarget.pathname + event.currentTarget.search + event.currentTarget.hash);
   };
 
   return (
@@ -1359,14 +1360,14 @@ function FriendActivityList({
                 {event.listId ? (
                   <a
                     href={`/lists/${event.listId}`}
-                    onClick={(clickEvent) => handleSpaLink(clickEvent, `/lists/${event.listId}`)}
+                    onClick={handleSpaLink}
                   >
                     {event.title}
                   </a>
                 ) : event.catalogId ? (
                   <a
-                    href={mediaPageUrl(event.catalogId)}
-                    onClick={(clickEvent) => handleSpaLink(clickEvent, `/media/${encodeURIComponent(event.catalogId!)}`)}
+                    href={friendActivityMediaUrl(event.catalogId)}
+                    onClick={handleSpaLink}
                   >
                     {event.title}
                   </a>
@@ -1380,7 +1381,7 @@ function FriendActivityList({
                 {event.wishlistFriendshipId ? (
                   <> to <a
                     href={friendWishlistUrl(event.wishlistFriendshipId)}
-                    onClick={(clickEvent) => handleSpaLink(clickEvent, friendWishlistUrl(event.wishlistFriendshipId!))}
+                    onClick={handleSpaLink}
                   >Wishlist</a></>
                 ) : event.kind === "wishlist" ? " to Wishlist" : null}
                 {event.kind === "favorite" && " to favourites"}
@@ -1408,7 +1409,6 @@ function FriendActivityFeed({
   activity,
   seenIds,
   onSeen,
-  onNavigate,
   onOpenFriend,
   workspace,
   variant = "sidebar",
@@ -1416,7 +1416,6 @@ function FriendActivityFeed({
   activity: FriendActivityEvent[] | undefined;
   seenIds: readonly string[] | null;
   onSeen: (activityIds: string[]) => void;
-  onNavigate: (url: RoutePath) => void;
   onOpenFriend: (friend: { username?: string }) => void;
   workspace: WorkspaceData | null;
   variant?: "sidebar" | "page";
@@ -1435,7 +1434,6 @@ function FriendActivityFeed({
         activity={activity}
         seenIds={seenIds}
         onSeen={onSeen}
-        onNavigate={onNavigate}
         onOpenFriend={onOpenFriend}
         onPreview={setPreviewId}
         variant={variant}
@@ -1457,7 +1455,6 @@ function HomeSidebar({
   onOpenProfile,
   onOpenFriends,
   onOpenUsernameProfile,
-  onNavigate,
   seenActivityIds,
   onActivitySeen,
 }: {
@@ -1466,7 +1463,6 @@ function HomeSidebar({
   onOpenProfile: () => void;
   onOpenFriends: () => void;
   onOpenUsernameProfile: (username: string) => void;
-  onNavigate: (url: RoutePath) => void;
   seenActivityIds: readonly string[] | null;
   onActivitySeen: (activityIds: string[]) => void;
 }) {
@@ -1517,6 +1513,19 @@ function HomeSidebar({
 
       <section className="page-sheet home-sidebar-section">
         <div className="home-sidebar-heading">
+          <h2>Friend activity</h2>
+        </div>
+        <FriendActivityFeed
+          activity={activity}
+          seenIds={seenActivityIds}
+          onSeen={onActivitySeen}
+          onOpenFriend={openFriend}
+          workspace={workspace}
+        />
+      </section>
+
+      <section className="page-sheet home-sidebar-section">
+        <div className="home-sidebar-heading">
           <h2>Friends</h2>
           <button type="button" className="home-sidebar-link" onClick={onOpenFriends}>
             {requestCount > 0 ? `${requestCount} request${requestCount === 1 ? "" : "s"} · ` : ""}See all
@@ -1554,20 +1563,6 @@ function HomeSidebar({
             )}
           </div>
         )}
-      </section>
-
-      <section className="page-sheet home-sidebar-section">
-        <div className="home-sidebar-heading">
-          <h2>Friend activity</h2>
-        </div>
-        <FriendActivityFeed
-          activity={activity}
-          seenIds={seenActivityIds}
-          onSeen={onActivitySeen}
-          onNavigate={onNavigate}
-          onOpenFriend={openFriend}
-          workspace={workspace}
-        />
       </section>
     </aside>
   );
@@ -2480,6 +2475,11 @@ export default function App() {
     [myUsername, navigate, writeHomeUrl]
   );
 
+  const openFriendProfile = (handle: string) => {
+    setProfileBackView("friends");
+    navigate(`/u/${encodeURIComponent(handle)}`);
+  };
+
   const handleOpenAdd = useCallback(() => {
     if (isReadOnly) return;
     if (route.kind !== "home") navigate("/");
@@ -2726,11 +2726,7 @@ export default function App() {
                     active={isDesktopSidebar}
                     onOpenProfile={() => openHomeView("profile")}
                     onOpenFriends={() => openHomeView("friends")}
-                    onOpenUsernameProfile={(handle) => {
-                      setProfileBackView("home");
-                      navigate(`/u/${encodeURIComponent(handle)}`);
-                    }}
-                    onNavigate={navigate}
+                    onOpenUsernameProfile={openFriendProfile}
                     seenActivityIds={seenActivityIds}
                     onActivitySeen={handleFriendActivitySeen}
                   />
@@ -2844,10 +2840,7 @@ export default function App() {
                     <Suspense fallback={<p className="page-sheet margin-note" role="status">Loading friends…</p>}>
                       <FriendsPage
                         onToast={(msg) => setToast(msg)}
-                        onOpenUsernameProfile={(handle) => {
-                          setProfileBackView("friends");
-                          navigate(`/u/${encodeURIComponent(handle)}`);
-                        }}
+                        onOpenUsernameProfile={openFriendProfile}
                         activitySection={(
                           <section className="page-sheet almanac-section friend-activity-section" aria-labelledby="friend-activity-heading">
                             <h2 id="friend-activity-heading" className="stats-section-title">Friend Activity</h2>
@@ -2856,11 +2849,9 @@ export default function App() {
                               activity={notificationActivity}
                               seenIds={seenActivityIds}
                               onSeen={handleFriendActivitySeen}
-                              onNavigate={navigate}
                               onOpenFriend={(friend) => {
                                 if (!friend.username) return;
-                                setProfileBackView("friends");
-                                navigate(`/u/${encodeURIComponent(friend.username)}`);
+                                openFriendProfile(friend.username);
                               }}
                               workspace={workspace}
                             />
