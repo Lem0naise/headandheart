@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { convexTest } from "convex-test";
 import schema from "../../convex/schema";
-import { friendWishlistUrl, mediaPageUrl, parseRoutePath, routeToPath } from "../urlState";
+import { friendActivityMediaUrl, friendWishlistUrl, mediaPageUrl, parseRoutePath, routeToPath } from "../urlState";
 import { api, internal } from "../../convex/_generated/api";
 
 async function setup() {
@@ -276,7 +276,7 @@ void test("finished and favourite titles link to the exact catalogue record", as
   assert.deepEqual(linked.map((event) => event.kind), ["favorite", "finished"]);
   for (const event of linked) {
     assert.equal(event.catalogId, catalogId);
-    assert.equal(mediaPageUrl(event.catalogId, "/"), `/media/${catalogId}?from=%2F`);
+    assert.equal(friendActivityMediaUrl(event.catalogId), `/media/${catalogId}?from=%2F%3Fview%3Dfriends`);
     assert.equal(event.wishlistFriendshipId, undefined);
   }
 });
