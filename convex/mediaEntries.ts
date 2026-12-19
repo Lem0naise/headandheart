@@ -1,4 +1,4 @@
-import { removePublication } from "./reviews";
+import { removePublication, syncPublication } from "./reviews";
 import { v } from "convex/values";
 import { query, mutation, internalMutation } from "./_generated/server";
 import type { Id } from "./_generated/dataModel";
@@ -248,6 +248,7 @@ export const updateMediaEntry = mutation({
         }
 
         await ctx.db.patch("mediaEntries", args.id, updates);
+        await syncPublication(ctx, args.id);
     },
 });
 
@@ -343,6 +344,7 @@ export const logReexperience = mutation({
         }
 
         await ctx.db.patch("mediaEntries", args.id, updates);
+        await syncPublication(ctx, args.id);
     },
 });
 

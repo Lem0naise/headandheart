@@ -30,27 +30,51 @@ export const getMyReview = query({
     const userId = await getAuthUserId(ctx);
     if (!userId || (await ctx.db.get("mediaEntries", entryId))?.userId !== userId) return null;
     const review = await publication(ctx, entryId);
-    return review && { reviewId: review._id, showUsername: review.showUsername };
+    return review && { reviewId: review._id, showUsername: review.showUsername, sync: review.sync };
+  },
+});
+
+function snapshotOf(entry: Doc<"mediaEntries">) {
+  const { title, type, creator, releaseYear, posterUrl, catalogId, dateWatched,
+    notes, notesSpoiler, rating, ratingSystem, headRating, heartRating } = entry;
+  if (!notes?.trim()) throw new Error("Write a review before publishing.");
+  return { title, type, creator, releaseYear, posterUrl, catalogId, dateWatched,
+    notes, notesSpoiler, headRating, heartRating, ...normalizeStoredRating(rating, ratingSystem) };
+}
+
+export async function syncPublication(ctx: MutationCtx, entryId: Id<"mediaEntries">) {
+  const review = await publication(ctx, entryId);
+  if (!review?.sync) return;
+  const entry = await ctx.db.get("mediaEntries", entryId);
+  if (!entry?.notes?.trim() || entry.userId !== review.userId) {
+    await ctx.db.delete("reviewPublications", review._id);
+    return;
+  }
+  await ctx.db.patch("reviewPublications", review._id, { snapshot: snapshotOf(entry) });
+}
+
+export const setSync = mutation({
+  args: { ...entryArgs, sync: v.boolean() },
+  handler: async (ctx, { entryId, sync }) => {
+    const entry = await ownedEntry(ctx, entryId);
+    const review = await publication(ctx, entryId);
+    if (!review) throw new Error("Review unavailable");
+    await ctx.db.patch("reviewPublications", review._id,
+      sync ? { sync, snapshot: snapshotOf(entry) } : { sync });
   },
 });
 
 export const publish = mutation({
-  args: { ...entryArgs, showUsername: v.boolean() },
-  handler: async (ctx, { entryId, showUsername }) => {
-    const { userId, title, type, creator, releaseYear, posterUrl, catalogId, dateWatched,
-      notes, notesSpoiler, rating, ratingSystem, headRating, heartRating } = await ownedEntry(ctx, entryId);
-    if (!notes?.trim()) {
-      throw new Error("Write a review before publishing.");
-    }
-    // Only an explicit publish copies journal content, including after a re-log.
-    const snapshot = { title, type, creator, releaseYear, posterUrl, catalogId, dateWatched,
-      notes, notesSpoiler, headRating, heartRating, ...normalizeStoredRating(rating, ratingSystem) };
+  args: { ...entryArgs, showUsername: v.boolean(), sync: v.optional(v.boolean()) },
+  handler: async (ctx, { entryId, showUsername, sync }) => {
+    const entry = await ownedEntry(ctx, entryId);
+    const snapshot = snapshotOf(entry);
     const existing = await publication(ctx, entryId);
     if (existing) {
       await ctx.db.patch("reviewPublications", existing._id, { snapshot, showUsername });
       return existing._id;
     }
-    return ctx.db.insert("reviewPublications", { entryId, userId, showUsername, snapshot });
+    return ctx.db.insert("reviewPublications", { entryId, userId: entry.userId, showUsername, snapshot, sync });
   },
 });
 

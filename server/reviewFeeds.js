@@ -1,3 +1,4 @@
+import { reviewDate } from "../src/reviewDate.ts";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server.edge";
 import { HeadHeartDial } from "../src/HeadHeartDial.tsx";
@@ -72,7 +73,7 @@ function archiveHtml(shell, page, args, next) {
     const metadata = [row.creator, row.releaseYear, dial ? "" : rating(row)].filter(Boolean).join(" · ");
     return `<li><a class="archive-entry" href="/r/${encodeURIComponent(row.reviewId)}">
       <div class="archive-summary">${cover}
-        <div class="entry-summary"><small>${new Date(row.publishedAt).toISOString().slice(0, 10)} · ${types[row.type]}</small>
+        <div class="entry-summary"><small>${reviewDate(row.dateWatched)} · ${types[row.type]}</small>
           <h2>${escape(row.title)}</h2>
           ${metadata ? `<p>${escape(metadata)}</p>` : ""}
         </div>
@@ -87,7 +88,7 @@ function archiveHtml(shell, page, args, next) {
     <script src="/theme-init.js"></script>${styles}</head>
     <body><main class="collection-content page-sheet review-archive">
     <header><a href="/">Head &amp; Heart</a><nav><a href="${path}.xml">RSS</a> · <a href="/api/reviews/@${handle}">JSON</a></nav></header>
-    <h1>${title}</h1><nav aria-label="Media type">${filters}</nav>
+    <h1>Reviews by <a href="/u/${handle}">@${escape(page.username)}</a></h1><nav aria-label="Media type">${filters}</nav>
     <ol>${cards || "<li>No published reviews here yet.</li>"}</ol>
     ${next ? `<a class="btn btn-secondary" href="${escape(next)}">Older reviews →</a>` : ""}
     </main></body></html>`;

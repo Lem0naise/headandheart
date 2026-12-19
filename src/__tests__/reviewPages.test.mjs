@@ -43,7 +43,7 @@ import { onRequest as archiveRequest } from "../../functions/u/[username]/[resou
 
 test("archive HTML, RSS and JSON share the same opt-in query and escape review text", async t => {
   const row = {
-    reviewId: "abc", publishedAt: 1700000000000.25, title: 'A & B <script>',
+    reviewId: "abc", dateWatched: Date.UTC(2020, 0, 2), publishedAt: 1700000000000.25, title: 'A & B <script>',
     type: "book", headRating: 5, heartRating: 4, notesSpoiler: true, excerpt: "secret ending",
   };
   const env = { ASSETS: { fetch: () => new Response(shell) } };
@@ -72,6 +72,8 @@ test("archive HTML, RSS and JSON share the same opt-in query and escape review t
       assert.doesNotMatch(body, /<svg/);
       assert.match(body, /Head 5\/5 · Heart 4\/5/);
     } else {
+      assert.ok(body.includes('href="/u/alex">@alex</a>'));
+      assert.ok(body.includes("2 Jan 2020"));
       assert.match(body, /rel="alternate"/);
       assert.match(body, /<svg class="hh-dial" width="64" height="64"/);
       assert.match(body, /aria-label="Head 5 of 5, Heart 4 of 5"/);

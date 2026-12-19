@@ -1,6 +1,6 @@
 # Publish reviews on a personal website
 
-Write a review in the main notes of a finished entry. A rating alone cannot be published. Expand **Publish review**, choose whether to show your username and turn on publishing. Use **Update from entry** to refresh that page without changing its URL. Journal edits stay private until you update the publication.
+Write a review in the main notes of a finished entry. A rating alone cannot be published. Expand **Publish review**, choose whether to show your username and turn on publishing. Use **Update from entry** to refresh that page without changing its URL. By default, edits stay private. **Keep published review in sync** immediately shares the current entry and subsequent edits and re-logs. Clearing synced notes unpublishes the page. Turning sync off keeps the last public version. Review pages and archives display `dateWatched` in UTC. Pagination and RSS publication times still use `publishedAt`.
 
 Enable **Public review archive** in privacy settings and save. This includes all past and future publications with your byline, even with a private profile. Turning the archive off disables all three username routes. Individual pages and their JSON stay public until unpublished. Removing the byline removes that review from the archive. A username change moves the archive, while individual links keep working.
 

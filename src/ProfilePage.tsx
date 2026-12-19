@@ -413,6 +413,8 @@ export default function ProfilePage({
 
   const savedUsername = settings.username ?? "";
   const [showAllLists, setShowAllLists] = useState(false);
+  const archive = useQuery(api.reviews.getArchive,
+    savedUsername ? { username: savedUsername, limit: 3 } : "skip");
   const profileLists = useQuery(
     api.lists.getProfileLists,
     savedUsername ? { username: savedUsername } : "skip"
@@ -946,6 +948,20 @@ export default function ProfilePage({
           </form>
         )}
       </section>
+
+      {!!archive?.reviews.length && (
+        <section className="page-sheet almanac-section">
+          <div className="flex items-baseline justify-between gap-3">
+            <h2 className="text-xl">Public reviews</h2>
+            <a className="see-all-activity-btn" href={`/u/${archive.username}/reviews`}>All reviews →</a>
+          </div>
+          {archive.reviews.map(review => (
+            <a className="block py-2 underline" key={review.reviewId} href={`/r/${review.reviewId}`}>
+              {review.title}{review.releaseYear ? ` (${review.releaseYear})` : ""}
+            </a>
+          ))}
+        </section>
+      )}
 
       {(wishlistFriendshipId || !!profileLists?.length) && (() => {
         const listItems = [
