@@ -1,3 +1,4 @@
+import { pageMeta } from "./pageMeta.js";
 import { reviewDate } from "../src/reviewDate.ts";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server.edge";
@@ -83,7 +84,11 @@ function archiveHtml(shell, page, args, next) {
   }).join("");
   return `<!doctype html><html lang="en"><head><meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
-    <title>${title} — Head &amp; Heart</title><meta property="og:title" content="${title}">
+    ${pageMeta({
+      title: `Reviews by @${page.username}`, path,
+      description: `Read @${page.username}’s public reviews on Head & Heart.`,
+      image: page.reviews.find(row => row.posterUrl?.startsWith("https://"))?.posterUrl,
+    })}
     <link rel="alternate" type="application/rss+xml" title="${title}" href="${path}.xml">
     <script src="/theme-init.js"></script>${styles}</head>
     <body><main class="collection-content page-sheet review-archive">
@@ -105,6 +110,7 @@ export async function serveReviews(context, format, key) {
   });
   if (json) headers.set("Access-Control-Allow-Origin", "*");
   function respond(body, status = 200) {
+    if (status >= 400) headers.set("X-Robots-Tag", "noindex");
     const mime = json ? "application/json" : status !== 200 ? "text/plain" :
       format === "rss" ? "application/rss+xml" : "text/html";
     headers.set("Content-Type", mime + "; charset=utf-8");

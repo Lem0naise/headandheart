@@ -1,36 +1,21 @@
+import { pageHtml, pageMeta } from "../../server/pageMeta.js";
 import { escapeHtml, reviewSource } from "../../server/reviewSource.js";
 
 export function reviewHtml(shell, review, id) {
   const by = review.username ? ` by @${review.username}` : "";
-  const title = escapeHtml(`${review.title} — Review${by} — Head & Heart`);
-  const description = escapeHtml(review.notesSpoiler
+  const description = review.notesSpoiler
     ? "This review contains spoilers. Open the page to reveal them."
-    : review.notes?.trim().replace(/\s+/g, " ").slice(0, 180) || `A review of ${review.title}${by} on Head & Heart.`);
-  const url = `https://headandheart.app/r/${encodeURIComponent(id)}`;
-  const poster = /^https:\/\//i.test(review.posterUrl ?? "");
-  const image = poster ? escapeHtml(review.posterUrl) : "https://headandheart.app/og-image.jpg";
-  const meta = `<title>${title}</title>
-    <link rel="canonical" href="${url}">
-    <meta name="description" content="${description}">
-    <meta property="og:type" content="article">
-    <meta property="og:site_name" content="Head &amp; Heart">
-    <meta property="og:url" content="${url}">
-    <meta property="og:title" content="${title}">
-    <meta property="og:description" content="${description}">
-    <meta property="og:image" content="${image}">
-    <meta property="og:image:alt" content="${poster ? escapeHtml(review.title) : "Head &amp; Heart"}">
-    <meta name="twitter:card" content="${poster ? "summary" : "summary_large_image"}">
-    <meta name="twitter:title" content="${title}">
-    <meta name="twitter:description" content="${description}">
-    <meta name="twitter:image" content="${image}">`;
+    : review.notes?.trim() || `A review of ${review.title}${by} on Head & Heart.`;
+  const meta = pageMeta({
+    title: `${review.title} — Review${by}`, description, type: "article",
+    path: "/r/" + encodeURIComponent(id), image: review.posterUrl,
+  });
   const body = `<article class="collection-content page-sheet review-sheet">
     <h1>${escapeHtml(review.title)}</h1><p>Review${escapeHtml(by)}</p>
     <p class="review-body">${review.notesSpoiler ? description : escapeHtml(review.notes ?? "")}</p>
     ${review.archiveUsername ? `<a class="review-more" href="/u/${encodeURIComponent(review.archiveUsername)}/reviews">More reviews by @${escapeHtml(review.archiveUsername)} →</a>` : ""}
   </article>`;
-  return shell.replace(/<title>[\s\S]*?<meta name="twitter:image:alt"[^>]*>/, () => meta)
-    .replace(/<script type="application\/ld\+json">[\s\S]*?<\/script>/, "")
-    .replace(/<div id="root">[\s\S]*?<\/noscript>/, () => `<div id="root">${body}</div>`);
+  return pageHtml(shell, meta, body);
 }
 
 export async function onRequest({ request, env, params }) {

@@ -74,6 +74,8 @@ test("archive HTML, RSS and JSON share the same opt-in query and escape review t
     } else {
       assert.ok(body.includes('href="/u/alex">@alex</a>'));
       assert.ok(body.includes("2 Jan 2020"));
+      assert.ok(body.includes('rel="canonical" href="https://headandheart.app/u/alex/reviews"'));
+      assert.match(body, /twitter:description/);
       assert.match(body, /rel="alternate"/);
       assert.match(body, /<svg class="hh-dial" width="64" height="64"/);
       assert.match(body, /aria-label="Head 5 of 5, Heart 4 of 5"/);
@@ -110,4 +112,32 @@ test("only authors with a public archive get a more reviews link", () => {
   }
   assert.match(reviewHtml(shell, { ...review, username: "alex", archiveUsername: "alex" }, "abc"),
     /href="\/u\/alex\/reviews">More reviews by @alex/);
+});
+
+import { onRequest as media } from "../../functions/media/[id].js";
+import { onRequest as list } from "../../functions/lists/[id].js";
+import { onRequest as profile } from "../../functions/u/[username]/index.js";
+
+test("public previews escape metadata and restricted pages retain only a generic shell", async t => {
+  const env = { ASSETS: { fetch: () => new Response(shell) } };
+  const ctx = { env, request: new Request("https://headandheart.app/"), params: { id: "abc", username: "alex" } };
+  let value;
+  t.mock.method(globalThis, "fetch", async () => Response.json({ status: "success", value }));
+  for (const [handler, path, fields, title] of [
+    [media, "media/abc", { title: "Arrival", year: 2016, type: "movie", creator: "Denis", posterUrl: "https://img/cover" }, "Arrival (2016)"],
+    [profile, "u/alex", { username: "alex", displayName: "A & B", bio: "Reader", avatarUrl: "https://img/cover" }, "A &amp; B (@alex)"],
+    [list, "lists/abc", { name: "Books", visibility: "public", items: [{ posterUrl: "https://img/cover" }] }, "Books"],
+  ]) {
+    value = { ...fields, notes: "secret", description: "<script>" };
+    const html = await (await handler(ctx)).text();
+    assert.ok(html.includes("<title>" + title));
+    assert.ok(html.includes('rel="canonical" href="https://headandheart.app/' + path + '"'));
+    assert.ok(html.includes('name="twitter:image" content="https://img/cover"'));
+    assert.doesNotMatch(html, /secret|Landing page|WebApplication|content="<script>/);
+    if (handler === list) assert.doesNotMatch(html, /alex/);
+    value = handler === list ? { ...fields, visibility: "friends" } : null;
+    const restricted = await handler(ctx);
+    assert.equal(restricted.headers.get("X-Robots-Tag"), "noindex");
+    assert.doesNotMatch(await restricted.text(), /alex|Arrival|Books|og:title|canonical/);
+  }
 });
