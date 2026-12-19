@@ -252,3 +252,24 @@ void test("publication requires written notes even with a rating, including on u
   await owner.mutation(api.reviews.unpublish, { entryId });
   assert.equal(await t.query(api.reviews.getPublicReview, { reviewId }), null);
 });
+
+void test("sync is owner-only, refreshes immediately, freezes on disable and revokes empty reviews", async () => {
+  const { t, ids: { entryId }, owner, visitor } = await setup();
+  const reviewId = await owner.mutation(api.reviews.publish, { entryId, showUsername: false });
+  const read = () => t.query(api.reviews.getPublicReview, { reviewId });
+  const edit = (notes: string) => owner.mutation(api.mediaEntries.updateMediaEntry, { id: entryId, notes });
+  await edit("Draft");
+  await assert.rejects(visitor.mutation(api.reviews.setSync, { entryId, sync: true }));
+  assert.equal((await read())?.notes, "Loved it");
+  await owner.mutation(api.reviews.setSync, { entryId, sync: true });
+  assert.equal((await read())?.notes, "Draft");
+  await edit("New version");
+  assert.equal((await read())?.notes, "New version");
+  assert.equal((await read())?.username, undefined);
+  await owner.mutation(api.reviews.setSync, { entryId, sync: false });
+  await edit("Private");
+  assert.equal((await read())?.notes, "New version");
+  await owner.mutation(api.reviews.setSync, { entryId, sync: true });
+  await edit("   ");
+  assert.equal(await read(), null);
+});

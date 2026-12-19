@@ -170,6 +170,7 @@ export default defineSchema({
         userId: v.id("users"),
         entryId: v.id("mediaEntries"),
         showUsername: v.boolean(),
+        sync: v.optional(v.boolean()),
         snapshot: v.object({
             catalogId: v.optional(v.id("catalog")),
             title: v.string(),

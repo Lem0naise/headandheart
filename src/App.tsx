@@ -1,5 +1,7 @@
 "use client";
 
+import { reviewDate } from "./reviewDate";
+
 import {
   useConvexAuth,
   useConvex,
@@ -4670,6 +4672,9 @@ function ReviewPublisher({ entry }: { entry: MediaEntry }) {
   const { data: review, error } = useOptionalQuery(api.reviews.getMyReview, { entryId });
   const publish = useMutation(api.reviews.publish);
   const unpublish = useMutation(api.reviews.unpublish);
+  const setSync = useMutation(api.reviews.setSync);
+  const [autoSync, setAutoSync] = useState(false);
+  const sync = review ? Boolean(review.sync) : autoSync;
   const setAttribution = useMutation(api.reviews.setAttribution);
   const [named, setNamed] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -4695,7 +4700,7 @@ function ReviewPublisher({ entry }: { entry: MediaEntry }) {
     <details className="review-publisher">
       <summary>{review ? "Published review" : "Publish review"}</summary>
       <p>Anyone can read and search for this page, even if your profile is private. It includes the title, cover, creator, year, date logged, rating and main notes.</p>
-      <p>Later journal edits stay off this page until you update it. Other sites may keep previews after you unpublish.</p>
+      <p>Other sites may keep previews after you unpublish.</p>
       <label>
         <input type="checkbox" disabled={busy} checked={showUsername} onChange={event => {
           const checked = event.target.checked;
@@ -4704,13 +4709,23 @@ function ReviewPublisher({ entry }: { entry: MediaEntry }) {
         }} /> Show my username and profile link
       </label>
       <label>
+        <input type="checkbox" checked={sync} disabled={busy || (!canPublish && !sync)}
+          onChange={event => {
+            const checked = event.target.checked;
+            if (!review) setAutoSync(checked);
+            else void run(() => setSync({ entryId, sync: checked }),
+              checked ? "Review updated and syncing." : "Automatic updates off.");
+          }} /> Keep published review in sync
+      </label>
+      <p>Sync shares the current entry and future edits and re-logs immediately. Clearing the main notes unpublishes the review. With sync off, use Update from entry to share changes.</p>
+      <label>
         <input type="checkbox" role="switch" checked={Boolean(review)} disabled={busy}
           onChange={() => {
             if (review) {
               if (window.confirm("Unpublish this review? Its current link will stop working.")) {
                 void run(() => unpublish({ entryId }), "Review unpublished.");
               }
-            } else void run(() => publish({ entryId, showUsername }), "Review published.");
+            } else void run(() => publish({ entryId, showUsername, sync }), "Review published.");
           }} /> Publish review
       </label>
       {review && <>
@@ -4718,7 +4733,7 @@ function ReviewPublisher({ entry }: { entry: MediaEntry }) {
         <div className="flex flex-wrap gap-2">
           <button type="button" className="btn btn-primary btn-sm" disabled={busy}
             onClick={() => void run(() => navigator.clipboard.writeText(url), "Link copied.")}>Copy link</button>
-          {canPublish && <button type="button" className="btn btn-ghost btn-sm" disabled={busy}
+          {canPublish && !sync && <button type="button" className="btn btn-ghost btn-sm" disabled={busy}
             onClick={() => void run(() => publish({ entryId, showUsername }), "Published review updated.")}>Update from entry</button>}
         </div>
       </>}
@@ -4742,7 +4757,7 @@ function PublicReviewPage({ reviewId }: { reviewId: string }) {
     <article className={`collection-content page-sheet review-sheet type-${review.type}`}>
       <div className="review-byline">
         {review.username && <a className="see-all-activity-btn" href={`/u/${encodeURIComponent(review.username)}`}>@{review.username}</a>}
-        <span>{media?.label} review · {formatShortDate(review.dateWatched)}</span>
+        <span>{media?.label} review · {reviewDate(review.dateWatched)}</span>
       </div>
       <div className="review-work">
         {review.posterUrl && <img alt="" src={review.posterUrl} referrerPolicy="no-referrer" />}
@@ -7809,6 +7824,7 @@ function SettingsPage({
               <a href={`/u/${settings.username}/reviews`}>Review archive</a>
               <a href={`/u/${settings.username}/reviews.xml`}>RSS feed</a>
               <a href={`/api/reviews/@${settings.username}`}>JSON feed</a>
+              <a href="https://github.com/Lem0naise/headandheart/blob/main/docs/review-integration.md">API guide</a>
             </nav>
           )}
           <h3 className="mt-4">What appears on your profile</h3>
