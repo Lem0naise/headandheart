@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import {
     computeWrappedStats,
+    isHeadHeartEntry,
     friendlyType,
     getAvailableYears,
     getNormalizedScore,
@@ -8,6 +9,7 @@ import {
     type MediaEntry,
     type MediaType,
 } from "./types";
+import { HeadHeartDial } from "./HeadHeartDial";
 import { StatCard, TasteGalaxy } from "./Stats";
 
 export interface WrappedViewProps {
@@ -87,8 +89,7 @@ function formatEntryScore(entry: MediaEntry, fallbackScore: number | null): stri
         (entry.headRating != null && entry.heartRating != null ? "head_heart" : undefined);
 
     if (sys === "head_heart" && entry.headRating != null && entry.heartRating != null) {
-        const avg = (entry.headRating + entry.heartRating) / 2;
-        return `${avg.toFixed(1)} · H${entry.headRating}/♥${entry.heartRating}`;
+        return `Head ${entry.headRating} · Heart ${entry.heartRating}`;
     }
     if (sys === "stars_5" && entry.rating != null) {
         return `${entry.rating.toFixed(entry.rating % 1 === 0 ? 0 : 1)}★`;
@@ -112,6 +113,7 @@ function formatCompactScore(entry: MediaEntry): string | null {
         entry.ratingSystem ??
         (entry.headRating != null && entry.heartRating != null ? "head_heart" : undefined);
 
+    if (isHeadHeartEntry(entry)) return `H${entry.headRating} · ♥${entry.heartRating}`;
     if (score === null) return null;
     if (sys === "thumbs" && entry.rating != null) {
         return entry.rating === 1 ? "👍" : "👎";
@@ -907,7 +909,9 @@ export default function WrappedView({
                                         {entry.creator ? ` · ${entry.creator}` : ""}
                                     </span>
                                 </span>
-                                {score !== null && (
+                                {isHeadHeartEntry(entry) ? (
+                                    <HeadHeartDial head={entry.headRating} heart={entry.heartRating} size={40} />
+                                ) : score !== null && (
                                     <span className="diary-score">{score.toFixed(1)}</span>
                                 )}
                             </div>
@@ -986,7 +990,9 @@ export default function WrappedView({
                             subtitle="Grew on you the second time around"
                             entry={wrapped.biggestGlowUp.entry}
                             accent="var(--color-accent)"
-                            badge={`${wrapped.biggestGlowUp.previousScore.toFixed(1)} → ${wrapped.biggestGlowUp.currentScore.toFixed(1)} (+${wrapped.biggestGlowUp.delta.toFixed(1)})`}
+                            badge={wrapped.biggestGlowUp.bothStars
+                                ? `${wrapped.biggestGlowUp.previousScore.toFixed(1)}★ → ${wrapped.biggestGlowUp.currentScore.toFixed(1)}★ (+${wrapped.biggestGlowUp.delta.toFixed(1)})`
+                                : `+${wrapped.biggestGlowUp.delta.toFixed(1)} since your earlier rating`}
                         />
                     )}
 

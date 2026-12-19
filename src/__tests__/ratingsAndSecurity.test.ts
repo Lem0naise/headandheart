@@ -398,6 +398,9 @@ describe("Scoring, Stats & Wrapped simulations with half-stars and mixed scales"
     assert.equal(wrapped.biggestGlowUp?.previousScore, 3.5);
     assert.equal(wrapped.biggestGlowUp?.currentScore, 5);
     assert.equal(wrapped.biggestGlowUp?.delta, 1.5);
+    assert.equal(wrapped.biggestGlowUp?.bothStars, false);
+    const stars = { ...entries[1], relogs: entries[0].relogs };
+    assert.equal(computeWrappedStats([stars], 2026).biggestGlowUp?.bothStars, true);
   });
 });
 
@@ -1269,6 +1272,16 @@ describe("Friend taste comparison logic (convex/compareLogic)", () => {
     assert.equal(result.disagreements[0].viewerScore, 5);
     assert.equal(result.disagreements[0].friendScore, 4);
     assert.equal(result.disagreements[0].delta, 1);
+  });
+
+  it("keeps both axes on recommendations while ranking by normalized score", () => {
+    const result = buildFriendComparison([], [
+      entry({ title: "Friend pick", ratingSystem: "head_heart", headRating: 4, heartRating: 5 }),
+    ]);
+    const [pick] = result.recommendations;
+    assert.equal(pick.friendHead, 4);
+    assert.equal(pick.friendHeart, 5);
+    assert.equal(pick.friendScore, 4.5);
   });
 
   it("computes taste match percentage, disagreements, agreements, and recommendations", () => {

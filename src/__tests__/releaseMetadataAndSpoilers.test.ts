@@ -161,6 +161,13 @@ void test("decade statistics group entries with release years chronologically", 
     ]
   );
   assert.deepEqual(computeJournalStats(entries).releaseDecades, decades);
+  assert.equal(decades[0].axisAverages, null);
+  const [mixed] = computeReleaseDecadeStats([
+    make(1998, 5),
+    { ...make(1995), ratingSystem: "head_heart", headRating: 0, heartRating: 4 },
+    { ...make(1999), ratingSystem: "head_heart", headRating: 3, heartRating: 5 },
+  ]);
+  assert.deepEqual(mixed.axisAverages, { head: 1.5, heart: 4.5, count: 2 });
 });
 
 void test("status transitions and manual updates preserve, edit, and clear release metadata and spoiler flags", async () => {

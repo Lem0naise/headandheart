@@ -38,6 +38,8 @@ export interface CompareRecommendation {
   creator?: string;
   posterUrl?: string;
   friendScore: number;
+  friendHead?: number;
+  friendHeart?: number;
 }
 
 export interface CompareResult {
@@ -216,6 +218,8 @@ export function buildFriendComparison(
       creator: entry.creator,
       posterUrl: entry.posterUrl,
       friendScore: score,
+      friendHead: entry.headRating,
+      friendHeart: entry.heartRating,
     });
   }
   recommendations.sort(

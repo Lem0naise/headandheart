@@ -90,8 +90,6 @@ export function HeadHeartDial({
 }: HeadHeartDialProps): React.JSX.Element {
   const headValue = clampAxisValue(head);
   const heartValue = clampAxisValue(heart);
-  const avg = ((headValue + heartValue) / 2).toFixed(1);
-  const zero = headValue === 0 && heartValue === 0;
 
   const headDimmed = highlightAxis === "heart";
   const heartDimmed = highlightAxis === "head";
@@ -109,7 +107,7 @@ export function HeadHeartDial({
       height={size}
       viewBox="0 0 40 40"
       role="img"
-      aria-label={`Head ${headValue} of 5, Heart ${heartValue} of 5, average ${avg}`}
+      aria-label={`Head ${headValue} of 5, Heart ${heartValue} of 5`}
     >
       <title>{`Head ${headValue}/5 · Heart ${heartValue}/5`}</title>
       {HEAD_ARCS.map((d, i) => (
@@ -134,17 +132,23 @@ export function HeadHeartDial({
           opacity={heartOpacity}
         />
       ))}
-      <text
-        x="20"
-        y="22.1"
+      <line
+        x1="20" y1="13.4" x2="20" y2="23.4"
+        stroke="var(--app-text)" strokeWidth="0.85" strokeLinecap="round"
+        opacity="0.25" aria-hidden="true"
+      />
+      <g
         textAnchor="middle"
-        fontSize="11.2"
-        fontWeight="700"
-        fill={zero ? "var(--app-muted)" : "var(--app-text)"}
-        fontFamily="system-ui, -apple-system, sans-serif"
+        fontFamily="var(--font-hand)"
+        fontSize="14.5"
+        fontWeight="400"
+        strokeWidth="0.45"
+        strokeLinejoin="round"
+        paintOrder="stroke fill"
       >
-        {avg}
-      </text>
+        <text x="14.4" y="23.2" fill="var(--hh-head)" stroke="var(--hh-head)" opacity={headOpacity}>{headValue}</text>
+        <text x="25.6" y="23.2" fill="var(--hh-heart)" stroke="var(--hh-heart)" opacity={heartOpacity}>{heartValue}</text>
+      </g>
       <HeadGlyph opacity={headOpacity} />
       <HeartGlyph opacity={heartOpacity} />
     </svg>

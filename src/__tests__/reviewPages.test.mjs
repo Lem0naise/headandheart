@@ -74,7 +74,12 @@ test("archive HTML, RSS and JSON share the same opt-in query and escape review t
     } else {
       assert.match(body, /rel="alternate"/);
       assert.match(body, /<svg class="hh-dial" width="64" height="64"/);
-      assert.match(body, /aria-label="Head 5 of 5, Heart 4 of 5, average 4.5"/);
+      assert.match(body, /aria-label="Head 5 of 5, Heart 4 of 5"/);
+      assert.match(body, /<line [^>]*x1="20"[^>]*x2="20"[^>]*aria-hidden="true"/);
+      assert.match(body, /font-family="var\(--font-hand\)" font-size="14\.5"/);
+      assert.match(body, /<text [^>]*fill="var\(--hh-head\)"[^>]*>5<\/text>/);
+      assert.match(body, /<text [^>]*fill="var\(--hh-heart\)"[^>]*>4<\/text>/);
+      assert.doesNotMatch(body, /average 4.5|>4\.5<|>9\/10</);
       assert.doesNotMatch(body, /<p>[^<]*Head 5/);
     }
   }

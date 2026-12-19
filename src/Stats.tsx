@@ -566,11 +566,7 @@ export default function StatsView({
                 value={stats.total.toString()}
                 detail={activeYear !== null ? `in ${activeYear}` : "entries"}
             />
-            <StatCard
-                label="Average"
-                value={stats.ratedCount > 0 ? stats.averageRating.toFixed(1) : "—"}
-                detail={stats.ratedCount > 0 ? `across ${stats.ratedCount} rated` : "no ratings yet"}
-            />
+            <RatingSummary stats={stats} />
             <StatCard label="Top type" value={stats.topTypeLabel} detail={`${stats.topTypeCount} logged`} />
             <StatCard
                 label={activeYear !== null && activeYear !== currentYear ? "Best streak" : "Streak"}
@@ -791,8 +787,14 @@ export default function StatsView({
                                         />
                                     </div>
                                     <strong className="text-xs">{row.count}</strong>
-                                    <span className="text-xs opacity-60 w-14 text-right">
-                                        {row.averageRating !== null
+                                    <span className="text-xs w-20 text-right">
+                                        {row.axisAverages ? (
+                                            <span title={`Head and Heart averages across ${row.axisAverages.count} paired ratings`}>
+                                                <span style={{ color: "var(--hh-head)" }}>H {row.axisAverages.head.toFixed(1)}</span>
+                                                {" · "}
+                                                <span style={{ color: "var(--hh-heart)" }}>♥ {row.axisAverages.heart.toFixed(1)}</span>
+                                            </span>
+                                        ) : row.averageRating !== null
                                             ? `${row.averageRating.toFixed(1)}★`
                                             : "—"}
                                     </span>
@@ -830,7 +832,9 @@ export default function StatsView({
                                             <div key={row.title} className="world-compare-detail-row">
                                                 <span className="min-w-0 truncate">{row.title}</span>
                                                 <span className="text-xs opacity-75">
-                                                    You {row.score.toFixed(1)} · World {row.global.toFixed(1)} ·{" "}
+                                                    You {isHeadHeartEntry(row.entry)
+                                                        ? <HeadHeartDial head={row.entry.headRating} heart={row.entry.heartRating} size={36} />
+                                                        : row.score.toFixed(1)} · World {row.global.toFixed(1)} ·{" "}
                                                     <strong>{row.diff > 0 ? "+" : ""}{row.diff.toFixed(1)}</strong>
                                                 </span>
                                             </div>
@@ -1030,6 +1034,22 @@ export function Section({ title, children }: { title: string; children: React.Re
             {children}
         </section>
     );
+}
+
+export function RatingSummary({ stats }: { stats: ReturnType<typeof computeJournalStats> }) {
+    const count = stats.hhEntries.length;
+    if (count) {
+        return <StatCard
+            label="Avg Head · Heart"
+            value={`${stats.averageHead.toFixed(1)} · ${stats.averageHeart.toFixed(1)}`}
+            detail={`${count} paired rating${count === 1 ? "" : "s"}`}
+        />;
+    }
+    return <StatCard
+        label="Average"
+        value={stats.ratedCount > 0 ? stats.averageRating.toFixed(1) : "—"}
+        detail={stats.ratedCount > 0 ? `across ${stats.ratedCount} rated` : "no ratings yet"}
+    />;
 }
 
 export function StatCard({ label, value, detail }: { label: string; value: string; detail: string }) {
@@ -1546,7 +1566,7 @@ function useWorldComparison(entries: MediaEntry[], enabled = true) {
         return map;
     }, [linkedRatings]);
 
-    type WorldDetail = { title: string; score: number; global: number; diff: number };
+    type WorldDetail = { title: string; entry: MediaEntry; score: number; global: number; diff: number };
     const linkedDetails = useMemo<WorldDetail[]>(() => {
         const details: WorldDetail[] = [];
         for (const entry of linkedEntries) {
@@ -1554,7 +1574,7 @@ function useWorldComparison(entries: MediaEntry[], enabled = true) {
             if (score === null) continue;
             const global = globalByCatalogId.get(entry.catalogId);
             if (global === undefined) continue;
-            details.push({ title: entry.title, score, global, diff: score - global });
+            details.push({ title: entry.title, entry, score, global, diff: score - global });
         }
         return details;
     }, [linkedEntries, globalByCatalogId]);
@@ -1576,6 +1596,7 @@ function useWorldComparison(entries: MediaEntry[], enabled = true) {
                     if (result.globalRating === null) return null;
                     return {
                         title: entry.title,
+                        entry,
                         score,
                         global: result.globalRating,
                         diff: score - result.globalRating,
