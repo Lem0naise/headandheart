@@ -1351,6 +1351,7 @@ export function computeWrappedStats(allEntries: MediaEntry[], year: number) {
   // Biggest rewatch / reread glow-up (score increased compared to an earlier relog)
   let biggestGlowUp: {
     entry: MediaEntry;
+    bothStars: boolean;
     previousScore: number;
     currentScore: number;
     delta: number;
@@ -1371,7 +1372,7 @@ export function computeWrappedStats(allEntries: MediaEntry[], year: number) {
       if (prevScore === null) continue;
       const delta = curScore - prevScore;
       if (delta > 0 && (!biggestGlowUp || delta > biggestGlowUp.delta)) {
-        biggestGlowUp = { entry: e, previousScore: prevScore, currentScore: curScore, delta };
+        biggestGlowUp = { entry: e, bothStars: e.ratingSystem === "stars_5" && r.ratingSystem === "stars_5", previousScore: prevScore, currentScore: curScore, delta };
       }
     }
   }

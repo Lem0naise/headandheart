@@ -398,6 +398,9 @@ describe("Scoring, Stats & Wrapped simulations with half-stars and mixed scales"
     assert.equal(wrapped.biggestGlowUp?.previousScore, 3.5);
     assert.equal(wrapped.biggestGlowUp?.currentScore, 5);
     assert.equal(wrapped.biggestGlowUp?.delta, 1.5);
+    assert.equal(wrapped.biggestGlowUp?.bothStars, false);
+    const stars = { ...entries[1], relogs: entries[0].relogs };
+    assert.equal(computeWrappedStats([stars], 2026).biggestGlowUp?.bothStars, true);
   });
 });
 

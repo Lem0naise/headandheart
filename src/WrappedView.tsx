@@ -990,7 +990,9 @@ export default function WrappedView({
                             subtitle="Grew on you the second time around"
                             entry={wrapped.biggestGlowUp.entry}
                             accent="var(--color-accent)"
-                            badge={`+${wrapped.biggestGlowUp.delta.toFixed(1)} since your earlier rating`}
+                            badge={wrapped.biggestGlowUp.bothStars
+                                ? `${wrapped.biggestGlowUp.previousScore.toFixed(1)}★ → ${wrapped.biggestGlowUp.currentScore.toFixed(1)}★ (+${wrapped.biggestGlowUp.delta.toFixed(1)})`
+                                : `+${wrapped.biggestGlowUp.delta.toFixed(1)} since your earlier rating`}
                         />
                     )}
 
