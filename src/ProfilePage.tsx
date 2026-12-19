@@ -29,6 +29,7 @@ import {
   MediaTypeFilterBar,
   Section,
   StatCard,
+  RatingSummary,
   TasteGalaxy,
   YearlyGoalsSection,
 } from "./Stats";
@@ -1165,11 +1166,7 @@ export default function ProfilePage({
         <Section title="Journal Stats">
           <div className="stats-grid">
             <StatCard label="Finished" value={stats.total.toString()} detail="entries" />
-            <StatCard
-              label="Average"
-              value={stats.ratedCount > 0 ? stats.averageRating.toFixed(1) : "—"}
-              detail={stats.ratedCount > 0 ? `across ${stats.ratedCount} rated` : "no ratings yet"}
-            />
+            <RatingSummary stats={stats} />
             <StatCard label="Top type" value={stats.topTypeLabel} detail={`${stats.topTypeCount} logged`} />
             <StatCard label="Streak" value={`${stats.currentStreak}`} detail="weeks" />
           </div>

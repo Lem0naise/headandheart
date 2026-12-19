@@ -51,17 +51,11 @@ function mediaLabel(type: CompareMediaType): string {
   }
 }
 
-function formatScore(score: number | null): string {
-  return score === null ? "—" : score.toFixed(1);
-}
-
-function scoreDetail(
-  head: number | undefined,
-  heart: number | undefined,
-  score: number | null
-): string {
-  if (head != null && heart != null) return `Head ${head} · Heart ${heart}`;
-  return score === null ? "Unrated" : `${score.toFixed(1)} / 5`;
+function comparisonRating(head: number | undefined, heart: number | undefined, score: number | null) {
+  if (head != null && heart != null) {
+    return <HeadHeartDial head={head} heart={heart} size={44} />;
+  }
+  return <strong>{score === null ? "Unrated" : `${score.toFixed(1)} / 5`}</strong>;
 }
 
 function CompareTitleCard({
@@ -76,7 +70,7 @@ function CompareTitleCard({
   showDelta?: boolean;
 }) {
   const delta = item.delta;
-  let deltaText = "Same score";
+  let deltaText = "Same overall score";
   let deltaTone = "flat";
   if (delta !== null && Math.abs(delta) > 0.001) {
     const leader = delta > 0 ? viewerName : friendName;
@@ -113,25 +107,13 @@ function CompareTitleCard({
           <div className="compare-score-box viewer">
             <span className="compare-score-label">{viewerName}</span>
             <span className="compare-score-main">
-              {item.viewerHead != null && item.viewerHeart != null && (
-                <HeadHeartDial head={item.viewerHead} heart={item.viewerHeart} size={30} />
-              )}
-              <strong>{formatScore(item.viewerScore)}</strong>
-            </span>
-            <span className="compare-score-detail">
-              {scoreDetail(item.viewerHead, item.viewerHeart, item.viewerScore)}
+              {comparisonRating(item.viewerHead, item.viewerHeart, item.viewerScore)}
             </span>
           </div>
           <div className="compare-score-box friend">
             <span className="compare-score-label">{friendName}</span>
             <span className="compare-score-main">
-              {item.friendHead != null && item.friendHeart != null && (
-                <HeadHeartDial head={item.friendHead} heart={item.friendHeart} size={30} />
-              )}
-              <strong>{formatScore(item.friendScore)}</strong>
-            </span>
-            <span className="compare-score-detail">
-              {scoreDetail(item.friendHead, item.friendHeart, item.friendScore)}
+              {comparisonRating(item.friendHead, item.friendHeart, item.friendScore)}
             </span>
           </div>
         </div>
@@ -435,7 +417,7 @@ export default function CompareView({
         <p className="margin-note">
           {comparison.sharedRatedCount === 0
             ? "You don't have any shared rated titles yet. Rate some of the same things to compare."
-            : "You gave every shared title the same score. Suspiciously in sync."}
+            : "Your overall scores match on every shared title."}
         </p>
       ) : (
         <div className="compare-title-list">
@@ -525,7 +507,7 @@ export default function CompareView({
                   {mediaLabel(item.type)}
                 </div>
                 <span className="compare-rec-score">
-                  {friend.displayName}: {item.friendScore.toFixed(1)} / 5
+                  {friend.displayName}: {comparisonRating(item.friendHead, item.friendHeart, item.friendScore)}
                 </span>
               </div>
             </div>

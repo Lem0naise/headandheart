@@ -948,16 +948,22 @@ export interface ReleaseDecadeStat {
   count: number;
   ratedCount: number;
   averageRating: number | null;
+  axisAverages: { head: number; heart: number; count: number } | null;
 }
 
 /** Groups entries with a valid optional release year into chronological decade buckets. */
 export function computeReleaseDecadeStats(entries: MediaEntry[]): ReleaseDecadeStat[] {
-  const buckets = new Map<number, { count: number; ratedCount: number; scoreSum: number }>();
+  const buckets = new Map<number, { count: number; ratedCount: number; scoreSum: number; head: number; heart: number; paired: number }>();
   for (const entry of entries) {
     const year = entry.releaseYear;
     if (year === undefined || !Number.isInteger(year) || year < 1000 || year > 2100) continue;
     const decade = Math.floor(year / 10) * 10;
-    const bucket = buckets.get(decade) ?? { count: 0, ratedCount: 0, scoreSum: 0 };
+    const bucket = buckets.get(decade) ?? { count: 0, ratedCount: 0, scoreSum: 0, head: 0, heart: 0, paired: 0 };
+    if (isHeadHeartEntry(entry)) {
+      bucket.head += entry.headRating;
+      bucket.heart += entry.heartRating;
+      bucket.paired++;
+    }
     bucket.count++;
     const score = getNormalizedScore(entry);
     if (score !== null) {
@@ -973,6 +979,11 @@ export function computeReleaseDecadeStats(entries: MediaEntry[]): ReleaseDecadeS
       label: `${decade}s`,
       count: bucket.count,
       ratedCount: bucket.ratedCount,
+      axisAverages: bucket.paired ? {
+        head: bucket.head / bucket.paired,
+        heart: bucket.heart / bucket.paired,
+        count: bucket.paired,
+      } : null,
       averageRating: bucket.ratedCount > 0 ? bucket.scoreSum / bucket.ratedCount : null,
     }));
 }

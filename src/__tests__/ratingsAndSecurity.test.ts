@@ -1271,6 +1271,16 @@ describe("Friend taste comparison logic (convex/compareLogic)", () => {
     assert.equal(result.disagreements[0].delta, 1);
   });
 
+  it("keeps both axes on recommendations while ranking by normalized score", () => {
+    const result = buildFriendComparison([], [
+      entry({ title: "Friend pick", ratingSystem: "head_heart", headRating: 4, heartRating: 5 }),
+    ]);
+    const [pick] = result.recommendations;
+    assert.equal(pick.friendHead, 4);
+    assert.equal(pick.friendHeart, 5);
+    assert.equal(pick.friendScore, 4.5);
+  });
+
   it("computes taste match percentage, disagreements, agreements, and recommendations", () => {
     const viewer = [
       entry({ title: "Loved", ratingSystem: "stars_5", rating: 5, dateWatched: 10 }),

@@ -1,4 +1,5 @@
-import { useRef, useMemo, useState, type FormEvent } from "react";
+import { useRef, useMemo, useState, type ReactNode, type FormEvent } from "react";
+import { HeadHeartDial } from "./HeadHeartDial";
 import { useMutation, useQuery } from "convex/react";
 import { navigateClientPath } from "./urlState";
 import { ConvexError } from "convex/values";
@@ -96,7 +97,7 @@ function statusLabel(status: AppMode): string {
 
 function formatListItemRating(
   item: HydratedListItem
-): { label: string; title: string } | null {
+): { label: ReactNode; title: string } | null {
   const score = getNormalizedScore({
     _id: item.itemId as Id<"mediaEntries">,
     title: item.title,
@@ -121,7 +122,7 @@ function formatListItemRating(
   }
   if (sys === "head_heart" && item.headRating != null && item.heartRating != null) {
     return {
-      label: `★ ${score.toFixed(1)}`,
+      label: <HeadHeartDial head={item.headRating} heart={item.heartRating} size={40} />,
       title: `Head ${item.headRating}/5 · Heart ${item.heartRating}/5`,
     };
   }
