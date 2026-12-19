@@ -132,14 +132,22 @@ export function HeadHeartDial({
           opacity={heartOpacity}
         />
       ))}
+      <line
+        x1="20" y1="13.4" x2="20" y2="23.4"
+        stroke="var(--app-text)" strokeWidth="0.85" strokeLinecap="round"
+        opacity="0.25" aria-hidden="true"
+      />
       <g
         textAnchor="middle"
-        fontSize="12"
-        fontWeight="700"
-        fontFamily="system-ui, -apple-system, sans-serif"
+        fontFamily="var(--font-hand)"
+        fontSize="14.5"
+        fontWeight="400"
+        strokeWidth="0.45"
+        strokeLinejoin="round"
+        paintOrder="stroke fill"
       >
-        <text x="14.6" y="22.6" fill="var(--hh-head)" opacity={headOpacity}>{headValue}</text>
-        <text x="25.4" y="22.6" fill="var(--hh-heart)" opacity={heartOpacity}>{heartValue}</text>
+        <text x="14.4" y="23.2" fill="var(--hh-head)" stroke="var(--hh-head)" opacity={headOpacity}>{headValue}</text>
+        <text x="25.6" y="23.2" fill="var(--hh-heart)" stroke="var(--hh-heart)" opacity={heartOpacity}>{heartValue}</text>
       </g>
       <HeadGlyph opacity={headOpacity} />
       <HeartGlyph opacity={heartOpacity} />
