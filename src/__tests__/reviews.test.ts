@@ -273,3 +273,13 @@ void test("sync is owner-only, refreshes immediately, freezes on disable and rev
   await edit("   ");
   assert.equal(await read(), null);
 });
+
+void test("profile preview never includes restricted profiles or library fields", async () => {
+  const { t, ids, owner } = await setup();
+  const args = { username: "alex" };
+  assert.deepEqual(await t.query(api.users.getPublicProfilePreview, args), { username: "alex", avatarUrl: null });
+  for (const profilePrivacy of ["friends", "private"] as const) {
+    await t.run(ctx => ctx.db.patch("userSettings", ids.settings, { profilePrivacy }));
+    assert.equal(await owner.query(api.users.getPublicProfilePreview, args), null);
+  }
+});

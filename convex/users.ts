@@ -1669,3 +1669,18 @@ export const getProfileByUsername = query({
     });
   },
 });
+
+// Always use signed-out visibility, even when called by the owner.
+export const getPublicProfilePreview = query({
+  args: { username: v.string() },
+  handler: async (ctx, args) => {
+    const username = normalizeUsername(args.username);
+    if (!username) return null;
+    const settings = await ctx.db.query("userSettings")
+      .withIndex("by_username", q => q.eq("username", username)).first();
+    if (settings?.profilePrivacy !== "public" || !await ctx.db.get("users", settings.userId)) return null;
+    const { displayName, bio, avatarStorageId } = settings;
+    const avatarUrl = avatarStorageId ? await ctx.storage.getUrl(avatarStorageId) : null;
+    return { username, displayName, bio, avatarUrl };
+  },
+});
