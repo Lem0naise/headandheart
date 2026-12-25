@@ -5349,17 +5349,14 @@ function MediaDetailModal({
               <div className="detail-scorecard-main">
                 {entry && <RatingBadge entry={entry} size={44} />}
                 {!readOnly && (
-                  friendRatingsError ? (
-                    <span role="status">Friend ratings are unavailable right now.</span>
-                  ) : friendsWhoRated === undefined ? (
-                    <span role="status">Loading friend ratings…</span>
-                  ) : friendsWhoRated.length > 0 ? (
-                    <button ref={friendRatingsTriggerRef} type="button" className="friend-ratings-link" onClick={() => setShowFriendRatings(true)}>
-                      {friendsWhoRated.length} {friendsWhoRated.length === 1 ? "friend has" : "friends have"} rated this →
-                    </button>
-                  ) : (
-                    <span>No friends have rated this</span>
-                  )
+                  <button
+                    ref={friendRatingsTriggerRef}
+                    type="button"
+                    className="friend-ratings-link"
+                    onClick={() => setShowFriendRatings(true)}
+                  >
+                    Friends who rated this →
+                  </button>
                 )}
               </div>
             </div>
