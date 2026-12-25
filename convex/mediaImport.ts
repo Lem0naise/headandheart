@@ -8,7 +8,7 @@ import {
   type QueryCtx,
 } from "./_generated/server";
 import { internal } from "./_generated/api";
-import type { Id } from "./_generated/dataModel";
+import type { Doc, Id } from "./_generated/dataModel";
 import { getAuthUserId } from "@convex-dev/auth/server";
 import { ratingSystemValidator } from "./users";
 import { validateRatings } from "./ratingHelpers";
@@ -102,7 +102,7 @@ type OwnMetadataSets = {
   releaseYears: Set<number>;
 };
 
-const BACKFILL_BATCH_SIZE = 10;
+const BACKFILL_BATCH_SIZE = 25;
 const MAX_BACKFILL_TARGETS = 5000;
 const LOCAL_LINK_SAMPLE_LIMIT = 64;
 
@@ -175,6 +175,27 @@ export const importMediaRows = mutation({
 
     const strategy = args.duplicateStrategy ?? (args.mode === "replace" ? "allow" : "skip");
 
+    const catalogRefCache = new Map<string, Promise<Id<"catalog"> | undefined>>();
+    const validateCatalogRefCached = (catalogId: Id<"catalog"> | undefined, type: MediaType) => {
+      if (!catalogId) return Promise.resolve(undefined);
+      const key = `${type}:${catalogId}`;
+      let pending = catalogRefCache.get(key);
+      if (!pending) {
+        pending = validateCatalogRef(ctx, catalogId, type);
+        catalogRefCache.set(key, pending);
+      }
+      return pending;
+    };
+    const catalogDocCache = new Map<string, Promise<Doc<"catalog"> | null>>();
+    const getCatalogDocCached = (catalogId: Id<"catalog">) => {
+      let pending = catalogDocCache.get(catalogId);
+      if (!pending) {
+        pending = ctx.db.get("catalog", catalogId);
+        catalogDocCache.set(catalogId, pending);
+      }
+      return pending;
+    };
+
     const [existingLibrary, existingWishlist, existingCurrently, existingDnf] = await Promise.all([
       ctx.db.query("mediaEntries").withIndex("by_user", (q) => q.eq("userId", userId)).collect(),
       ctx.db.query("wishlistItems").withIndex("by_user", (q) => q.eq("userId", userId)).collect(),
@@ -189,18 +210,18 @@ export const importMediaRows = mutation({
     for (const item of existingDnf) addOwnMetadata(ownMetadata, item);
 
     if (args.mode === "replace") {
-      const existingListItems = await ctx.db
-        .query("listItems")
-        .withIndex("by_user", (q) => q.eq("userId", userId))
-        .collect();
-      for (const item of existingListItems) await ctx.db.delete("listItems", item._id);
-      const publications = await ctx.db.query("reviewPublications")
-        .withIndex("by_user", q => q.eq("userId", userId)).collect();
-      for (const review of publications) await ctx.db.delete("reviewPublications", review._id);
-      for (const item of existingLibrary) await ctx.db.delete("mediaEntries", item._id);
-      for (const item of existingWishlist) await ctx.db.delete("wishlistItems", item._id);
-      for (const item of existingCurrently) await ctx.db.delete("currentlyItems", item._id);
-      for (const item of existingDnf) await ctx.db.delete("dnfItems", item._id);
+      const [existingListItems, publications] = await Promise.all([
+        ctx.db.query("listItems").withIndex("by_user", (q) => q.eq("userId", userId)).collect(),
+        ctx.db.query("reviewPublications").withIndex("by_user", (q) => q.eq("userId", userId)).collect(),
+      ]);
+      await Promise.all([
+        ...existingListItems.map((item) => ctx.db.delete("listItems", item._id)),
+        ...publications.map((review) => ctx.db.delete("reviewPublications", review._id)),
+        ...existingLibrary.map((item) => ctx.db.delete("mediaEntries", item._id)),
+        ...existingWishlist.map((item) => ctx.db.delete("wishlistItems", item._id)),
+        ...existingCurrently.map((item) => ctx.db.delete("currentlyItems", item._id)),
+        ...existingDnf.map((item) => ctx.db.delete("dnfItems", item._id)),
+      ]);
     }
 
     // Rows with a verified catalog id match only that catalog work, keeping
@@ -258,7 +279,7 @@ export const importMediaRows = mutation({
         let creator = onlyValue(own.creators);
         let releaseYear = onlyValue(own.releaseYears);
         if (catalogId) {
-          const catalog = await ctx.db.get("catalog", catalogId);
+          const catalog = await getCatalogDocCached(catalogId);
           if (!catalog || catalog.type !== req.type) {
             catalogId = undefined;
           } else {
@@ -300,13 +321,13 @@ export const importMediaRows = mutation({
         ? {}
         : localMetadata.get(metadataKey(row.type, trimmedTitle)) ?? {};
       const resolvedCatalogId = row.catalogId
-        ? await validateCatalogRef(ctx, row.catalogId, row.type)
+        ? await validateCatalogRefCached(row.catalogId, row.type)
         : local.catalogId;
       const effectiveCreator = row.creator ?? local.creator;
       const effectivePoster = row.posterUrl ?? local.posterUrl;
       let effectiveReleaseYear = row.releaseYear ?? local.releaseYear;
       if (effectiveReleaseYear === undefined && resolvedCatalogId) {
-        const linkedCatalog = await ctx.db.get("catalog", resolvedCatalogId);
+        const linkedCatalog = await getCatalogDocCached(resolvedCatalogId);
         effectiveReleaseYear = parseReleaseYear(linkedCatalog?.year);
       }
       const effectiveNotesSpoiler = row.notesSpoiler === true ? true : undefined;
@@ -1174,21 +1195,22 @@ export const completeBackfillBatch = internalMutation({
   handler: async (ctx, args) => {
     const job = await ctx.db.get("importJobs", args.jobId);
     if (!job || job.status === "cancelled" || job.status === "done") return;
-    let enriched = 0;
-    for (const result of args.results) {
-      const changed = await patchBackfillDoc(
-        ctx,
-        job.userId,
-        { status: result.status, id: result.id },
-        {
-          posterUrl: result.posterUrl,
-          creator: result.creator,
-          releaseYear: result.releaseYear,
-          catalogId: result.catalogId,
-        }
-      );
-      if (changed) enriched++;
-    }
+    const changes = await Promise.all(
+      args.results.map((result) =>
+        patchBackfillDoc(
+          ctx,
+          job.userId,
+          { status: result.status, id: result.id },
+          {
+            posterUrl: result.posterUrl,
+            creator: result.creator,
+            releaseYear: result.releaseYear,
+            catalogId: result.catalogId,
+          }
+        )
+      )
+    );
+    const enriched = changes.filter(Boolean).length;
     const processedCount = Math.min(args.processedTargets.length, job.pending.length);
     const remaining = job.pending.slice(processedCount);
     await ctx.db.patch("importJobs", job._id, {
@@ -1200,7 +1222,7 @@ export const completeBackfillBatch = internalMutation({
       updatedAt: Date.now(),
     });
     if (remaining.length > 0) {
-      await ctx.scheduler.runAfter(250, internal.lookup.processImportBackfill, {
+      await ctx.scheduler.runAfter(50, internal.lookup.processImportBackfill, {
         jobId: job._id,
       });
     }

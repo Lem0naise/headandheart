@@ -415,13 +415,15 @@ export const addItemsToList = mutation({
     const ids = await Promise.all(items.map(item => verifyListItem(ctx, userId, item)));
     const now = Date.now();
     let added = 0;
+    const writes: Promise<unknown>[] = [];
     for (const [index, itemId] of ids.entries()) {
       if (seen.has(itemId)) continue;
       seen.add(itemId);
-      await ctx.db.insert("listItems", { userId, listId, itemId, itemStatus: items[index].itemStatus,
-        position: ++position, addedAt: now });
+      writes.push(ctx.db.insert("listItems", { userId, listId, itemId, itemStatus: items[index].itemStatus,
+        position: ++position, addedAt: now }));
       added++;
     }
+    if (writes.length > 0) await Promise.all(writes);
     if (added) await ctx.db.patch("lists", listId, { updatedAt: now });
     return { added, skipped: items.length - added };
   },
@@ -512,11 +514,9 @@ export const reorderListItems = mutation({
         args.orderedListItemIds.some(id => !allowed.has(id))) {
       throw new ConvexError("List contents changed. Check the order and try again.");
     }
-    for (let i = 0; i < args.orderedListItemIds.length; i++) {
-      const id = args.orderedListItemIds[i];
-
-      await ctx.db.patch("listItems", id, { position: i });
-    }
+    await Promise.all(
+      args.orderedListItemIds.map((id, i) => ctx.db.patch("listItems", id, { position: i }))
+    );
     await ctx.db.patch("lists", args.listId, { updatedAt: Date.now() });
   },
 });
@@ -810,6 +810,48 @@ async function findViewerDuplicate(
   source: SharedListItem,
   membershipId?: string
 ): Promise<ViewerDuplicate | null> {
+  // Fast path: a verified catalog link is authoritative and can be found with
+  // targeted per-status index lookups instead of reading every typed entry.
+  if (source.catalogId) {
+    const [wishlistMatch, currentlyMatch, dnfMatch, libraryMatch] = await Promise.all([
+      ctx.db
+        .query("wishlistItems")
+        .withIndex("by_user_and_catalog", (q) =>
+          q.eq("userId", viewerId).eq("catalogId", source.catalogId)
+        )
+        .first(),
+      ctx.db
+        .query("currentlyItems")
+        .withIndex("by_user_and_catalog", (q) =>
+          q.eq("userId", viewerId).eq("catalogId", source.catalogId)
+        )
+        .first(),
+      ctx.db
+        .query("dnfItems")
+        .withIndex("by_user_and_catalog", (q) =>
+          q.eq("userId", viewerId).eq("catalogId", source.catalogId)
+        )
+        .first(),
+      ctx.db
+        .query("mediaEntries")
+        .withIndex("by_catalog_and_user", (q) =>
+          q.eq("catalogId", source.catalogId).eq("userId", viewerId)
+        )
+        .first(),
+    ]);
+    const order: ItemStatus[] = ["wishlist", "currently", "dnf", "library"];
+    const found = [
+      wishlistMatch,
+      currentlyMatch,
+      dnfMatch,
+      libraryMatch && libraryMatch.type === source.type ? libraryMatch : null,
+    ];
+    for (let i = 0; i < order.length; i++) {
+      const match = found[i];
+      if (match) return { kind: "match", status: order[i], id: match._id };
+    }
+  }
+
   const [wishlist, currently, dnf, library] = await Promise.all([
     ctx.db
       .query("wishlistItems")

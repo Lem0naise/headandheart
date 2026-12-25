@@ -131,12 +131,14 @@ export async function migrateListItems(
     .query("listItems")
     .withIndex("by_user_and_item", (q) => q.eq("userId", userId).eq("itemId", oldItemId))
     .collect();
-  for (const ref of refs) {
-    await ctx.db.patch("listItems", ref._id, {
-      itemStatus: newStatus,
-      itemId: newItemId,
-    });
-  }
+  await Promise.all(
+    refs.map((ref) =>
+      ctx.db.patch("listItems", ref._id, {
+        itemStatus: newStatus,
+        itemId: newItemId,
+      })
+    )
+  );
 }
 
 /** Removes any custom list memberships referencing a deleted journal item. */
@@ -149,7 +151,5 @@ export async function removeListItemsForItem(
     .query("listItems")
     .withIndex("by_user_and_item", (q) => q.eq("userId", userId).eq("itemId", itemId))
     .collect();
-  for (const ref of refs) {
-    await ctx.db.delete("listItems", ref._id);
-  }
+  await Promise.all(refs.map((ref) => ctx.db.delete("listItems", ref._id)));
 }

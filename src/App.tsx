@@ -4,7 +4,6 @@ import { reviewDate } from "./reviewDate";
 
 import {
   useConvexAuth,
-  useConvex,
   useMutation,
   useQuery,
   useAction,
@@ -28,7 +27,7 @@ import { handleRadioGroupKeyDown, handleTabListKeyDown } from "./filterNav";
 import { BrandEmblem, HeadHeartDial } from "./HeadHeartDial";
 import { api } from "../convex/_generated/api";
 import type { Id } from "../convex/_generated/dataModel";
-import { useAuthActions } from "@convex-dev/auth/react";
+import { useAuthActions, useConvexAuth as useAuthProviderState } from "@convex-dev/auth/react";
 import {
   Component,
   useState,
@@ -88,6 +87,23 @@ import type {
   ParseResult,
 } from "./importers";
 import {
+  optimisticAddCurrentlyItem,
+  optimisticAddDnfItem,
+  optimisticAddMediaEntry,
+  optimisticAddWishlistItem,
+  optimisticCompleteCurrently,
+  optimisticDeleteFromWorkspace,
+  optimisticDropCurrently,
+  optimisticMoveDnfToWishlist,
+  optimisticPromoteToCurrently,
+  optimisticResumeDnf,
+  optimisticToggleFavorite,
+  optimisticUpdateCurrentlyItem,
+  optimisticUpdateDnfItem,
+  optimisticUpdateMediaEntry,
+  optimisticUpdateWishlistItem,
+} from "./optimisticWorkspace";
+import {
   friendWishlistUrl,
   mediaPageUrl,
   friendActivityMediaUrl,
@@ -145,6 +161,7 @@ const LEGACY_CACHE_KEYS = [
 
 let cacheWriteTimer: number | undefined;
 let pendingCacheValue: WorkspaceData | null = null;
+let lastSerializedWorkspace: string | null = null;
 
 function isValidWorkspaceData(value: unknown): value is WorkspaceData {
   if (!value || typeof value !== "object") return false;
@@ -158,6 +175,41 @@ function isValidWorkspaceData(value: unknown): value is WorkspaceData {
     Boolean(data.settings) &&
     typeof data.settings === "object"
   );
+}
+
+/** Reads the Convex Auth JWT subject synchronously so the app can render the
+ * authenticated shell and match cached data before the WebSocket auth
+ * confirmation round trip completes. */
+function getStoredAuthUserId(): string | null {
+  try {
+    for (let i = 0; i < localStorage.length; i++) {
+      const key = localStorage.key(i);
+      if (!key || !key.startsWith("__convexAuthJWT_")) continue;
+      const token = localStorage.getItem(key);
+      if (!token) continue;
+      const part = token.split(".")[1];
+      if (!part) continue;
+      const base64 = part.replace(/-/g, "+").replace(/_/g, "/");
+      const padded = base64.padEnd(Math.ceil(base64.length / 4) * 4, "=");
+      const payload = JSON.parse(atob(padded)) as { sub?: unknown };
+      if (typeof payload.sub === "string") {
+        const [userId] = payload.sub.split("|");
+        if (userId) return userId;
+      }
+    }
+  } catch {
+    /* storage unavailable or malformed token */
+  }
+  return null;
+}
+
+function useDebouncedValue<T>(value: T, delayMs: number): T {
+  const [debounced, setDebounced] = useState(value);
+  useEffect(() => {
+    const timer = window.setTimeout(() => setDebounced(value), delayMs);
+    return () => window.clearTimeout(timer);
+  }, [value, delayMs]);
+  return debounced;
 }
 
 function getCachedWorkspace(): WorkspaceData | null {
@@ -180,7 +232,10 @@ function writeCachedWorkspaceNow() {
   const value = pendingCacheValue;
   pendingCacheValue = null;
   try {
-    localStorage.setItem(WORKSPACE_CACHE_KEY, JSON.stringify(value));
+    const serialized = JSON.stringify(value);
+    if (serialized === lastSerializedWorkspace) return;
+    localStorage.setItem(WORKSPACE_CACHE_KEY, serialized);
+    lastSerializedWorkspace = serialized;
   } catch {
     /* ignore storage quota errors */
   }
@@ -194,11 +249,11 @@ function scheduleCachedWorkspaceWrite(data: WorkspaceData) {
   cacheWriteTimer = window.setTimeout(() => {
     cacheWriteTimer = undefined;
     if ("requestIdleCallback" in window) {
-      window.requestIdleCallback(() => writeCachedWorkspaceNow(), { timeout: 1000 });
+      window.requestIdleCallback(() => writeCachedWorkspaceNow(), { timeout: 2000 });
     } else {
       writeCachedWorkspaceNow();
     }
-  }, 150);
+  }, 400);
 }
 
 function clearWorkspaceCache() {
@@ -207,6 +262,7 @@ function clearWorkspaceCache() {
     cacheWriteTimer = undefined;
   }
   pendingCacheValue = null;
+  lastSerializedWorkspace = null;
   try {
     localStorage.removeItem(WORKSPACE_CACHE_KEY);
     localStorage.removeItem(LEGACY_WORKSPACE_CACHE_KEY);
@@ -988,14 +1044,25 @@ function MediaPage({ id, workspace, onToast, onOpenUsernameProfile }: {
   onOpenUsernameProfile?: (username: string) => void;
 }) {
   const page = useCatalogPage(id);
+  const [friendRatingsReady, setFriendRatingsReady] = useState(false);
+  useEffect(() => {
+    const timer = window.setTimeout(() => setFriendRatingsReady(true), 200);
+    return () => window.clearTimeout(timer);
+  }, []);
   const { data: friendsWhoRated, error: friendRatingsError } = useOptionalQuery(
     api.users.getFriendsWhoRated,
-    workspace && page ? { catalogId: page._id, title: page.title, type: page.type } : "skip"
+    workspace && page && friendRatingsReady
+      ? { catalogId: page._id, title: page.title, type: page.type }
+      : "skip"
   );
-  const updateEntry = useMutation(api.mediaEntries.updateMediaEntry);
-  const updateCurrently = useMutation(api.currently.updateCurrentlyItem);
-  const updateWishlist = useMutation(api.wishlist.updateWishlistItem);
-  const updateDnf = useMutation(api.dnf.updateDnfItem);
+  const updateEntry = useMutation(api.mediaEntries.updateMediaEntry)
+    .withOptimisticUpdate(optimisticUpdateMediaEntry);
+  const updateCurrently = useMutation(api.currently.updateCurrentlyItem)
+    .withOptimisticUpdate(optimisticUpdateCurrentlyItem);
+  const updateWishlist = useMutation(api.wishlist.updateWishlistItem)
+    .withOptimisticUpdate(optimisticUpdateWishlistItem);
+  const updateDnf = useMutation(api.dnf.updateDnfItem)
+    .withOptimisticUpdate(optimisticUpdateDnfItem);
   const [logging, setLogging] = useState(false);
   const [linking, setLinking] = useState(false);
   const [linkError, setLinkError] = useState("");
@@ -1452,6 +1519,7 @@ function FriendActivityFeed({
 function HomeSidebar({
   workspace,
   active,
+  socialEnabled,
   onOpenProfile,
   onOpenFriends,
   onOpenUsernameProfile,
@@ -1460,14 +1528,16 @@ function HomeSidebar({
 }: {
   workspace: WorkspaceData | null;
   active: boolean;
+  socialEnabled: boolean;
   onOpenProfile: () => void;
   onOpenFriends: () => void;
   onOpenUsernameProfile: (username: string) => void;
   seenActivityIds: readonly string[] | null;
   onActivitySeen: (activityIds: string[]) => void;
 }) {
-  const friendsData = useQuery(api.users.getFriendsData, active ? {} : "skip");
-  const activity = useQuery(api.users.getFriendActivity, active ? {} : "skip");
+  const socialActive = active && socialEnabled;
+  const friendsData = useQuery(api.users.getFriendsData, socialActive ? {} : "skip");
+  const activity = useQuery(api.users.getFriendActivity, socialActive ? {} : "skip");
   const settings = workspace?.settings;
   const displayName = settings?.displayName?.trim() || "Journaler";
   const username = settings?.username;
@@ -1734,6 +1804,7 @@ function UserListRoute({
 
 function UsernameProfileRoute({
   username,
+  workspace,
   backLabel,
   onBack,
   onUsernameChanged,
@@ -1745,6 +1816,7 @@ function UsernameProfileRoute({
   onOpenOwnEntry,
 }: {
   username: string;
+  workspace?: WorkspaceData | null;
   onOpenOwnEntry?: (entry: MediaEntry) => void;
   backLabel: string;
   onBack: () => void;
@@ -1755,14 +1827,48 @@ function UsernameProfileRoute({
   onToast: (msg: string) => void;
   entryActions?: (entry: MediaEntry) => ReactNode;
 }) {
-  const profile = useQuery(api.users.getProfileByUsername, { username });
+  const normalizedHandle = username.trim().toLowerCase().replace(/^@+/, "");
+  const workspaceIsOwn =
+    Boolean(workspace?.settings.username) &&
+    workspace!.settings.username!.trim().toLowerCase().replace(/^@+/, "") === normalizedHandle;
+  const profileQuery = useQuery(
+    api.users.getProfileByUsername,
+    workspaceIsOwn ? "skip" : { username }
+  );
+  const ownProfile = useMemo(() => {
+    if (!workspaceIsOwn || !workspace) return undefined;
+    return {
+      found: true as const,
+      isSelf: true,
+      isAuthenticatedViewer: true,
+      targetUserId: workspace.userId,
+      canViewFull: true,
+      privacy: workspace.settings.profilePrivacy ?? ("friends" as const),
+      relation: "none" as const,
+      friendshipId: undefined,
+      wishlistFriendshipId: undefined,
+      friendCount: 0,
+      settings: {
+        ...workspace.settings,
+        displayName: workspace.settings.displayName ?? "Journaler",
+        profileShowcase: workspace.settings.profileShowcase ?? ("all" as const),
+        profileVisibility: workspace.settings.profileVisibility ?? {
+          showTopMovies: true,
+          showJournalStats: true,
+          showContributionGraph: true,
+          showHeatmapAndScatter: true,
+          showGoals: true,
+        },
+      },
+      library: workspace.library,
+    };
+  }, [workspaceIsOwn, workspace]);
+  const profile = ownProfile ?? profileQuery;
   const sendFriendRequest = useMutation(api.users.sendFriendRequest);
   const respondToFriendRequest = useMutation(api.users.respondToFriendRequest);
   const removeFriend = useMutation(api.users.removeFriend);
   const [confirmRemovalId, setConfirmRemovalId] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
-
-  const normalizedHandle = username.trim().toLowerCase().replace(/^@+/, "");
 
   useEffect(() => {
     if (profile && profile.found) {
@@ -1820,7 +1926,7 @@ function UsernameProfileRoute({
     if (!targetUserId) return;
     setBusy(true);
     try {
-      await sendFriendRequest({ targetUserId });
+      await sendFriendRequest({ targetUserId: targetUserId as Id<"users"> });
       onToast("Friend request sent.");
     } catch (err) {
       console.error("Failed to send friend request:", err);
@@ -2007,6 +2113,13 @@ function UsernameProfileRoute({
 
 export default function App() {
   const { isLoading: authLoading, isAuthenticated } = useConvexAuth();
+  const { isAuthenticated: hasAuthToken } = useAuthProviderState();
+  const storedAuthUserId = useMemo(() => {
+    void isAuthenticated;
+    void authLoading;
+    return getStoredAuthUserId();
+  }, [isAuthenticated, authLoading]);
+  const [socialEnabled, setSocialEnabled] = useState(false);
   const [route, setRoute] = useState<AppRoute>(() => parseRoutePath(window.location.pathname));
   const [home, setHomeState] = useState<HomeUiState>(() => parseHomeState(window.location.search));
   const homeRef = useRef(home);
@@ -2043,6 +2156,28 @@ export default function App() {
     wrappedSlide,
   } = home;
   const deferredSearchQuery = useDeferredValue(searchQuery);
+  const socialImmediate =
+    isAuthenticated && route.kind === "home" && (view === "friends" || view === "profile");
+
+  useEffect(() => {
+    if (!isAuthenticated || socialImmediate || socialEnabled) return;
+    let cancelled = false;
+    const enable = () => {
+      if (!cancelled) setSocialEnabled(true);
+    };
+    if ("requestIdleCallback" in window) {
+      const id = window.requestIdleCallback(enable, { timeout: 1200 });
+      return () => {
+        cancelled = true;
+        window.cancelIdleCallback(id);
+      };
+    }
+    const timer = setTimeout(enable, 450);
+    return () => {
+      cancelled = true;
+      clearTimeout(timer);
+    };
+  }, [isAuthenticated, socialImmediate, socialEnabled]);
 
   const writeHomeUrl = useCallback(
     (state: HomeUiState, mode: "push" | "replace" = "push", hash?: string) => {
@@ -2288,13 +2423,14 @@ export default function App() {
   const [showExport, setShowExport] = useState(false);
   const [recommendationLogItem, setRecommendationLogItem] = useState<Recommendation | null>(null);
 
+  const canQueryWorkspace = isAuthenticated || hasAuthToken;
   const liveEntries = useQuery(
     api.mediaEntries.getWorkspaceData,
-    isAuthenticated ? {} : "skip"
+    canQueryWorkspace ? {} : "skip"
   ) as Omit<WorkspaceData, "settings"> | null | undefined;
   const liveSettings = useQuery(
     api.users.getUserSettings,
-    isAuthenticated ? {} : "skip"
+    canQueryWorkspace ? {} : "skip"
   ) as UserSettings | undefined;
   const liveWorkspace = useMemo<WorkspaceData | null | undefined>(() => {
     if (liveEntries === undefined || liveSettings === undefined) return undefined;
@@ -2302,16 +2438,19 @@ export default function App() {
     return { ...liveEntries, settings: liveSettings };
   }, [liveEntries, liveSettings]);
 
-  const currentUserId = useQuery(
-    api.users.getCurrentUserId,
-    isAuthenticated ? {} : "skip"
-  ) as string | null | undefined;
+  // Resolve the current user ID locally from the auth token/cached workspace
+  // instead of paying a separate getCurrentUserId query round-trip.
+  const currentUserId: string | null =
+    liveWorkspace?.userId ?? storedAuthUserId ?? cachedWorkspace?.userId ?? null;
 
   // Friend notification dot: pending incoming requests + unseen friend activity.
   // Same queries as the sidebar/Friends page, so Convex shares the subscriptions.
-  const friendNotificationsEnabled = isAuthenticated && typeof currentUserId === "string";
-  const { data: notificationFriendsData } = useOptionalQuery(
-    api.users.getFriendsData,
+  // These social queries are deferred until idle (or until a social view opens)
+  // so they never compete with the journal's first data load.
+  const socialActive = isAuthenticated && (socialEnabled || socialImmediate);
+  const friendNotificationsEnabled = socialActive;
+  const { data: notificationSummary } = useOptionalQuery(
+    api.users.getFriendNotificationSummary,
     friendNotificationsEnabled ? {} : "skip"
   );
   const { data: notificationActivity } = useOptionalQuery(
@@ -2322,11 +2461,11 @@ export default function App() {
   const friendNotification = useMemo(
     () =>
       getFriendNotificationState({
-        incomingRequestCount: notificationFriendsData?.incomingRequests.length ?? 0,
+        incomingRequestCount: notificationSummary?.incomingRequestCount ?? 0,
         activityIds: (notificationActivity ?? []).map((event) => event.id),
         seenIds: seenActivityIds,
       }),
-    [notificationFriendsData, notificationActivity, seenActivityIds]
+    [notificationSummary, notificationActivity, seenActivityIds]
   );
   const handleFriendActivitySeen = useCallback(
     (activityIds: string[]) => {
@@ -2373,16 +2512,22 @@ export default function App() {
   }, [toast]);
 
   const cacheMatchesCurrentUser =
-    !isAuthenticated ||
-    typeof currentUserId !== "string" ||
-    cachedWorkspace?.userId === currentUserId;
+    cachedWorkspace === null
+      ? true
+      : storedAuthUserId
+      ? cachedWorkspace.userId === storedAuthUserId
+      : liveWorkspace?.userId
+      ? cachedWorkspace.userId === liveWorkspace.userId
+      : !isAuthenticated;
   const workspace = liveWorkspace ?? (cacheMatchesCurrentUser ? cachedWorkspace : null);
   const ratingSystem: RatingSystem = workspace?.settings.ratingSystem ?? "head_heart";
-  // Show the persistent authenticated shell if signed in, or while auth resolves with a cached snapshot.
-  // First-time logged-out visitors see LandingPage immediately while auth resolves in the background.
+  // Show the persistent authenticated shell as soon as a stored token or cached
+  // snapshot exists; signed-out first-time visitors see LandingPage immediately.
   const hasWorkspaceShell =
     isAuthenticated ||
-    (authLoading && cachedWorkspace !== null && cacheMatchesCurrentUser);
+    (authLoading &&
+      (Boolean(storedAuthUserId) ||
+        (cachedWorkspace !== null && cacheMatchesCurrentUser)));
   const showWelcome = !hasWorkspaceShell;
   const isReadOnly = !isAuthenticated;
   const renderProfileEntryActions = useCallback((entry: MediaEntry): ReactNode => {
@@ -2420,10 +2565,7 @@ export default function App() {
   const showProfileNav = hasWorkspaceShell && (
     isViewingOwnUsernameRoute || (route.kind === "home" && view === "profile") || showingFriends
   );
-  const myFriendCount = useQuery(
-    api.users.getMyFriendCount,
-    isAuthenticated && showProfileNav ? {} : "skip"
-  );
+  const myFriendCount = notificationSummary?.friendCount;
 
   const handleWrappedSlideChange = useCallback(
     (slide: number) => updateHome({ wrappedSlide: slide }, "replace"),
@@ -2555,6 +2697,7 @@ export default function App() {
           clearAllCaches();
           resetColorTheme();
           setCachedWorkspaceState(null);
+          setSocialEnabled(false);
         }}
       />
 
@@ -2628,11 +2771,11 @@ export default function App() {
           </ViewErrorBoundary>
         ) : route.kind === "friendWishlist" ? (
           <ViewErrorBoundary>
-            <SharedListPage key={route.friendshipId} friendshipId={route.friendshipId} workspace={liveWorkspace} onToast={setToast} />
+            <SharedListPage key={route.friendshipId} friendshipId={route.friendshipId} workspace={workspace} onToast={setToast} />
           </ViewErrorBoundary>
         ) : route.kind === "list" ? (
           <ViewErrorBoundary>
-            <UserListRoute listId={route.listId} workspace={liveWorkspace} onToast={setToast} onOpenLists={() => openHomeView("lists")} />
+            <UserListRoute listId={route.listId} workspace={workspace} onToast={setToast} onOpenLists={() => openHomeView("lists")} />
           </ViewErrorBoundary>
         ) : route.kind === "review" ? (
           <ViewErrorBoundary><PublicReviewPage key={route.reviewId} reviewId={route.reviewId} /></ViewErrorBoundary>
@@ -2641,7 +2784,7 @@ export default function App() {
             <MediaPage
               key={route.id}
               id={route.id}
-              workspace={liveWorkspace}
+              workspace={workspace}
               onToast={setToast}
               onOpenUsernameProfile={(handle) => navigate(`/u/${encodeURIComponent(handle)}`)}
             />
@@ -2652,6 +2795,7 @@ export default function App() {
               <CompareView
                 username={route.username}
                 isAuthenticated={isAuthenticated}
+                workspace={workspace}
                 onBack={() => navigate(`/u/${encodeURIComponent(route.username)}`)}
                 onSignIn={navigateToSignIn}
               />
@@ -2660,6 +2804,7 @@ export default function App() {
         ) : route.kind === "profile" ? (
           <UsernameProfileRoute
             username={route.username}
+            workspace={workspace}
             backLabel={
               profileBackView === "friends" && hasWorkspaceShell
                 ? "← Back to Friends"
@@ -2724,6 +2869,7 @@ export default function App() {
                   <HomeSidebar
                     workspace={workspace}
                     active={isDesktopSidebar}
+                    socialEnabled={socialActive}
                     onOpenProfile={() => openHomeView("profile")}
                     onOpenFriends={() => openHomeView("friends")}
                     onOpenUsernameProfile={openFriendProfile}
@@ -3706,6 +3852,8 @@ function isHeadHeartSortOption(
   return sort === "ratingHead" || sort === "ratingHeart" || sort === "ratingDiff";
 }
 
+const JOURNAL_PAGE_SIZE = 48;
+
 function Content({
   workspace,
   statusFilter,
@@ -3760,8 +3908,10 @@ function Content({
   const [droppingItem, setDroppingItem] = useState<CurrentlyItem | null>(null);
   const [reexperiencingItem, setReexperiencingItem] = useState<MediaEntry | null>(null);
 
-  const promoteToCurrently = useMutation(api.currently.promoteToCurrently);
-  const resumeDnf = useMutation(api.dnf.resumeDnf);
+  const promoteToCurrently = useMutation(api.currently.promoteToCurrently)
+    .withOptimisticUpdate(optimisticPromoteToCurrently);
+  const resumeDnf = useMutation(api.dnf.resumeDnf)
+    .withOptimisticUpdate(optimisticResumeDnf);
 
   const handleCardStart = useCallback(
     async (wishlistItemId: Id<"wishlistItems">) => {
@@ -3900,6 +4050,17 @@ function Content({
       effectiveSortOption,
     ]
   );
+  const journalFilterKey = `${statusFilter}|${typeFilter}|${tagFilter ?? ""}|${effectiveRatingTypeFilter}|${searchQuery}|${effectiveSortOption}`;
+  const [visibleJournalState, setVisibleJournalState] = useState({
+    key: journalFilterKey,
+    count: JOURNAL_PAGE_SIZE,
+  });
+  const visibleJournalCount =
+    visibleJournalState.key === journalFilterKey ? visibleJournalState.count : JOURNAL_PAGE_SIZE;
+  const visibleJournalItems =
+    filteredItems.length > visibleJournalCount
+      ? filteredItems.slice(0, visibleJournalCount)
+      : filteredItems;
 
   const wishlistPickCandidates = useMemo(
     () =>
@@ -4291,7 +4452,7 @@ function Content({
         </div>
       ) : (
         <div className="journal-page">
-          {filteredItems.map((item) => (
+          {visibleJournalItems.map((item) => (
             <MediaCard
               key={`${item.status}-${item._id}`}
               item={item}
@@ -4308,6 +4469,25 @@ function Content({
               readOnly={readOnly}
             />
           ))}
+          {filteredItems.length > visibleJournalItems.length && (
+            <div className="load-more-row">
+              <button
+                type="button"
+                className="btn btn-ghost btn-sm"
+                onClick={() =>
+                  setVisibleJournalState({
+                    key: journalFilterKey,
+                    count: visibleJournalCount + JOURNAL_PAGE_SIZE,
+                  })
+                }
+              >
+                Show {Math.min(JOURNAL_PAGE_SIZE, filteredItems.length - visibleJournalItems.length)} more
+                <span className="opacity-60">
+                  {" "}({visibleJournalItems.length} of {filteredItems.length})
+                </span>
+              </button>
+            </div>
+          )}
         </div>
       )}
     </div>
@@ -4795,14 +4975,22 @@ function MediaDetailModal({
   onToast?: (message: string) => void;
   onOpenUsernameProfile?: (username: string) => void;
 }) {
-  const deleteEntry = useMutation(api.mediaEntries.deleteMediaEntry);
-  const deleteWishlistItem = useMutation(api.wishlist.deleteWishlistItem);
-  const deleteCurrentlyItem = useMutation(api.currently.deleteCurrentlyItem);
-  const deleteDnfItem = useMutation(api.dnf.deleteDnfItem);
-  const resumeDnf = useMutation(api.dnf.resumeDnf);
-  const moveDnfToWishlist = useMutation(api.dnf.moveDnfToWishlist);
-  const promoteToCurrently = useMutation(api.currently.promoteToCurrently);
-  const toggleFavorite = useMutation(api.mediaEntries.toggleFavorite);
+  const deleteEntry = useMutation(api.mediaEntries.deleteMediaEntry)
+    .withOptimisticUpdate((store, args) => optimisticDeleteFromWorkspace(store, "library", args.id));
+  const deleteWishlistItem = useMutation(api.wishlist.deleteWishlistItem)
+    .withOptimisticUpdate((store, args) => optimisticDeleteFromWorkspace(store, "wishlist", args.id));
+  const deleteCurrentlyItem = useMutation(api.currently.deleteCurrentlyItem)
+    .withOptimisticUpdate((store, args) => optimisticDeleteFromWorkspace(store, "currently", args.id));
+  const deleteDnfItem = useMutation(api.dnf.deleteDnfItem)
+    .withOptimisticUpdate((store, args) => optimisticDeleteFromWorkspace(store, "dnf", args.id));
+  const resumeDnf = useMutation(api.dnf.resumeDnf)
+    .withOptimisticUpdate(optimisticResumeDnf);
+  const moveDnfToWishlist = useMutation(api.dnf.moveDnfToWishlist)
+    .withOptimisticUpdate(optimisticMoveDnfToWishlist);
+  const promoteToCurrently = useMutation(api.currently.promoteToCurrently)
+    .withOptimisticUpdate(optimisticPromoteToCurrently);
+  const toggleFavorite = useMutation(api.mediaEntries.toggleFavorite)
+    .withOptimisticUpdate(optimisticToggleFavorite);
   const deleteRelog = useMutation(api.mediaEntries.deleteRelog);
   const addItemToList = useMutation(api.lists.addItemToList);
   const removeItemFromList = useMutation(api.lists.removeItemFromList);
@@ -4814,9 +5002,11 @@ function MediaDetailModal({
     !readOnly ? { itemId: item._id } : "skip"
   );
 
-  const { data: friendsWhoRated, error: friendRatingsError } = useOptionalQuery(api.users.getFriendsWhoRated,
-    !readOnly ? { title: item.title, type: item.type, catalogId: item.catalogId } : "skip");
   const [showFriendRatings, setShowFriendRatings] = useState(false);
+  const { data: friendsWhoRated, error: friendRatingsError } = useOptionalQuery(api.users.getFriendsWhoRated,
+    !readOnly && showFriendRatings
+      ? { title: item.title, type: item.type, catalogId: item.catalogId }
+      : "skip");
   const friendRatingsBackRef = useRef<HTMLButtonElement>(null);
   const friendRatingsTriggerRef = useRef<HTMLButtonElement>(null);
   useEffect(() => {
@@ -5497,7 +5687,8 @@ function DropModal({
   onClose: () => void;
   onSuccess?: (msg: string) => void;
 }) {
-  const dropCurrently = useMutation(api.dnf.dropCurrently);
+  const dropCurrently = useMutation(api.dnf.dropCurrently)
+    .withOptimisticUpdate(optimisticDropCurrently);
   const [reason, setReason] = useState("");
   const [dateStr, setDateStr] = useState(() => toLocalDateInput());
   const [saving, setSaving] = useState(false);
@@ -5810,10 +6001,11 @@ function MediaSearchAutocomplete({
   const [more, setMore] = useState(false);
   const [activeIndex, setActiveIndex] = useState(0);
   const text = value.trim();
-  const key = `${type}:${text}`;
-  const active = open && text.length >= 2 && text.length <= 80;
-  const local = useQuery(api.catalog.search, active ? { type, text } : "skip");
-  const needProvider = active && local !== undefined && (more || text.length >= 3);
+  const debouncedText = useDebouncedValue(text, 160);
+  const key = `${type}:${debouncedText}`;
+  const active = open && text.length >= 2 && text.length <= 80 && debouncedText.length >= 2 && debouncedText.length <= 80;
+  const local = useQuery(api.catalog.search, active ? { type, text: debouncedText } : "skip");
+  const needProvider = active && (more || debouncedText.length >= 3);
   const remote = external?.key === key ? external.results : null;
   const seen = new Set(local?.map(result => result.providerId));
   const results: SearchPickResult[] = [
@@ -5846,12 +6038,12 @@ function MediaSearchAutocomplete({
     if (!needProvider || remote) return;
     let cancelled = false;
     const timer = window.setTimeout(() => {
-      void searchMedia({ query: text, type })
+      void searchMedia({ query: debouncedText, type })
         .then(results => { if (!cancelled) setExternal({ key, results }); })
         .catch(() => { if (!cancelled) setExternal({ key, results: [] }); });
-    }, more ? 0 : 350);
+    }, more ? 0 : 200);
     return () => { cancelled = true; window.clearTimeout(timer); };
-  }, [needProvider, key, remote, more, searchMedia, type, text]);
+  }, [needProvider, key, remote, more, searchMedia, type, debouncedText]);
 
   const pickResult = (result: SearchPickResult) => {
     onChange(result.title);
@@ -5937,7 +6129,7 @@ function MediaSearchAutocomplete({
                   {result.poster && <img src={result.poster} alt="" className="w-7 h-10 rounded object-cover shrink-0" />}
                   <span className="min-w-0 flex-1">
                     <span className="block font-medium">
-                      <HighlightedSearchText text={result.title} query={text} />
+                      <HighlightedSearchText text={result.title} query={debouncedText} />
                     </span>
                     <span className="autocomplete-meta block text-xs opacity-75">
                       {[result.creator, result.year, MEDIA_TYPE_MAP.get(result.type)?.label].filter(Boolean).join(" · ")}
@@ -6001,19 +6193,26 @@ function MediaModal({
   onClose: () => void;
   onSuccess?: (message: string) => void;
 }) {
-  const addEntry = useMutation(api.mediaEntries.addMediaEntry);
-  const updateEntry = useMutation(api.mediaEntries.updateMediaEntry);
-  const addCurrently = useMutation(api.currently.addCurrentlyItem);
-  const updateCurrently = useMutation(api.currently.updateCurrentlyItem);
+  const addEntry = useMutation(api.mediaEntries.addMediaEntry)
+    .withOptimisticUpdate(optimisticAddMediaEntry);
+  const updateEntry = useMutation(api.mediaEntries.updateMediaEntry)
+    .withOptimisticUpdate(optimisticUpdateMediaEntry);
+  const addCurrently = useMutation(api.currently.addCurrentlyItem)
+    .withOptimisticUpdate(optimisticAddCurrentlyItem);
+  const updateCurrently = useMutation(api.currently.updateCurrentlyItem)
+    .withOptimisticUpdate(optimisticUpdateCurrentlyItem);
   const bulkAddCurrently = useMutation(api.currently.bulkAddCurrentlyItems);
-  const addWishlist = useMutation(api.wishlist.addWishlistItem);
-  const updateWishlist = useMutation(api.wishlist.updateWishlistItem);
+  const addWishlist = useMutation(api.wishlist.addWishlistItem)
+    .withOptimisticUpdate(optimisticAddWishlistItem);
+  const updateWishlist = useMutation(api.wishlist.updateWishlistItem)
+    .withOptimisticUpdate(optimisticUpdateWishlistItem);
   const bulkAddWishlist = useMutation(api.wishlist.bulkAddWishlistItems);
-  const addDnf = useMutation(api.dnf.addDnfItem);
-  const updateDnf = useMutation(api.dnf.updateDnfItem);
+  const addDnf = useMutation(api.dnf.addDnfItem)
+    .withOptimisticUpdate(optimisticAddDnfItem);
+  const updateDnf = useMutation(api.dnf.updateDnfItem)
+    .withOptimisticUpdate(optimisticUpdateDnfItem);
   const moveItemStatus = useMutation(api.mediaEntries.moveItemStatus);
-  const convex = useConvex();
-  const resolveCatalog = useAction(api.lookup.resolveCatalog);
+  const resolveCatalog = useAction(api.lookup.resolveCatalogDetails);
   const [catalogId, setCatalogId] = useState(existing?.catalogId ?? initialPick?.catalogId);
   const [matchFailed, setMatchFailed] = useState(false);
   const selectionVersion = useRef(0);
@@ -6770,26 +6969,21 @@ function MediaModal({
                   type: result.type,
                   providerId: result.providerId,
                 })
-                  .then(async (id) => {
-                    if (!id) {
+                  .then((doc) => {
+                    if (!doc) {
                       if (selectionVersion.current === version) setMatchFailed(true);
                       return null;
                     }
-                    let doc: { creator?: string; year?: string } | null = null;
-                    try {
-                      doc = await convex.query(api.catalog.get, { id });
-                    } catch {
-                      /* resolution still succeeded even if the follow-up read failed */
-                    }
+                    const id = doc._id;
                     if (selectionVersion.current === version) {
                       setCatalogId(id);
-                      if (doc?.creator) setCreator(old => old || doc.creator || "");
-                      const resolvedYear = parseReleaseYearField(doc?.year);
+                      if (doc.creator) setCreator(old => old || doc.creator || "");
+                      const resolvedYear = parseReleaseYearField(doc.year);
                       if (resolvedYear !== undefined) {
                         setReleaseYearInput(old => old || String(resolvedYear));
                       }
                     }
-                    return { id, creator: doc?.creator, year: doc?.year };
+                    return { id, creator: doc.creator, year: doc.year };
                   })
                   .catch(() => {
                     if (selectionVersion.current === version) setMatchFailed(true);
@@ -7444,7 +7638,8 @@ function CompleteModal({
   onClose: () => void;
   onSuccess?: (message: string) => void;
 }) {
-  const completeCurrently = useMutation(api.currently.completeCurrently);
+  const completeCurrently = useMutation(api.currently.completeCurrently)
+    .withOptimisticUpdate(optimisticCompleteCurrently);
   const [selectedSystem, setSelectedSystem] = useState<RatingSystem>(() =>
     (ratingSystem as string) === "score_10" ? "stars_5" : ratingSystem
   );
@@ -7881,7 +8076,8 @@ function HeadHeartRerateModal({
   onClose: () => void;
   onToast: (msg: string) => void;
 }) {
-  const updateEntry = useMutation(api.mediaEntries.updateMediaEntry);
+  const updateEntry = useMutation(api.mediaEntries.updateMediaEntry)
+    .withOptimisticUpdate(optimisticUpdateMediaEntry);
   const dialogRef = useModalDialog(onClose);
   const [state, setState] = useState(() => createHeadHeartRerateState(entries));
   const [headRating, setHeadRating] = useState<number | null>(null);
@@ -8172,7 +8368,7 @@ interface BackfillTarget {
   needsReleaseYear: boolean;
 }
 
-const IMPORT_CHUNK_SIZE = 75;
+const IMPORT_CHUNK_SIZE = 250;
 
 const SUPPORTED_IMPORT_SOURCES = [
   "Letterboxd (.zip / CSV)",

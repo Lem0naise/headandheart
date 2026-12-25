@@ -21,6 +21,13 @@ import {
     validateCatalogRef,
 } from "./listHelpers";
 
+// Strip server-only fields from journal documents before sending them to the
+// browser. `_creationTime` is kept for deterministic client-side tie-breaking.
+function projectWorkspaceDoc<T extends { userId?: unknown; normalizedTitle?: unknown }>(doc: T) {
+    const { userId: _userId, normalizedTitle: _normalizedTitle, ...rest } = doc;
+    return rest;
+}
+
 // Single-roundtrip workspace query for journal entries.
 // Settings and avatar URLs live in users.getUserSettings so theme/profile edits
 // don't invalidate and recompute all journal tables.
@@ -39,10 +46,10 @@ export const getWorkspaceData = query({
 
         return {
             userId,
-            library: library.map(normalizeMediaEntryRating),
-            currently,
-            wishlist,
-            dnf,
+            library: library.map((entry) => projectWorkspaceDoc(normalizeMediaEntryRating(entry))),
+            currently: currently.map((entry) => projectWorkspaceDoc(entry)),
+            wishlist: wishlist.map((entry) => projectWorkspaceDoc(entry)),
+            dnf: dnf.map((entry) => projectWorkspaceDoc(entry)),
         };
     },
 });
@@ -117,10 +124,10 @@ export const getAllMedia = query({
         ]);
 
         return [
-            ...library.map((item) => ({ ...normalizeMediaEntryRating(item), status: "library" as const, activityDate: item.dateWatched })),
-            ...currently.map((item) => ({ ...item, status: "currently" as const, activityDate: item.dateStarted })),
-            ...wishlist.map((item) => ({ ...item, status: "wishlist" as const, activityDate: item.dateAdded })),
-            ...dnf.map((item) => ({ ...item, status: "dnf" as const, activityDate: item.dateDropped })),
+            ...library.map((item) => ({ ...projectWorkspaceDoc(normalizeMediaEntryRating(item)), status: "library" as const, activityDate: item.dateWatched })),
+            ...currently.map((item) => ({ ...projectWorkspaceDoc(item), status: "currently" as const, activityDate: item.dateStarted })),
+            ...wishlist.map((item) => ({ ...projectWorkspaceDoc(item), status: "wishlist" as const, activityDate: item.dateAdded })),
+            ...dnf.map((item) => ({ ...projectWorkspaceDoc(item), status: "dnf" as const, activityDate: item.dateDropped })),
         ];
     },
 });

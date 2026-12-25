@@ -1,13 +1,20 @@
 import { useEffect, useMemo, useState } from "react";
 import { useQuery } from "convex/react";
 import { api } from "../convex/_generated/api";
-import type { CompareMediaType, CompareTitle } from "../convex/compareLogic";
+import {
+  buildFriendComparison,
+  type CompareEntryInput,
+  type CompareMediaType,
+  type CompareTitle,
+} from "../convex/compareLogic";
+import type { WorkspaceData } from "./types";
 import { parseCompareSlide, serializeCompareUrl } from "./urlState";
 import { HeadHeartDial } from "./HeadHeartDial";
 
 interface CompareViewProps {
   username: string;
   isAuthenticated: boolean;
+  workspace?: WorkspaceData | null;
   onBack: () => void;
   onSignIn: () => void;
 }
@@ -128,13 +135,38 @@ function CompareTitleCard({
 export default function CompareView({
   username,
   isAuthenticated,
+  workspace,
   onBack,
   onSignIn,
 }: CompareViewProps) {
-  const result = useQuery(
-    api.compare.getFriendComparison,
+  const queryResult = useQuery(
+    api.compare.getFriendComparisonData,
     isAuthenticated ? { username } : "skip"
   );
+  const result = useMemo(() => {
+    if (!queryResult) return queryResult;
+    if (!queryResult.available) return queryResult;
+    if (!workspace) return undefined;
+    const viewerEntries: CompareEntryInput[] = workspace.library.map((entry) => ({
+      catalogId: entry.catalogId,
+      title: entry.title,
+      type: entry.type,
+      headRating: entry.headRating,
+      heartRating: entry.heartRating,
+      rating: entry.rating,
+      ratingSystem: entry.ratingSystem,
+      dateWatched: entry.dateWatched,
+      creator: entry.creator,
+      posterUrl: entry.posterUrl,
+      isFavorite: entry.isFavorite,
+    }));
+    return {
+      available: true as const,
+      viewer: queryResult.viewer,
+      friend: queryResult.friend,
+      comparison: buildFriendComparison(viewerEntries, queryResult.friendEntries),
+    };
+  }, [queryResult, workspace]);
   const [slideIndex, setSlideIndex] = useState(() =>
     parseCompareSlide(typeof window === "undefined" ? "" : window.location.search)
   );

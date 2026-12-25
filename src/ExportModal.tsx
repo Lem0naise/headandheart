@@ -1,7 +1,5 @@
 import { useState } from "react";
-import { useQuery } from "convex/react";
-import { api } from "../convex/_generated/api";
-import { buildJournalCsv, type MediaType, type UnifiedMedia } from "./types";
+import { buildJournalCsv, type MediaType, type UnifiedMedia, type WorkspaceData } from "./types";
 import { useModalDialog } from "./modalA11y";
 
 type ExportSource = "all" | "library" | "wishlist" | "currently" | "dnf";
@@ -14,10 +12,39 @@ const TYPE_LABELS: Record<string, string> = {
   boardgame: "Board Games",
 };
 
-export default function ExportModal({ onClose }: { onClose: () => void }) {
+export default function ExportModal({
+  onClose,
+  workspace,
+}: {
+  onClose: () => void;
+  workspace?: WorkspaceData | null;
+}) {
   const [source, setSource] = useState<ExportSource>("all");
   const [mediaFilter, setMediaFilter] = useState<MediaType | "all">("all");
-  const allMedia = useQuery(api.mediaEntries.getAllMedia) as UnifiedMedia[] | undefined;
+  const allMedia: UnifiedMedia[] | undefined = workspace
+    ? [
+        ...workspace.library.map((item) => ({
+          ...item,
+          status: "library" as const,
+          activityDate: item.dateWatched,
+        })),
+        ...workspace.currently.map((item) => ({
+          ...item,
+          status: "currently" as const,
+          activityDate: item.dateStarted,
+        })),
+        ...workspace.wishlist.map((item) => ({
+          ...item,
+          status: "wishlist" as const,
+          activityDate: item.dateAdded,
+        })),
+        ...(workspace.dnf ?? []).map((item) => ({
+          ...item,
+          status: "dnf" as const,
+          activityDate: item.dateDropped,
+        })),
+      ]
+    : undefined;
 
   const dialogRef = useModalDialog(onClose);
 
