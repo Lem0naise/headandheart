@@ -240,7 +240,9 @@ export default defineSchema({
     })
         .index("by_user", ["userId"])
         .index("by_user_and_type", ["userId", "type"])
-        .index("by_user_and_date", ["userId", "dateAdded"]),
+        .index("by_user_and_date", ["userId", "dateAdded"])
+        .index("by_user_and_catalog", ["userId", "catalogId"])
+        .index("by_catalog_and_user", ["catalogId", "userId"]),
 
     // Currently reading/watching/playing items
     currentlyItems: defineTable({
@@ -264,7 +266,9 @@ export default defineSchema({
     })
         .index("by_user", ["userId"])
         .index("by_user_and_type", ["userId", "type"])
-        .index("by_user_and_date", ["userId", "dateStarted"]),
+        .index("by_user_and_date", ["userId", "dateStarted"])
+        .index("by_user_and_catalog", ["userId", "catalogId"])
+        .index("by_catalog_and_user", ["catalogId", "userId"]),
 
     // Did Not Finish (dropped) items — kept separate from Finished so stats stay clean
     dnfItems: defineTable({
@@ -289,7 +293,16 @@ export default defineSchema({
         tags: v.optional(v.array(v.string())),
     })
         .index("by_user", ["userId"])
-        .index("by_user_and_type", ["userId", "type"]),
+        .index("by_user_and_type", ["userId", "type"])
+        .index("by_user_and_catalog", ["userId", "catalogId"])
+        .index("by_catalog_and_user", ["catalogId", "userId"]),
+
+    // Short-lived cross-isolate cache for external provider lookup responses.
+    lookupCache: defineTable({
+        key: v.string(),
+        value: v.any(),
+        expiresAt: v.number(),
+    }).index("by_key", ["key"]),
 
     // Background import metadata/backfill jobs (server-driven, one active per user)
     importJobs: defineTable({

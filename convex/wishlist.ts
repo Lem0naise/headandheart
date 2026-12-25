@@ -167,22 +167,23 @@ export const bulkAddWishlistItems = mutation({
   handler: async (ctx, args) => {
     const userId = await getAuthUserId(ctx);
     if (!userId) throw new Error("Not authenticated");
-    const ids = [];
-    for (const item of args.items) {
-      const catalogId = await validateCatalogRef(ctx, item.catalogId, item.type);
-      const id = await ctx.db.insert("wishlistItems", {
-        userId,
-        title: item.title,
-        type: item.type,
-        dateAdded: item.dateAdded,
-        notes: item.notes,
-        notesSpoiler: item.notesSpoiler === true ? true : undefined,
-        releaseYear: normalizeReleaseYear(item.releaseYear),
-        posterUrl: item.posterUrl,
-        catalogId,
-      });
-      ids.push(id);
-    }
-    return ids;
+    const catalogIds = await Promise.all(
+      args.items.map((item) => validateCatalogRef(ctx, item.catalogId, item.type))
+    );
+    return await Promise.all(
+      args.items.map((item, index) =>
+        ctx.db.insert("wishlistItems", {
+          userId,
+          title: item.title,
+          type: item.type,
+          dateAdded: item.dateAdded,
+          notes: item.notes,
+          notesSpoiler: item.notesSpoiler === true ? true : undefined,
+          releaseYear: normalizeReleaseYear(item.releaseYear),
+          posterUrl: item.posterUrl,
+          catalogId: catalogIds[index],
+        })
+      )
+    );
   },
 });

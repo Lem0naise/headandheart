@@ -148,6 +148,48 @@ async function cachedFetch<T>(
   return promise;
 }
 
+// Cross-isolate cache for external provider responses: module memory handles
+// warm isolates, while the lookupCache table survives cold starts.
+async function cachedLookup<T>(
+  ctx: ActionCtx,
+  key: string,
+  ttlMs: number,
+  loader: () => Promise<T>
+): Promise<T> {
+  const hit = responseCache.get(key);
+  if (hit && hit.expiresAt > Date.now()) {
+    return hit.value as T;
+  }
+  const existing = inFlight.get(key);
+  if (existing) return (await existing) as T;
+
+  const promise = (async () => {
+    try {
+      const cached = await ctx.runQuery(internal.catalog.readLookupCache, { key });
+      if (cached !== null && cached !== undefined) {
+        responseCache.set(key, { value: cached, expiresAt: Date.now() + ttlMs });
+        pruneCache();
+        return cached as T;
+      }
+    } catch (err) {
+      console.error("lookup cache read failed:", err instanceof Error ? err.message : err);
+    }
+    const value = await loader();
+    responseCache.set(key, { value, expiresAt: Date.now() + ttlMs });
+    pruneCache();
+    try {
+      await ctx.runMutation(internal.catalog.writeLookupCache, { key, value, ttlMs });
+    } catch (err) {
+      console.error("lookup cache write failed:", err instanceof Error ? err.message : err);
+    }
+    return value;
+  })().finally(() => {
+    inFlight.delete(key);
+  });
+  inFlight.set(key, promise);
+  return promise;
+}
+
 async function requireUserAndRateLimit(ctx: { auth: any }, bucket: string) {
   const userId = await getAuthUserId(ctx);
   if (!userId) {
@@ -289,12 +331,13 @@ async function searchWikipedia(query: string, type: "videogame" | "boardgame"): 
 
 async function searchMediaForType(
   type: MediaType,
-  rawQuery: string
+  rawQuery: string,
+  ctx?: ActionCtx
 ): Promise<SearchResult[]> {
   const query = sanitizeQuery(rawQuery);
   if (query.length < 2 || query.length > MAX_QUERY_LENGTH) return [];
   const cacheKey = `search:${type}:${query.toLowerCase()}`;
-  return await cachedFetch(cacheKey, 10 * 60_000, async () => {
+  const load = async () => {
     switch (type) {
       case "movie":
         return searchTmdb("movie", query);
@@ -306,7 +349,10 @@ async function searchMediaForType(
       case "boardgame":
         return searchWikipedia(query, type);
     }
-  });
+  };
+  return ctx
+    ? await cachedLookup(ctx, cacheKey, 10 * 60_000, load)
+    : await cachedFetch(cacheKey, 10 * 60_000, load);
 }
 
 // Search for media by title for autocomplete
@@ -326,13 +372,13 @@ export const searchMedia = action({
   handler: async (ctx, args): Promise<SearchResult[]> => {
     await requireUserAndRateLimit(ctx, "search");
     if (args.type) {
-      return await searchMediaForType(args.type, args.query);
+      return await searchMediaForType(args.type, args.query, ctx);
     }
     const query = sanitizeQuery(args.query);
     if (query.length < 2 || query.length > MAX_QUERY_LENGTH) return [];
 
     const cacheKey = `search:all:${query.toLowerCase()}`;
-    return await cachedFetch(cacheKey, 10 * 60_000, async () => {
+    return await cachedLookup(ctx, cacheKey, 10 * 60_000, async () => {
       const tasks: Promise<SearchResult[]>[] = [];
       tasks.push(searchTmdb("movie", query));
       tasks.push(searchTmdb("tv", query));
@@ -395,80 +441,106 @@ export const getMediaCreator = action({
   },
 });
 
+type GlobalRatingInput = {
+  title: string;
+  type: MediaType;
+};
+
+async function loadGlobalRating(
+  ctx: ActionCtx,
+  args: GlobalRatingInput
+): Promise<GlobalRatingResult> {
+  const title = sanitizeQuery(args.title);
+  if (!title || title.length > 200) {
+    return { globalRating: null, globalVotes: null, source: "none" };
+  }
+  const cacheKey = `rating:${args.type}:${title.toLowerCase()}`;
+  return await cachedLookup(ctx, cacheKey, 60 * 60_000, async () => {
+    if (args.type === "movie" || args.type === "tvshow") {
+      try {
+        const path = args.type === "movie" ? "/search/movie" : "/search/tv";
+        const { url, headers } = buildTmdbRequest(path, {
+          query: title,
+          language: "en-US",
+          page: "1",
+        });
+        const res = await fetchWithRetry(url, { headers });
+        if (!res.ok) return { globalRating: null, globalVotes: null, source: "none" };
+        const data = await res.json();
+        const match = data.results?.[0];
+        if (match) {
+          const rating =
+            match.vote_average != null
+              ? Math.round((match.vote_average / 2) * 10) / 10
+              : null;
+          return {
+            globalRating: rating,
+            globalVotes: match.vote_count ?? null,
+            source: "TMDB",
+          };
+        }
+      } catch (err) {
+        console.error("getGlobalRating TMDB error:", err instanceof Error ? err.message : err);
+      }
+      return { globalRating: null, globalVotes: null, source: "none" };
+    }
+    if (args.type === "book") {
+      try {
+        const res = await fetchWithRetry(
+          `${OL_BASE}/search.json?q=${encodeURIComponent(title)}&limit=1&fields=title,ratings_average,ratings_count`
+        );
+        if (!res.ok) return { globalRating: null, globalVotes: null, source: "none" };
+        const data = await res.json();
+        const doc = data.docs?.[0];
+        if (doc) {
+          const rating =
+            doc.ratings_average != null ? Math.round(doc.ratings_average * 10) / 10 : null;
+          return {
+            globalRating: rating,
+            globalVotes: doc.ratings_count ?? null,
+            source: "OpenLibrary",
+          };
+        }
+      } catch (err) {
+        console.error(
+          "getGlobalRating OpenLibrary error:",
+          err instanceof Error ? err.message : err
+        );
+      }
+    }
+    return { globalRating: null, globalVotes: null, source: "none" };
+  });
+}
+
+const globalRatingTypeValidator = v.union(
+  v.literal("movie"),
+  v.literal("book"),
+  v.literal("tvshow"),
+  v.literal("videogame"),
+  v.literal("boardgame")
+);
+
 // Fetch global rating data for comparison
 export const getGlobalRating = action({
   args: {
     title: v.string(),
-    type: v.union(
-      v.literal("movie"),
-      v.literal("book"),
-      v.literal("tvshow"),
-      v.literal("videogame"),
-      v.literal("boardgame")
-    ),
+    type: globalRatingTypeValidator,
   },
   handler: async (ctx, args): Promise<GlobalRatingResult> => {
     await requireUserAndRateLimit(ctx, "rating");
-    const title = sanitizeQuery(args.title);
-    if (!title || title.length > 200) {
-      return { globalRating: null, globalVotes: null, source: "none" };
-    }
-    const cacheKey = `rating:${args.type}:${title.toLowerCase()}`;
-    return await cachedFetch(cacheKey, 60 * 60_000, async () => {
-      if (args.type === "movie" || args.type === "tvshow") {
-        try {
-          const path = args.type === "movie" ? "/search/movie" : "/search/tv";
-          const { url, headers } = buildTmdbRequest(path, {
-            query: title,
-            language: "en-US",
-            page: "1",
-          });
-          const res = await fetchWithRetry(url, { headers });
-          if (!res.ok) return { globalRating: null, globalVotes: null, source: "none" };
-          const data = await res.json();
-          const match = data.results?.[0];
-          if (match) {
-            const rating =
-              match.vote_average != null
-                ? Math.round((match.vote_average / 2) * 10) / 10
-                : null;
-            return {
-              globalRating: rating,
-              globalVotes: match.vote_count ?? null,
-              source: "TMDB",
-            };
-          }
-        } catch (err) {
-          console.error("getGlobalRating TMDB error:", err instanceof Error ? err.message : err);
-        }
-        return { globalRating: null, globalVotes: null, source: "none" };
-      }
-      if (args.type === "book") {
-        try {
-          const res = await fetchWithRetry(
-            `${OL_BASE}/search.json?q=${encodeURIComponent(title)}&limit=1&fields=title,ratings_average,ratings_count`
-          );
-          if (!res.ok) return { globalRating: null, globalVotes: null, source: "none" };
-          const data = await res.json();
-          const doc = data.docs?.[0];
-          if (doc) {
-            const rating =
-              doc.ratings_average != null ? Math.round(doc.ratings_average * 10) / 10 : null;
-            return {
-              globalRating: rating,
-              globalVotes: doc.ratings_count ?? null,
-              source: "OpenLibrary",
-            };
-          }
-        } catch (err) {
-          console.error(
-            "getGlobalRating OpenLibrary error:",
-            err instanceof Error ? err.message : err
-          );
-        }
-      }
-      return { globalRating: null, globalVotes: null, source: "none" };
-    });
+    return await loadGlobalRating(ctx, args);
+  },
+});
+
+// Batch version so Stats can resolve up to a dozen unlinked titles in one
+// action invocation instead of a swarm of separate client->server round-trips.
+export const getGlobalRatings = action({
+  args: {
+    items: v.array(v.object({ title: v.string(), type: globalRatingTypeValidator })),
+  },
+  handler: async (ctx, args): Promise<GlobalRatingResult[]> => {
+    await requireUserAndRateLimit(ctx, "rating");
+    return await Promise.all(args.items.map((item) => loadGlobalRating(ctx, item)));
   },
 });
 
@@ -664,24 +736,33 @@ async function fetchOpenLibraryPayload(providerId: string): Promise<CatalogPaylo
     ? data.subjects.filter((s: any): s is string => typeof s === "string" && Boolean(s)).slice(0, 8)
     : undefined;
 
-  const creator = await fetchOpenLibraryAuthors(data.authors);
-
   let globalRating: number | undefined;
   let globalVotes: number | undefined;
-  try {
-    const rres = await fetchWithRetry(`${OL_BASE}/works/${providerId}/ratings.json`);
-    if (rres.ok) {
-      const rdata = await rres.json();
-      const avg = rdata?.summary?.average;
-      const count = rdata?.summary?.count;
-      if (typeof avg === "number" && count !== 0) globalRating = Math.round(avg * 10) / 10;
-      if (typeof count === "number") globalVotes = count;
+  const [creator, ratingSummary, searchedYear] = await Promise.all([
+      fetchOpenLibraryAuthors(data.authors),
+      (async () => {
+        try {
+          const rres = await fetchWithRetry(`${OL_BASE}/works/${providerId}/ratings.json`);
+          if (!rres.ok) return null;
+          const rdata = await rres.json();
+          return {
+            average: typeof rdata?.summary?.average === "number" ? rdata.summary.average : undefined,
+            count: typeof rdata?.summary?.count === "number" ? rdata.summary.count : undefined,
+          };
+        } catch (err) {
+          console.error("fetchOpenLibraryPayload ratings error:", err instanceof Error ? err.message : err);
+          return null;
+        }
+      })(),
+      !year ? fetchOpenLibraryFirstPublishYear(title, providerId) : Promise.resolve(undefined),
+  ]);
+  if (ratingSummary) {
+    if (ratingSummary.average !== undefined && ratingSummary.count !== 0) {
+      globalRating = Math.round(ratingSummary.average * 10) / 10;
     }
-  } catch (err) {
-    console.error("fetchOpenLibraryPayload ratings error:", err instanceof Error ? err.message : err);
+    if (ratingSummary.count !== undefined) globalVotes = ratingSummary.count;
   }
-
-  if (!year) year = await fetchOpenLibraryFirstPublishYear(title, providerId);
+  if (!year) year = searchedYear;
 
   return {
     type: "book",
@@ -768,13 +849,48 @@ async function fetchCatalogPayload(
   }
 }
 
+type CatalogDetails = {
+  _id: Id<"catalog">;
+  type: MediaType;
+  providerId: string;
+  title: string;
+  year?: string;
+  creator?: string;
+  posterUrl?: string;
+  description?: string;
+  genres?: string[];
+  runtimeMinutes?: number;
+  globalRating?: number;
+  globalVotes?: number;
+};
+
+function catalogDetailsFromDoc(doc: {
+  _id: Id<"catalog">;
+  type: MediaType;
+  providerId: string;
+  title: string;
+  year?: string;
+  creator?: string;
+  posterUrl?: string;
+  description?: string;
+  genres?: string[];
+  runtimeMinutes?: number;
+  globalRating?: number;
+  globalVotes?: number;
+}): CatalogDetails {
+  const { _id, type, providerId, title, year, creator, posterUrl, description,
+    genres, runtimeMinutes, globalRating, globalVotes } = doc;
+  return { _id, type, providerId, title, year, creator, posterUrl, description,
+    genres, runtimeMinutes, globalRating, globalVotes };
+}
+
 // Resolve a verified provider ID into a catalog document, fetching and storing
 // real provider metadata on first use or after a 24-hour staleness window.
 async function resolveCatalogForProvider(
   ctx: ActionCtx,
   type: MediaType,
   providerId: string
-): Promise<Id<"catalog"> | null> {
+): Promise<{ id: Id<"catalog">; doc: CatalogDetails } | null> {
   const normalizedProviderId = providerId.trim().toUpperCase();
   if (!isValidProviderId(type, normalizedProviderId)) return null;
 
@@ -783,29 +899,33 @@ async function resolveCatalogForProvider(
     providerId: normalizedProviderId,
   });
   if (existing && Date.now() - existing.fetchedAt < CATALOG_REFRESH_MS) {
-    return existing._id;
+    return { id: existing._id, doc: catalogDetailsFromDoc(existing) };
   }
 
   let payload: CatalogPayload | null;
   try {
-    payload = await cachedFetch(`details:${type}:${normalizedProviderId}`, 0, () =>
+    payload = await cachedFetch(`details:${type}:${normalizedProviderId}`, 10 * 60_000, () =>
       fetchCatalogPayload(type, normalizedProviderId)
     );
   } catch (err) {
     console.error("resolveCatalog fetch error:", err instanceof Error ? err.message : err);
-    return existing?._id ?? null;
+    return existing ? { id: existing._id, doc: catalogDetailsFromDoc(existing) } : null;
   }
 
   if (!payload) {
     // Provider returned nothing verifiable; keep any previously stored data.
-    return existing?._id ?? null;
+    return existing ? { id: existing._id, doc: catalogDetailsFromDoc(existing) } : null;
   }
 
   try {
-    return await ctx.runMutation(internal.catalog.upsert, payload);
+    const id = await ctx.runMutation(internal.catalog.upsert, payload);
+    return {
+      id,
+      doc: catalogDetailsFromDoc({ _id: id, ...payload }),
+    };
   } catch (err) {
     console.error("resolveCatalog upsert error:", err instanceof Error ? err.message : err);
-    return existing?._id ?? null;
+    return existing ? { id: existing._id, doc: catalogDetailsFromDoc(existing) } : null;
   }
 }
 
@@ -816,7 +936,22 @@ export const resolveCatalog = action({
   },
   handler: async (ctx, args): Promise<Id<"catalog"> | null> => {
     await requireUserAndRateLimit(ctx, "catalog");
-    return await resolveCatalogForProvider(ctx, args.type, args.providerId);
+    const resolved = await resolveCatalogForProvider(ctx, args.type, args.providerId);
+    return resolved?.id ?? null;
+  },
+});
+
+// Same resolution, but returns the full catalog page in the single action
+// round-trip so the client does not need a follow-up catalog.get query.
+export const resolveCatalogDetails = action({
+  args: {
+    type: mediaTypeValidator,
+    providerId: v.string(),
+  },
+  handler: async (ctx, args): Promise<CatalogDetails | null> => {
+    await requireUserAndRateLimit(ctx, "catalog");
+    const resolved = await resolveCatalogForProvider(ctx, args.type, args.providerId);
+    return resolved?.doc ?? null;
   },
 });
 
@@ -1299,7 +1434,7 @@ async function enrichBackfillItem(
         isValidProviderId(item.type, best.providerId)
       ) {
         catalogId =
-          (await resolveCatalogForProvider(ctx, item.type, best.providerId)) ?? undefined;
+          (await resolveCatalogForProvider(ctx, item.type, best.providerId))?.id ?? undefined;
       }
 
       let catalogDoc: { posterUrl?: string; creator?: string; year?: string } | null | undefined;
@@ -1378,7 +1513,7 @@ export const processImportBackfill = internalAction({
       catalogId?: Id<"catalog">;
     }> = new Array(batch.items.length);
     let cursor = 0;
-    const workerCount = Math.min(3, batch.items.length);
+    const workerCount = Math.min(5, batch.items.length);
     await Promise.all(
       Array.from({ length: workerCount }, async () => {
         while (true) {

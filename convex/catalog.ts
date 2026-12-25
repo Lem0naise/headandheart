@@ -103,25 +103,25 @@ export const backfillCandidates = internalQuery({
   args: {},
   handler: async (ctx): Promise<BackfillCandidate[]> => {
     const [library, currently, wishlist, dnf] = await Promise.all([
-      ctx.db.query("mediaEntries").collect(),
-      ctx.db.query("currentlyItems").collect(),
-      ctx.db.query("wishlistItems").collect(),
-      ctx.db.query("dnfItems").collect(),
+      ctx.db.query("mediaEntries").withIndex("by_catalog_and_user", (q) => q.eq("catalogId", undefined)).collect(),
+      ctx.db.query("currentlyItems").withIndex("by_catalog_and_user", (q) => q.eq("catalogId", undefined)).collect(),
+      ctx.db.query("wishlistItems").withIndex("by_catalog_and_user", (q) => q.eq("catalogId", undefined)).collect(),
+      ctx.db.query("dnfItems").withIndex("by_catalog_and_user", (q) => q.eq("catalogId", undefined)).collect(),
     ]);
     const items: BackfillCandidate[] = [
-      ...library.filter((i) => !i.catalogId).map((i) => ({
+      ...library.map((i) => ({
         status: "library" as const, id: i._id, title: i.title, type: i.type,
         creator: i.creator, posterUrl: i.posterUrl,
       })),
-      ...currently.filter((i) => !i.catalogId).map((i) => ({
+      ...currently.map((i) => ({
         status: "currently" as const, id: i._id, title: i.title, type: i.type,
         creator: i.creator, posterUrl: i.posterUrl,
       })),
-      ...wishlist.filter((i) => !i.catalogId).map((i) => ({
+      ...wishlist.map((i) => ({
         status: "wishlist" as const, id: i._id, title: i.title, type: i.type,
         creator: i.creator, posterUrl: i.posterUrl,
       })),
-      ...dnf.filter((i) => !i.catalogId).map((i) => ({
+      ...dnf.map((i) => ({
         status: "dnf" as const, id: i._id, title: i.title, type: i.type,
         creator: i.creator, posterUrl: i.posterUrl,
       })),
@@ -184,5 +184,38 @@ export const linkBackfillItems = internalMutation({
       }
     }
     return linked;
+  },
+});
+
+/** Short-lived cross-isolate cache for external provider lookup responses. */
+export const readLookupCache = internalQuery({
+  args: { key: v.string() },
+  handler: async (ctx, args) => {
+    const row = await ctx.db
+      .query("lookupCache")
+      .withIndex("by_key", (q) => q.eq("key", args.key))
+      .unique();
+    if (!row || row.expiresAt <= Date.now()) return null;
+    return row.value;
+  },
+});
+
+export const writeLookupCache = internalMutation({
+  args: { key: v.string(), value: v.any(), ttlMs: v.number() },
+  handler: async (ctx, args) => {
+    const existing = await ctx.db
+      .query("lookupCache")
+      .withIndex("by_key", (q) => q.eq("key", args.key))
+      .unique();
+    const data = {
+      key: args.key,
+      value: args.value,
+      expiresAt: Date.now() + Math.max(0, args.ttlMs),
+    };
+    if (existing) {
+      await ctx.db.patch("lookupCache", existing._id, data);
+    } else {
+      await ctx.db.insert("lookupCache", data);
+    }
   },
 });

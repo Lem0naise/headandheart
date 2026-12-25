@@ -18,6 +18,18 @@ export default defineConfig({
         about: path.resolve(__dirname, "about/index.html"),
         import: path.resolve(__dirname, "import/index.html"),
       },
+      output: {
+        manualChunks(id) {
+          if (!id.includes("node_modules")) return undefined;
+          if (id.includes("node_modules/react") || id.includes("node_modules/scheduler")) {
+            return "vendor-react";
+          }
+          if (id.includes("node_modules/convex") || id.includes("@convex-dev")) {
+            return "vendor-convex";
+          }
+          return undefined;
+        },
+      },
     },
   },
 });

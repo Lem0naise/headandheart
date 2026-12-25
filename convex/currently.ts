@@ -271,27 +271,28 @@ export const bulkAddCurrentlyItems = mutation({
   handler: async (ctx, args) => {
     const userId = await getAuthUserId(ctx);
     if (!userId) throw new Error("Not authenticated");
-    const ids = [];
-    for (const item of args.items) {
-      const catalogId = await validateCatalogRef(ctx, item.catalogId, item.type);
-      const id = await ctx.db.insert("currentlyItems", {
-        userId,
-        title: item.title,
-        type: item.type,
-        dateStarted: item.dateStarted,
-        progress: item.progress,
-        notes: item.notes,
-        notesSpoiler: item.notesSpoiler === true ? true : undefined,
-        releaseYear: normalizeReleaseYear(item.releaseYear),
-        totalPages: item.totalPages,
-        totalEpisodes: item.totalEpisodes,
-        currentSeason: item.currentSeason,
-        currentEpisode: item.currentEpisode,
-        posterUrl: item.posterUrl,
-        catalogId,
-      });
-      ids.push(id);
-    }
-    return ids;
+    const catalogIds = await Promise.all(
+      args.items.map((item) => validateCatalogRef(ctx, item.catalogId, item.type))
+    );
+    return await Promise.all(
+      args.items.map((item, index) =>
+        ctx.db.insert("currentlyItems", {
+          userId,
+          title: item.title,
+          type: item.type,
+          dateStarted: item.dateStarted,
+          progress: item.progress,
+          notes: item.notes,
+          notesSpoiler: item.notesSpoiler === true ? true : undefined,
+          releaseYear: normalizeReleaseYear(item.releaseYear),
+          totalPages: item.totalPages,
+          totalEpisodes: item.totalEpisodes,
+          currentSeason: item.currentSeason,
+          currentEpisode: item.currentEpisode,
+          posterUrl: item.posterUrl,
+          catalogId: catalogIds[index],
+        })
+      )
+    );
   },
 });

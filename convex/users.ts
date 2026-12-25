@@ -613,6 +613,24 @@ async function getFriendshipRows(ctx: QueryCtx, userId: Id<"users">) {
   ]);
 }
 
+/** Accepted friendship rows only, in both directions (avoids scanning pending requests). */
+async function getAcceptedFriendshipRows(ctx: QueryCtx, userId: Id<"users">) {
+  return await Promise.all([
+    ctx.db
+      .query("friendships")
+      .withIndex("by_requester_and_status", (q) =>
+        q.eq("requesterId", userId).eq("status", "accepted")
+      )
+      .collect(),
+    ctx.db
+      .query("friendships")
+      .withIndex("by_addressee_and_status", (q) =>
+        q.eq("addresseeId", userId).eq("status", "accepted")
+      )
+      .collect(),
+  ]);
+}
+
 /** Returns accepted friends, incoming requests, and outgoing requests for the signed-in user. */
 export const getFriendsData = query({
   args: {},
@@ -739,20 +757,7 @@ export const getFriendActivity = query({
     if (!userId) return [];
 
     // Only accepted links can contribute; avoid collecting pending request rows.
-    const [outgoing, incoming] = await Promise.all([
-      ctx.db
-        .query("friendships")
-        .withIndex("by_requester_and_status", (q) =>
-          q.eq("requesterId", userId).eq("status", "accepted")
-        )
-        .collect(),
-      ctx.db
-        .query("friendships")
-        .withIndex("by_addressee_and_status", (q) =>
-          q.eq("addresseeId", userId).eq("status", "accepted")
-        )
-        .collect(),
-    ]);
+    const [outgoing, incoming] = await getAcceptedFriendshipRows(ctx, userId);
     const friends = new Map<Id<"users">, Id<"friendships">>();
     for (const link of [...outgoing, ...incoming]) {
       const friendId = link.requesterId === userId ? link.addresseeId : link.requesterId;
@@ -965,10 +970,10 @@ export const getFriendsWhoRated = query({
     if (!userId) return [];
     const normalizedTitle = normalizeMediaTitle(args.title);
     if (!normalizedTitle || normalizedTitle.length > 500) return [];
-    const [outgoing, incoming] = await getFriendshipRows(ctx, userId);
+    const [outgoing, incoming] = await getAcceptedFriendshipRows(ctx, userId);
     const friendIds = [...new Set([
-      ...outgoing.filter((row) => row.status === "accepted").map((row) => row.addresseeId),
-      ...incoming.filter((row) => row.status === "accepted").map((row) => row.requesterId),
+      ...outgoing.map((row) => row.addresseeId),
+      ...incoming.map((row) => row.requesterId),
     ])];
     const friendIdSet = new Set(friendIds);
     if (friendIdSet.size === 0) return [];
@@ -1097,6 +1102,39 @@ export const getFriendsWhoRated = query({
     }));
     return results.filter((row) => row !== null)
       .sort((a, b) => a.displayName.localeCompare(b.displayName) || (a.username ?? "").localeCompare(b.username ?? ""));
+  },
+});
+
+/** Lightweight counts for the notification dot and profile sub-nav header. */
+export const getFriendNotificationSummary = query({
+  args: {},
+  handler: async (ctx) => {
+    const userId = await getAuthUserId(ctx);
+    if (!userId) return { incomingRequestCount: 0, friendCount: 0 };
+    const [incoming, acceptedOut, acceptedIn] = await Promise.all([
+      ctx.db
+        .query("friendships")
+        .withIndex("by_addressee_and_status", (q) =>
+          q.eq("addresseeId", userId).eq("status", "pending")
+        )
+        .collect(),
+      ctx.db
+        .query("friendships")
+        .withIndex("by_requester_and_status", (q) =>
+          q.eq("requesterId", userId).eq("status", "accepted")
+        )
+        .collect(),
+      ctx.db
+        .query("friendships")
+        .withIndex("by_addressee_and_status", (q) =>
+          q.eq("addresseeId", userId).eq("status", "accepted")
+        )
+        .collect(),
+    ]);
+    return {
+      incomingRequestCount: incoming.length,
+      friendCount: acceptedOut.length + acceptedIn.length,
+    };
   },
 });
 
@@ -1560,14 +1598,12 @@ export const getPublicProfile = query({
           q.eq("requesterId", args.targetUserId).eq("addresseeId", userId)
         )
         .first(),
-      getFriendshipRows(ctx, args.targetUserId),
+      getAcceptedFriendshipRows(ctx, args.targetUserId),
     ]);
 
     if (!settings) return null;
 
-    const friendCount =
-      targetAsReq.filter((f) => f.status === "accepted").length +
-      targetAsAdd.filter((f) => f.status === "accepted").length;
+    const friendCount = targetAsReq.length + targetAsAdd.length;
 
     const avatarUrl = settings.avatarStorageId
       ? (await ctx.storage.getUrl(settings.avatarStorageId)) ?? undefined
@@ -1623,22 +1659,35 @@ export const getProfileByUsername = query({
     }
 
     const isSelf = Boolean(viewerId && viewerId === settings.userId);
-    const [avatarUrl, [targetAsReq, targetAsAdd]] = await Promise.all([
+    const canCheckRelation = Boolean(viewerId && !isSelf);
+    const [avatarUrl, [targetAsReq, targetAsAdd], outRel, inRel] = await Promise.all([
       settings.avatarStorageId
         ? ctx.storage.getUrl(settings.avatarStorageId).then((url) => url ?? undefined)
         : Promise.resolve(undefined),
-      getFriendshipRows(ctx, settings.userId),
+      getAcceptedFriendshipRows(ctx, settings.userId),
+      canCheckRelation
+        ? ctx.db
+            .query("friendships")
+            .withIndex("by_pair", (q) =>
+              q.eq("requesterId", viewerId!).eq("addresseeId", settings.userId)
+            )
+            .first()
+        : Promise.resolve(null),
+      canCheckRelation
+        ? ctx.db
+            .query("friendships")
+            .withIndex("by_pair", (q) =>
+              q.eq("requesterId", settings.userId).eq("addresseeId", viewerId!)
+            )
+            .first()
+        : Promise.resolve(null),
     ]);
 
-    const friendCount =
-      targetAsReq.filter((f) => f.status === "accepted").length +
-      targetAsAdd.filter((f) => f.status === "accepted").length;
+    const friendCount = targetAsReq.length + targetAsAdd.length;
 
     let relation: FriendRelationValue = "none";
     let friendshipId: Id<"friendships"> | undefined;
     if (viewerId && !isSelf) {
-      const outRel = targetAsAdd.find((f) => f.requesterId === viewerId);
-      const inRel = targetAsReq.find((f) => f.addresseeId === viewerId);
       if (outRel) {
         relation = outRel.status === "accepted" ? "accepted" : "pending_outgoing";
         friendshipId = outRel._id;

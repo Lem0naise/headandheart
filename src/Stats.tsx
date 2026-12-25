@@ -1521,7 +1521,7 @@ export function TasteGalaxy({ entries }: { entries: HeadHeartEntry[] }) {
 type LinkedEntry = MediaEntry & { catalogId: Id<"catalog"> };
 
 function useWorldComparison(entries: MediaEntry[], enabled = true) {
-    const getGlobalRating = useAction(api.lookup.getGlobalRating);
+    const getGlobalRatings = useAction(api.lookup.getGlobalRatings);
 
     const candidates = useMemo(
         () =>
@@ -1587,34 +1587,32 @@ function useWorldComparison(entries: MediaEntry[], enabled = true) {
         if (!enabled) return;
         if (unlinkedEntries.length === 0) return;
         let cancelled = false;
-        void Promise.all(
-            unlinkedEntries.map(async (entry): Promise<WorldDetail | null> => {
-                try {
+        void getGlobalRatings({
+            items: unlinkedEntries.map((entry) => ({ title: entry.title, type: entry.type })),
+        })
+            .then((results) => {
+                if (cancelled) return;
+                const details: WorldDetail[] = [];
+                unlinkedEntries.forEach((entry, index) => {
+                    const result = results[index];
+                    if (!result || result.globalRating === null) return;
                     const score = getNormalizedScore(entry);
-                    if (score === null) return null;
-                    const result = await getGlobalRating({ title: entry.title, type: entry.type });
-                    if (result.globalRating === null) return null;
-                    return {
+                    if (score === null) return;
+                    details.push({
                         title: entry.title,
                         entry,
                         score,
                         global: result.globalRating,
                         diff: score - result.globalRating,
-                    };
-                } catch {
-                    return null;
-                }
-            })
-        ).then((results) => {
-            if (!cancelled) {
-                setLegacy({
-                    entries: unlinkedEntries,
-                    details: results.filter((r): r is WorldDetail => r !== null),
+                    });
                 });
-            }
-        });
+                setLegacy({ entries: unlinkedEntries, details });
+            })
+            .catch(() => {
+                if (!cancelled) setLegacy({ entries: unlinkedEntries, details: [] });
+            });
         return () => { cancelled = true; };
-    }, [enabled, unlinkedEntries, getGlobalRating]);
+    }, [enabled, unlinkedEntries, getGlobalRatings]);
 
     const linkedLoading = enabled && linkedIds.length > 0 && linkedRatings === undefined;
     const loading = enabled && (linkedLoading || unlinkedLoading);
