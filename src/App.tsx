@@ -1142,7 +1142,7 @@ function MediaPage({ id, workspace, onToast, onOpenUsernameProfile }: {
         {backLabel}
       </button>
       <div className="catalog-hero">
-        {page.posterUrl ? <img src={page.posterUrl} alt="" referrerPolicy="no-referrer" />
+        {page.posterUrl ? <img src={page.posterUrl} alt="" loading="lazy" decoding="async" referrerPolicy="no-referrer" />
           : <span className="catalog-placeholder" aria-hidden="true">{media?.icon}</span>}
         <div>
           <p className={`type-${page.type} catalog-kind`}>{media?.label}{page.year && ` · ${page.year}`}{page.runtimeMinutes ? ` · ${page.runtimeMinutes} min` : ""}</p>
@@ -1259,7 +1259,7 @@ function SidebarAvatar({ name, avatarUrl }: { name: string; avatarUrl?: string }
     .slice(0, 2)
     .toUpperCase();
   if (avatarUrl) {
-    return <img src={avatarUrl} alt="" className="friend-avatar home-sidebar-avatar" referrerPolicy="no-referrer" />;
+    return <img src={avatarUrl} alt="" className="friend-avatar home-sidebar-avatar" loading="lazy" decoding="async" referrerPolicy="no-referrer" />;
   }
   return (
     <div className="friend-avatar-placeholder home-sidebar-avatar" aria-hidden="true">
@@ -1333,7 +1333,7 @@ function ActivityTitleCard({ item, workspace, onClose }: {
           </div>
           <button type="button" className="btn btn-ghost btn-sm" onClick={onClose}>Close</button>
         </div>
-        {item.posterUrl && <img className="w-32 rounded my-3" src={item.posterUrl} alt="" referrerPolicy="no-referrer" />}
+        {item.posterUrl && <img className="w-32 rounded my-3" src={item.posterUrl} alt="" loading="lazy" decoding="async" referrerPolicy="no-referrer" />}
         <WishlistAction item={item} workspace={workspace} />
         <FindTitlePage item={item} />
       </div>
@@ -1740,7 +1740,7 @@ function SharedListPage({ listId, friendshipId, workspace, onToast }: {
                   <div className="shared-preview">
                     <div className="shared-preview-head">
                       <div className="shared-preview-info">
-                        {item.posterUrl && <img src={item.posterUrl} alt="" referrerPolicy="no-referrer" />}
+                        {item.posterUrl && <img src={item.posterUrl} alt="" loading="lazy" decoding="async" referrerPolicy="no-referrer" />}
                         <div>
                           <p className="font-semibold">{item.title}{item.creator && ` · ${item.creator}`}</p>
                           <p className="margin-note">Not matched to a title page yet.</p>
@@ -3107,7 +3107,7 @@ export default function App() {
             </div>
           )}
         >
-          <ExportModal onClose={() => setShowExport(false)} />
+          <ExportModal workspace={workspace} onClose={() => setShowExport(false)} />
         </Suspense>
       )}
 
@@ -4680,7 +4680,7 @@ const MediaCard = memo(function MediaCard({
       }}
     >
       <div className="entry-layout">
-        {hasPoster && (
+        {hasPoster ? (
           <div className="entry-cover">
             <img
               src={item.posterUrl}
@@ -4688,11 +4688,17 @@ const MediaCard = memo(function MediaCard({
               className="entry-poster"
               loading="lazy"
               decoding="async"
-              width={44}
-              height={62}
+              width={60}
+              height={90}
               referrerPolicy="no-referrer"
               onError={() => setFailedPoster(item.posterUrl)}
             />
+          </div>
+        ) : (
+          <div className="entry-cover">
+            <span className="entry-poster entry-poster-placeholder" aria-hidden="true">
+              {typeInfo?.icon}
+            </span>
           </div>
         )}
 
@@ -4931,7 +4937,7 @@ function PublicReviewPage({ reviewId }: { reviewId: string }) {
         <span>{media?.label} review · {reviewDate(review.dateWatched)}</span>
       </div>
       <div className="review-work">
-        {review.posterUrl && <img alt="" src={review.posterUrl} referrerPolicy="no-referrer" />}
+        {review.posterUrl && <img alt="" src={review.posterUrl} loading="lazy" decoding="async" referrerPolicy="no-referrer" />}
         <div className="min-w-0">
           <h1>{review.catalogId
             ? <a href={mediaPageUrl(review.catalogId)}>{review.title}</a>
@@ -5222,7 +5228,7 @@ function MediaDetailModal({
             </div>
             <h2 id="media-detail-title" className="detail-title">Friends who rated it</h2>
             <div className="friend-ratings-title">
-              {item.posterUrl && <img src={item.posterUrl} alt="" className="detail-poster" referrerPolicy="no-referrer" />}
+              {item.posterUrl && <img src={item.posterUrl} alt="" className="detail-poster" loading="lazy" decoding="async" referrerPolicy="no-referrer" />}
               <div className="min-w-0 flex-1">
                 <h3>{item.title}</h3>
                 {item.creator && <p>{item.creator}</p>}
@@ -5301,6 +5307,7 @@ function MediaDetailModal({
                 src={item.posterUrl}
                 alt=""
                 className="detail-poster"
+                loading="lazy"
                 decoding="async"
                 referrerPolicy="no-referrer"
               />
@@ -6123,7 +6130,7 @@ function MediaSearchAutocomplete({
                   onMouseDown={e => e.preventDefault()}
                   onClick={() => pickResult(result)}
                 >
-                  {result.poster && <img src={result.poster} alt="" className="w-7 h-10 rounded object-cover shrink-0" />}
+                  {result.poster && <img src={result.poster} alt="" className="w-7 h-10 rounded object-cover shrink-0" loading="lazy" decoding="async" />}
                   <span className="min-w-0 flex-1">
                     <span className="block font-medium">
                       <HighlightedSearchText text={result.title} query={debouncedText} />
@@ -8195,6 +8202,7 @@ function HeadHeartRerateModal({
                   src={current.posterUrl}
                   alt=""
                   className="detail-poster"
+                  loading="lazy"
                   decoding="async"
                   referrerPolicy="no-referrer"
                 />

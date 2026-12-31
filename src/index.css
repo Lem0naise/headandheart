@@ -604,6 +604,8 @@ textarea:focus-visible {
 }
 
 .entry-layout {
+  --entry-poster-width: 2.75rem;
+  --entry-poster-height: 4.125rem;
   display: grid;
   grid-template-columns: minmax(0, 1fr);
   grid-template-areas:
@@ -615,31 +617,13 @@ textarea:focus-visible {
   align-items: start;
 }
 
-.entry-layout:has(.entry-cover) {
-  grid-template-columns: 2.75rem minmax(0, 1fr);
+.entry-layout:has(> .entry-cover) {
+  grid-template-columns: var(--entry-poster-width) minmax(0, 1fr);
   grid-template-areas:
     "cover summary"
     "note note"
     "tags tags"
     "controls controls";
-}
-
-@media (min-width: 768px) {
-  .entry-layout:has(.entry-controls) {
-    grid-template-columns: minmax(0, 1fr) auto;
-    grid-template-areas:
-      "summary controls"
-      "note note"
-      "tags tags";
-  }
-
-  .entry-layout:has(.entry-cover):has(.entry-controls) {
-    grid-template-columns: 2.75rem minmax(0, 1fr) auto;
-    grid-template-areas:
-      "cover summary controls"
-      "note note note"
-      "tags tags tags";
-  }
 }
 
 .entry-layout:has(> .entry-rating) {
@@ -652,7 +636,7 @@ textarea:focus-visible {
 }
 
 .entry-layout:has(> .entry-cover):has(> .entry-rating) {
-  grid-template-columns: 2.75rem minmax(0, 1fr) auto;
+  grid-template-columns: var(--entry-poster-width) minmax(0, 1fr) auto;
   grid-template-areas:
     "cover summary rating"
     "note note note"
@@ -660,9 +644,39 @@ textarea:focus-visible {
     "controls controls controls";
 }
 
+@media (min-width: 768px) {
+  .entry-layout {
+    --entry-poster-width: 3.75rem;
+    --entry-poster-height: 5.625rem;
+  }
+
+  .entry-layout:has(> .entry-cover) {
+    grid-template-columns: var(--entry-poster-width) minmax(0, 1fr);
+    grid-template-areas:
+      "cover summary"
+      "cover note"
+      "cover tags"
+      "cover controls";
+  }
+
+  .entry-layout:has(> .entry-cover):has(> .entry-rating) {
+    grid-template-columns: var(--entry-poster-width) minmax(0, 1fr) auto;
+    grid-template-areas:
+      "cover summary rating"
+      "cover note rating"
+      "cover tags rating"
+      "cover controls rating";
+  }
+}
+
+.entry-layout:not(:has(> .entry-note, > .spoiler-note)) > .entry-summary,
+.entry-layout:not(:has(> .entry-note, > .spoiler-note)) > .entry-rating {
+  align-self: center;
+}
+
 .entry-rating {
   grid-area: rating;
-  align-self: center;
+  align-self: start;
 }
 
 .entry-cover {
@@ -684,13 +698,27 @@ textarea:focus-visible {
 .entry-layout .progress-text { white-space: normal; }
 
 .entry-poster {
-  width: 2.75rem;
-  height: 3.9rem;
+  width: var(--entry-poster-width, 2.75rem);
+  height: var(--entry-poster-height, 4.125rem);
   object-fit: cover;
   border-radius: 6px;
   flex-shrink: 0;
   background: var(--tape);
   border: 1px solid var(--app-border);
+}
+
+.entry-poster-placeholder {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--type-accent, var(--color-primary));
+  background: color-mix(in srgb, var(--type-accent, var(--color-primary)) 12%, var(--paper-raised));
+}
+
+.entry-poster-placeholder svg {
+  width: 42%;
+  height: 42%;
+  opacity: 0.75;
 }
 
 .entry-body {
@@ -937,6 +965,11 @@ textarea:focus-visible {
 }
 
 /* Handwritten Review / Note block */
+.entry-layout:has(> .entry-cover) .entry-note {
+  padding-left: 0;
+  border-left: none;
+}
+
 .entry-note {
   font-family: var(--font-hand);
   font-size: 1.18rem;
