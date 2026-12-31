@@ -26,8 +26,11 @@ export interface InspectingKey {
   status: AppMode;
 }
 
+export type HomeLayout = "shelf" | "journal";
+
 export interface HomeUiState {
   view: AppView;
+  layout: HomeLayout;
   statusFilter: StatusFilter;
   typeFilter: MediaType | "all";
   tagFilter: string | null;
@@ -42,6 +45,7 @@ export interface HomeUiState {
 
 export const DEFAULT_HOME_UI_STATE: HomeUiState = {
   view: "home",
+  layout: "shelf",
   statusFilter: "all",
   typeFilter: "all",
   tagFilter: null,
@@ -136,6 +140,9 @@ export function parseHomeState(search: string): HomeUiState {
   const viewRaw = params.get("view");
   const view = viewRaw && APP_VIEWS.includes(viewRaw as AppView) ? (viewRaw as AppView) : "home";
 
+  const layoutRaw = params.get("layout");
+  const layout: HomeLayout = layoutRaw === "journal" ? "journal" : "shelf";
+
   const statusRaw = params.get("status");
   const statusFilter =
     statusRaw && STATUS_FILTERS.includes(statusRaw as StatusFilter)
@@ -202,6 +209,7 @@ export function parseHomeState(search: string): HomeUiState {
 
   return {
     view,
+    layout,
     statusFilter,
     typeFilter,
     tagFilter,
@@ -218,6 +226,7 @@ export function parseHomeState(search: string): HomeUiState {
 export function isDefaultHomeState(state: HomeUiState): boolean {
   return (
     state.view === DEFAULT_HOME_UI_STATE.view &&
+    state.layout === DEFAULT_HOME_UI_STATE.layout &&
     state.statusFilter === DEFAULT_HOME_UI_STATE.statusFilter &&
     state.typeFilter === DEFAULT_HOME_UI_STATE.typeFilter &&
     state.tagFilter === null &&
@@ -234,6 +243,7 @@ export function isDefaultHomeState(state: HomeUiState): boolean {
 /** Serializes UI state into a clean, shareable home URL, omitting defaults. */
 export function serializeHomeState(state: HomeUiState, hash?: string): string {
   const params = new URLSearchParams();
+  if (state.layout === "journal") params.set("layout", "journal");
   if (state.statusFilter !== "all") params.set("status", state.statusFilter);
   if (state.typeFilter !== "all") params.set("type", state.typeFilter);
   if (state.tagFilter) params.set("tag", state.tagFilter);

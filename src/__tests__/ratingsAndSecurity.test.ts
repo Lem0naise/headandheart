@@ -70,7 +70,7 @@ import {
   type WorkspaceData,
 } from "../types";
 import { parseCsvImport } from "../importers";
-import { parseCompareSlide, parseHomeState, parseRoutePath, serializeCompareUrl, serializeHomeState } from "../urlState";
+import { isDefaultHomeState, parseCompareSlide, parseHomeState, parseRoutePath, serializeCompareUrl, serializeHomeState } from "../urlState";
 import { buildFriendComparison, scoreOnFive, type CompareEntryInput } from "../../convex/compareLogic";
 import { validateMediaFields } from "../../convex/validation";
 import { creatorsMatch } from "../../convex/lookup";
@@ -1202,6 +1202,29 @@ describe("URL state syncing (src/urlState)", () => {
     assert.equal(defaults.ratingTypeFilter, "all");
     assert.equal(serializeHomeState(defaults).includes("ratingType"), false);
     assert.equal(parseHomeState("?ratingType=invalid").ratingTypeFilter, "all");
+  });
+
+  it("defaults the home layout to shelf and round-trips journal layout", () => {
+    const defaults = parseHomeState("");
+    assert.equal(defaults.layout, "shelf");
+    assert.equal(isDefaultHomeState(defaults), true);
+    assert.equal(serializeHomeState(defaults), "/");
+    assert.equal(serializeHomeState(defaults).includes("layout"), false);
+
+    const journal = parseHomeState("?layout=journal");
+    assert.equal(journal.layout, "journal");
+    assert.equal(isDefaultHomeState(journal), false);
+    assert.equal(serializeHomeState(journal), "/?layout=journal");
+    assert.equal(parseHomeState(serializeHomeState(journal).slice(1)).layout, "journal");
+
+    const invalid = parseHomeState("?layout=grid");
+    assert.equal(invalid.layout, "shelf");
+    assert.equal(parseHomeState("?layout=journal&status=wishlist&type=book").layout, "journal");
+    const combined = parseHomeState("?layout=journal&status=wishlist&type=book");
+    const roundTrip = parseHomeState(serializeHomeState(combined).slice(1));
+    assert.equal(roundTrip.layout, "journal");
+    assert.equal(roundTrip.statusFilter, "wishlist");
+    assert.equal(roundTrip.typeFilter, "book");
   });
 
   it("parses public routes and safely handles malformed profile encoding", () => {

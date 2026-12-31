@@ -113,6 +113,7 @@ import {
   serializeHomeState,
   type AppRoute,
   type AppView as View,
+  type HomeLayout,
   type HomeUiState,
   type InspectingKey,
 } from "./urlState";
@@ -473,6 +474,21 @@ const Icons = {
       <path d="M19 16l.9 2.1L22 19l-2.1.9L19 22l-.9-2.1L16 19l2.1-.9L19 16z" />
     </svg>
   ),
+  shelf: (
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <path d="M3 20h18" />
+      <path d="M5 4v14" />
+      <rect x="7.2" y="7" width="4.1" height="9" rx="0.6" />
+      <rect x="12.4" y="5" width="4.4" height="11" rx="0.6" />
+      <path d="M19 5v11" />
+    </svg>
+  ),
+  journal: (
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <rect x="5" y="3" width="14" height="18" rx="2" />
+      <path d="M9 8h6M9 12h6M9 16h4" />
+    </svg>
+  ),
   repeat: (
     <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
       <polyline points="17 1 21 5 17 9" />
@@ -492,6 +508,26 @@ const MEDIA_TYPES: { value: MediaType; label: string; icon: JSX.Element }[] = [
 ];
 
 const MEDIA_TYPE_MAP = new Map(MEDIA_TYPES.map((item) => [item.value, item] as const));
+
+const SHELF_SECTION_ORDER: MediaType[] = ["movie", "book", "tvshow", "videogame", "boardgame"];
+const SHELF_SECTION_LABELS: Record<MediaType, string> = {
+  movie: "Movies",
+  book: "Books",
+  tvshow: "TV Shows",
+  videogame: "Video Games",
+  boardgame: "Board Games",
+};
+const SHELF_CASE_TARGET_WIDTHS: Record<MediaType, number> = {
+  movie: 114,
+  book: 108,
+  tvshow: 124,
+  videogame: 118,
+  boardgame: 144,
+};
+
+function unifiedItemKey(item: Pick<UnifiedMedia, "_id" | "status">): string {
+  return `${item.status}:${item._id}`;
+}
 function parseReleaseYearField(raw: string | number | undefined | null): number | undefined {
   if (raw === null || raw === undefined) return undefined;
   if (typeof raw === "number") {
@@ -2145,6 +2181,7 @@ export default function App() {
 
   const {
     view,
+    layout,
     statusFilter,
     typeFilter,
     tagFilter,
@@ -2155,6 +2192,9 @@ export default function App() {
     wrappedYear,
     wrappedSlide,
   } = home;
+  const [shelfReturnKey, setShelfReturnKey] = useState<string | null>(null);
+  const [shelfPulseKey, setShelfPulseKey] = useState<string | null>(null);
+  const shelfReturnRef = useRef<{ key: string; scrollY: number } | null>(null);
   const deferredSearchQuery = useDeferredValue(searchQuery);
   const socialImmediate =
     isAuthenticated && route.kind === "home" && (view === "friends" || view === "profile");
@@ -2316,6 +2356,21 @@ export default function App() {
         const parsed = parseHomeState(window.location.search);
         homeRef.current = parsed;
         setHomeState(parsed);
+        if (parsed.layout === "shelf") {
+          const saved = shelfReturnRef.current;
+          shelfReturnRef.current = null;
+          setShelfReturnKey(null);
+          if (saved) {
+            setShelfPulseKey(saved.key);
+            window.requestAnimationFrame(() => {
+              window.requestAnimationFrame(() => {
+                window.scrollTo({ top: saved.scrollY, behavior: "instant" });
+              });
+            });
+          } else {
+            setShelfPulseKey(null);
+          }
+        }
       }
       const hash = window.location.hash.replace(/^#/, "");
       if (hash) {
@@ -2390,7 +2445,8 @@ export default function App() {
       route.kind === "manualreview" ||
       (route.kind === "home" &&
       Boolean(
-        statusFilter !== "all" ||
+        layout !== "shelf" ||
+          statusFilter !== "all" ||
           typeFilter !== "all" ||
           tagFilter ||
           searchQuery ||
@@ -2411,7 +2467,7 @@ export default function App() {
     } else if (robots) {
       robots.remove();
     }
-  }, [route, statusFilter, typeFilter, tagFilter, searchQuery, sortOption, ratingTypeFilter, inspectingKey, view, wrappedYear, wrappedSlide]);
+  }, [route, layout, statusFilter, typeFilter, tagFilter, searchQuery, sortOption, ratingTypeFilter, inspectingKey, view, wrappedYear, wrappedSlide]);
 
   const [cachedWorkspace, setCachedWorkspaceState] = useState<WorkspaceData | null>(() =>
     getCachedWorkspace()
@@ -2671,6 +2727,50 @@ export default function App() {
       updateHome({ inspectingKey: next }, next ? "push" : "replace"),
     [updateHome]
   );
+  const handleShelfItemClick = useCallback(
+    (item: UnifiedMedia) => {
+      const key = unifiedItemKey(item);
+      shelfReturnRef.current = {
+        key,
+        scrollY: typeof window !== "undefined" ? window.scrollY : 0,
+      };
+      setShelfReturnKey(key);
+      setShelfPulseKey(null);
+      updateHome(
+        { layout: "journal", inspectingKey: { id: item._id, status: item.status } },
+        "push"
+      );
+    },
+    [updateHome]
+  );
+  const handleLayoutChange = useCallback(
+    (nextLayout: HomeLayout) => {
+      shelfReturnRef.current = null;
+      setShelfReturnKey(null);
+      setShelfPulseKey(null);
+      updateHome({ layout: nextLayout, inspectingKey: null }, "push");
+    },
+    [updateHome]
+  );
+  const handleBackToShelf = useCallback(() => {
+    const saved = shelfReturnRef.current;
+    shelfReturnRef.current = null;
+    setShelfReturnKey(null);
+    updateHome({ layout: "shelf", inspectingKey: null }, "replace");
+    if (!saved) return;
+    setShelfPulseKey(saved.key);
+    window.requestAnimationFrame(() => {
+      window.requestAnimationFrame(() => {
+        window.scrollTo({ top: saved.scrollY, behavior: "instant" });
+      });
+    });
+  }, [updateHome]);
+
+  useEffect(() => {
+    if (!shelfPulseKey) return;
+    const timeout = window.setTimeout(() => setShelfPulseKey(null), 1100);
+    return () => window.clearTimeout(timeout);
+  }, [shelfPulseKey]);
 
   return (
     <>
@@ -2835,10 +2935,16 @@ export default function App() {
           <>
             {hasWorkspaceShell && (
               view === "home" ? (
-                <div className="home-layout">
+                <div className={`home-layout ${layout === "shelf" ? "is-shelf" : "is-journal"}`}>
                   <div className="home-main">
                     <Content
                       workspace={workspace}
+                      layout={layout}
+                      onLayoutChange={handleLayoutChange}
+                      shelfReturnKey={shelfReturnKey}
+                      shelfPulseKey={shelfPulseKey}
+                      onShelfItemClick={handleShelfItemClick}
+                      onBackToShelf={handleBackToShelf}
                       statusFilter={statusFilter}
                       onStatusFilterChange={handleStatusFilterChange}
                       typeFilter={typeFilter}
@@ -3856,6 +3962,12 @@ const JOURNAL_PAGE_SIZE = 48;
 
 function Content({
   workspace,
+  layout,
+  onLayoutChange,
+  shelfReturnKey,
+  shelfPulseKey,
+  onShelfItemClick,
+  onBackToShelf,
   statusFilter,
   onStatusFilterChange,
   typeFilter,
@@ -3880,6 +3992,12 @@ function Content({
   onOpenUsernameProfile,
 }: {
   workspace: WorkspaceData | null;
+  layout: HomeLayout;
+  onLayoutChange: (layout: HomeLayout) => void;
+  shelfReturnKey: string | null;
+  shelfPulseKey: string | null;
+  onShelfItemClick: (item: UnifiedMedia) => void;
+  onBackToShelf: () => void;
   statusFilter: StatusFilter;
   onStatusFilterChange: (f: StatusFilter) => void;
   typeFilter: MediaType | "all";
@@ -4055,12 +4173,33 @@ function Content({
     key: journalFilterKey,
     count: JOURNAL_PAGE_SIZE,
   });
-  const visibleJournalCount =
+  const selectedShelfIndex = shelfReturnKey
+    ? filteredItems.findIndex((item) => unifiedItemKey(item) === shelfReturnKey)
+    : -1;
+  const baseVisibleJournalCount =
     visibleJournalState.key === journalFilterKey ? visibleJournalState.count : JOURNAL_PAGE_SIZE;
+  const visibleJournalCount = Math.max(
+    baseVisibleJournalCount,
+    selectedShelfIndex >= 0 ? selectedShelfIndex + 1 : 0
+  );
   const visibleJournalItems =
     filteredItems.length > visibleJournalCount
       ? filteredItems.slice(0, visibleJournalCount)
       : filteredItems;
+
+  const shelfSections = useMemo(() => {
+    if (layout !== "shelf") return [];
+    const grouped = new Map<MediaType, UnifiedMedia[]>();
+    for (const item of filteredItems) {
+      const list = grouped.get(item.type);
+      if (list) list.push(item);
+      else grouped.set(item.type, [item]);
+    }
+    return SHELF_SECTION_ORDER.map((type) => ({
+      type,
+      items: grouped.get(type) ?? [],
+    })).filter((section) => section.items.length > 0);
+  }, [filteredItems, layout]);
 
   const wishlistPickCandidates = useMemo(
     () =>
@@ -4133,20 +4272,67 @@ function Content({
     <div className="collection-content flex flex-col gap-3">
       {/* Status filter pills + controls */}
       <div className="journal-controls" ref={filtersRef}>
-        <div className="status-pills" role="group" aria-label="Filter by status" onKeyDown={handleTabListKeyDown}>
-          {(["all", "library", "currently", "wishlist", "dnf"] as StatusFilter[]).map((s) => (
+        {layout === "journal" && shelfReturnKey && (
+          <div className="shelf-return-row">
             <button
-              key={s}
               type="button"
-              aria-pressed={statusFilter === s}
-              className={`status-pill status-pill-${s} ${statusFilter === s ? "active" : ""}`}
-              onFocus={(e) => e.currentTarget.scrollIntoView({ inline: "nearest", block: "nearest" })}
-              onClick={() => onStatusFilterChange(s)}
+              className="btn btn-ghost btn-sm shelf-return-pill"
+              onClick={onBackToShelf}
             >
-              <span>{statusLabel(s)}</span>
-              <span className="pill-count">{counts[s]}</span>
+              ← Back to shelf
             </button>
-          ))}
+          </div>
+        )}
+
+        <div className="journal-controls-top">
+          <div
+            className="status-pills status-pills-primary"
+            role="group"
+            aria-label="Filter by status"
+            onKeyDown={handleTabListKeyDown}
+          >
+            {(["all", "library", "currently", "wishlist", "dnf"] as StatusFilter[]).map((s) => (
+              <button
+                key={s}
+                type="button"
+                aria-pressed={statusFilter === s}
+                className={`status-pill status-pill-${s} ${statusFilter === s ? "active" : ""}`}
+                onFocus={(e) => e.currentTarget.scrollIntoView({ inline: "nearest", block: "nearest" })}
+                onClick={() => onStatusFilterChange(s)}
+              >
+                <span>{statusLabel(s)}</span>
+                <span className="pill-count">{counts[s]}</span>
+              </button>
+            ))}
+          </div>
+
+          <div
+            className="layout-toggle"
+            role="group"
+            aria-label="Home layout"
+            onKeyDown={handleTabListKeyDown}
+          >
+            <button
+              type="button"
+              className={`layout-toggle-btn ${layout === "shelf" ? "active" : ""}`}
+              aria-pressed={layout === "shelf"}
+              aria-label="Shelf layout"
+              onClick={() => onLayoutChange("shelf")}
+            >
+              <span className="layout-toggle-icon" aria-hidden="true">{Icons.shelf}</span>
+              <span className="layout-toggle-label">Shelf</span>
+            </button>
+            <button
+              type="button"
+              className={`layout-toggle-btn ${layout === "journal" ? "active" : ""}`}
+              aria-pressed={layout === "journal"}
+              aria-label="Journal layout"
+              onClick={() => onLayoutChange("journal")}
+            >
+              <span className="layout-toggle-icon" aria-hidden="true">{Icons.journal}</span>
+              <span className="layout-toggle-label">Journal</span>
+            </button>
+          </div>
         </div>
 
         <div className="status-pills media-pills" role="group" aria-label="Filter by media type" onKeyDown={handleTabListKeyDown}>
@@ -4364,7 +4550,7 @@ function Content({
         />
       )}
 
-      {/* Journal list */}
+      {/* Shelf / Journal list */}
       {!workspace ? (
         <LoadingSkeleton />
       ) : filteredItems.length === 0 ? (
@@ -4450,6 +4636,18 @@ function Content({
             )}
           </div>
         </div>
+      ) : layout === "shelf" ? (
+        <div className="shelf-view">
+          {shelfSections.map((section) => (
+            <ShelfSection
+              key={section.type}
+              type={section.type}
+              items={section.items}
+              pulseKey={shelfPulseKey}
+              onOpenItem={onShelfItemClick}
+            />
+          ))}
+        </div>
       ) : (
         <div className="journal-page">
           {visibleJournalItems.map((item) => (
@@ -4491,6 +4689,241 @@ function Content({
         </div>
       )}
     </div>
+  );
+}
+
+function useShelfColumns(targetCaseWidth: number) {
+  const containerRef = useRef<HTMLDivElement | null>(null);
+  const [containerWidth, setContainerWidth] = useState(0);
+
+  useLayoutEffect(() => {
+    const el = containerRef.current;
+    if (!el) return;
+    const measure = () => {
+      const next = el.clientWidth;
+      setContainerWidth((prev) => (prev === next ? prev : next));
+    };
+    measure();
+    if (typeof ResizeObserver === "undefined") {
+      window.addEventListener("resize", measure);
+      return () => window.removeEventListener("resize", measure);
+    }
+    const observer = new ResizeObserver(() => measure());
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, []);
+
+  let columns = 3;
+  const effectiveWidth =
+    containerWidth > 0
+      ? containerWidth
+      : typeof window !== "undefined"
+      ? Math.max(0, Math.min(window.innerWidth - 24, 1024))
+      : 0;
+  if (effectiveWidth > 0) {
+    const gap = effectiveWidth < 640 ? 12 : 16;
+    columns = Math.floor((effectiveWidth + gap) / (targetCaseWidth + gap));
+    columns = Math.max(3, Math.min(8, columns));
+  }
+  return { containerRef, columns };
+}
+
+function ShelfRatingChip({
+  entry,
+}: {
+  entry: Pick<MediaEntry, "headRating" | "heartRating" | "rating" | "ratingSystem">;
+}) {
+  if (isHeadHeartEntry(entry)) {
+    return (
+      <span className="shelf-rating-chip shelf-rating-chip-dial" aria-hidden="true">
+        <HeadHeartDial head={entry.headRating} heart={entry.heartRating} size={20} />
+      </span>
+    );
+  }
+  const normalizedScore = getNormalizedScore(entry);
+  if (normalizedScore === null) return null;
+  const effectiveSystem =
+    entry.ratingSystem ??
+    (entry.headRating != null && entry.heartRating != null ? "head_heart" : undefined);
+
+  if (
+    (effectiveSystem === "stars_5" || (effectiveSystem as string) === "score_10") &&
+    entry.rating != null
+  ) {
+    const starVal =
+      (effectiveSystem as string) === "score_10"
+        ? Math.max(0.5, Math.min(5, Math.round(entry.rating) / 2))
+        : entry.rating;
+    const starText = Number.isInteger(starVal) ? String(starVal) : starVal.toFixed(1);
+    return (
+      <span className="shelf-rating-chip shelf-rating-chip-stars" aria-hidden="true">
+        <span className="shelf-rating-star">★</span>
+        {starText}
+      </span>
+    );
+  }
+  if (effectiveSystem === "thumbs" && entry.rating != null) {
+    const liked = entry.rating === 1;
+    return (
+      <span
+        className={`shelf-rating-chip shelf-rating-chip-thumb ${liked ? "thumb-up" : "thumb-down"}`}
+        aria-hidden="true"
+      >
+        {liked ? Icons.thumbUp : Icons.thumbDown}
+      </span>
+    );
+  }
+  return (
+    <span className="shelf-rating-chip shelf-rating-chip-score" aria-hidden="true">
+      {normalizedScore.toFixed(1)}
+    </span>
+  );
+}
+
+function ShelfCase({
+  item,
+  pulsing,
+  onOpen,
+}: {
+  item: UnifiedMedia;
+  pulsing: boolean;
+  onOpen: (item: UnifiedMedia) => void;
+}) {
+  const [failedPoster, setFailedPoster] = useState<string>();
+  const typeInfo = MEDIA_TYPE_MAP.get(item.type);
+  const hasPoster = Boolean(item.posterUrl && failedPoster !== item.posterUrl);
+  const entry = item.status === "library" ? item : null;
+  const currently = item.status === "currently" ? item : null;
+  const dnf = item.status === "dnf" ? item : null;
+  const progressInfo = getProgressDisplay(currently ?? dnf);
+  const progressPct = Math.max(
+    0,
+    Math.min(100, Number.isFinite(progressInfo.progressPct) ? progressInfo.progressPct : 0)
+  );
+  const hasNotes = Boolean(item.notes && item.notes.trim());
+  const placeholderMeta = [item.creator, item.releaseYear].filter(Boolean).join(" · ");
+  const ratingLabel = entry ? getOriginalRatingLabel(entry) : "";
+  const ariaLabel = [
+    item.title,
+    typeInfo?.label ?? item.type,
+    item.releaseYear ? String(item.releaseYear) : null,
+    statusLabel(item.status),
+    ratingLabel && ratingLabel !== "Unrated" ? ratingLabel : null,
+    hasNotes ? "has notes" : null,
+  ]
+    .filter(Boolean)
+    .join(", ");
+
+  const className = [
+    "shelf-case",
+    `shelf-case-${item.type}`,
+    `type-${item.type}`,
+    `is-${item.status}`,
+    item.status === "wishlist" ? "is-wishlist" : "",
+    item.status === "dnf" ? "is-dnf" : "",
+    pulsing ? "is-pulsing" : "",
+  ]
+    .filter(Boolean)
+    .join(" ");
+
+  return (
+    <button
+      type="button"
+      className={className}
+      aria-label={ariaLabel}
+      title={item.title}
+      onClick={() => onOpen(item)}
+    >
+      <span className="shelf-case-frame">
+        {hasPoster ? (
+          <img
+            src={item.posterUrl}
+            alt=""
+            className="shelf-case-img"
+            loading="lazy"
+            decoding="async"
+            referrerPolicy="no-referrer"
+            draggable={false}
+            onError={() => setFailedPoster(item.posterUrl)}
+          />
+        ) : (
+          <span className="shelf-case-placeholder" aria-hidden="true">
+            <span className="shelf-case-placeholder-inner">
+              <span className="shelf-case-placeholder-title">{item.title}</span>
+              {placeholderMeta && (
+                <span className="shelf-case-placeholder-meta">{placeholderMeta}</span>
+              )}
+            </span>
+          </span>
+        )}
+        <span className="shelf-case-shape" aria-hidden="true" />
+        {currently && progressInfo.hasProgress && (
+          <span className="shelf-case-progress" aria-hidden="true">
+            <span
+              className="shelf-case-progress-fill"
+              style={{ width: `${progressPct}%` }}
+            />
+          </span>
+        )}
+        {entry && <ShelfRatingChip entry={entry} />}
+        {hasNotes && <span className="shelf-case-note-dot" aria-hidden="true" />}
+      </span>
+      {item.type === "book" && <span className="shelf-case-edge" aria-hidden="true" />}
+    </button>
+  );
+}
+
+function ShelfSection({
+  type,
+  items,
+  pulseKey,
+  onOpenItem,
+}: {
+  type: MediaType;
+  items: UnifiedMedia[];
+  pulseKey: string | null;
+  onOpenItem: (item: UnifiedMedia) => void;
+}) {
+  const headingId = useId();
+  const { containerRef, columns } = useShelfColumns(SHELF_CASE_TARGET_WIDTHS[type]);
+  const rows = useMemo(() => {
+    const chunks: UnifiedMedia[][] = [];
+    for (let index = 0; index < items.length; index += columns) {
+      chunks.push(items.slice(index, index + columns));
+    }
+    return chunks;
+  }, [items, columns]);
+
+  return (
+    <section className={`shelf-section type-${type}`} aria-labelledby={headingId}>
+      <h2 id={headingId} className="shelf-section-heading">
+        <span className="shelf-section-title">{SHELF_SECTION_LABELS[type]}</span>
+        <span className="shelf-section-count">{items.length}</span>
+      </h2>
+      <div className="shelf-rows" ref={containerRef}>
+        {rows.map((row) => {
+          const first = row[0];
+          return (
+            <div className="shelf-row" key={`${first.status}-${first._id}`}>
+              <div
+                className="shelf-row-grid"
+                style={{ gridTemplateColumns: `repeat(${columns}, minmax(0, 1fr))` }}
+              >
+                {row.map((item) => (
+                  <ShelfCase
+                    key={`${item.status}-${item._id}`}
+                    item={item}
+                    pulsing={pulseKey === unifiedItemKey(item)}
+                    onOpen={onOpenItem}
+                  />
+                ))}
+              </div>
+              <div className="shelf-ledge" aria-hidden="true" />
+            </div>
+          );
+        })}
+      </div>
+    </section>
   );
 }
 
