@@ -3107,7 +3107,7 @@ export default function App() {
             </div>
           )}
         >
-          <ExportModal onClose={() => setShowExport(false)} />
+          <ExportModal workspace={workspace} onClose={() => setShowExport(false)} />
         </Suspense>
       )}
 
