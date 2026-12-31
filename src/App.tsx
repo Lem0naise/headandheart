@@ -4680,7 +4680,7 @@ const MediaCard = memo(function MediaCard({
       }}
     >
       <div className="entry-layout">
-        {hasPoster && (
+        {hasPoster ? (
           <div className="entry-cover">
             <img
               src={item.posterUrl}
@@ -4688,11 +4688,17 @@ const MediaCard = memo(function MediaCard({
               className="entry-poster"
               loading="lazy"
               decoding="async"
-              width={44}
-              height={62}
+              width={60}
+              height={90}
               referrerPolicy="no-referrer"
               onError={() => setFailedPoster(item.posterUrl)}
             />
+          </div>
+        ) : (
+          <div className="entry-cover">
+            <span className="entry-poster entry-poster-placeholder" aria-hidden="true">
+              {typeInfo?.icon}
+            </span>
           </div>
         )}
 
