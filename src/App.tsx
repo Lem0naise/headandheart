@@ -510,7 +510,8 @@ const MEDIA_TYPES: { value: MediaType; label: string; icon: JSX.Element }[] = [
 const MEDIA_TYPE_MAP = new Map(MEDIA_TYPES.map((item) => [item.value, item] as const));
 
 const SHELF_SECTION_ORDER: MediaType[] = ["movie", "book", "tvshow", "videogame", "boardgame"];
-const SHELF_SECTION_LABELS: Record<MediaType, string> = {
+const SHELF_SECTION_LABELS: Record<MediaType | "current", string> = {
+  current: "In progress",
   movie: "Movies",
   book: "Books",
   tvshow: "TV Shows",
@@ -2190,6 +2191,7 @@ export default function App() {
     key: string;
     scrollY: number;
     previousTypeFilter: MediaType | "all";
+    previousStatusFilter: StatusFilter;
   } | null>(null);
   const deferredSearchQuery = useDeferredValue(searchQuery);
   const socialImmediate =
@@ -2730,6 +2732,7 @@ export default function App() {
         key,
         scrollY: typeof window !== "undefined" ? window.scrollY : 0,
         previousTypeFilter: homeRef.current.typeFilter,
+        previousStatusFilter: homeRef.current.statusFilter,
       };
       setShelfReturnKey(key);
       setShelfPulseKey(null);
@@ -2737,6 +2740,7 @@ export default function App() {
         {
           layout: "journal",
           typeFilter: item.type,
+          statusFilter: item.status,
           inspectingKey: { id: item._id, status: item.status },
         },
         "push"
@@ -2761,6 +2765,7 @@ export default function App() {
       {
         layout: "shelf",
         typeFilter: saved?.previousTypeFilter ?? "all",
+        statusFilter: saved?.previousStatusFilter ?? "all",
         inspectingKey: null,
       },
       "replace"
@@ -4134,9 +4139,10 @@ function Content({
   const hasAnyRatedEntries = availableRatingCategories.some((c) => c !== "unrated");
   const hasHeadHeartEntries = availableRatingCategories.includes("head_heart");
   const showRatingSort =
-    (statusFilter === "all" || statusFilter === "library") && hasAnyRatedEntries;
+    (layout === "shelf" || statusFilter === "all" || statusFilter === "library") &&
+    hasAnyRatedEntries;
   const showRatingTypeFilter =
-    (statusFilter === "all" || statusFilter === "library") &&
+    (layout === "shelf" || statusFilter === "all" || statusFilter === "library") &&
     availableRatingCategories.length >= 2;
   const effectiveRatingTypeFilter: RatingTypeFilter =
     showRatingTypeFilter &&
@@ -4195,10 +4201,53 @@ function Content({
       ? filteredItems.slice(0, visibleJournalCount)
       : filteredItems;
 
+  const shelfDoneItems = useMemo(
+    () =>
+      layout === "shelf"
+        ? filterAndSortJournalItems(
+            allUnified.filter((item) => item.status === "library"),
+            {
+              statusFilter: "library",
+              typeFilter: "all",
+              tagFilter,
+              ratingTypeFilter: effectiveRatingTypeFilter,
+              searchQuery,
+              sortOption: effectiveSortOption,
+            }
+          )
+        : [],
+    [
+      layout,
+      allUnified,
+      tagFilter,
+      effectiveRatingTypeFilter,
+      searchQuery,
+      effectiveSortOption,
+    ]
+  );
+  const shelfInProgressItems = useMemo(
+    () =>
+      layout === "shelf"
+        ? filterAndSortJournalItems(
+            allUnified.filter((item) => item.status === "currently"),
+            {
+              statusFilter: "currently",
+              typeFilter: "all",
+              tagFilter,
+              ratingTypeFilter: "all",
+              searchQuery,
+              sortOption: effectiveSortOption.startsWith("rating")
+                ? "dateNewest"
+                : effectiveSortOption,
+            }
+          )
+        : [],
+    [layout, allUnified, tagFilter, searchQuery, effectiveSortOption]
+  );
   const shelfSections = useMemo(() => {
     if (layout !== "shelf") return [];
     const grouped = new Map<MediaType, UnifiedMedia[]>();
-    for (const item of filteredItems) {
+    for (const item of shelfDoneItems) {
       const list = grouped.get(item.type);
       if (list) list.push(item);
       else grouped.set(item.type, [item]);
@@ -4207,8 +4256,12 @@ function Content({
       type,
       items: grouped.get(type) ?? [],
     })).filter((section) => section.items.length > 0);
-  }, [filteredItems, layout]);
-  const shelfScrollPositionsRef = useRef<Partial<Record<MediaType, number>>>({});
+  }, [shelfDoneItems, layout]);
+  const shelfScrollPositionsRef = useRef<Partial<Record<MediaType | "current", number>>>({});
+  const shelfIsEmpty =
+    layout === "shelf"
+      ? shelfDoneItems.length === 0 && shelfInProgressItems.length === 0
+      : filteredItems.length === 0;
 
   const wishlistPickCandidates = useMemo(
     () =>
@@ -4222,7 +4275,8 @@ function Content({
     [allUnified, typeFilter, tagFilter, effectiveRatingTypeFilter, searchQuery]
   );
   const lastWishlistPickRef = useRef<string | null>(null);
-  const showWishlistPick = statusFilter === "wishlist" && (workspace?.wishlist.length ?? 0) > 0;
+  const showWishlistPick =
+    layout === "journal" && statusFilter === "wishlist" && (workspace?.wishlist.length ?? 0) > 0;
   const handlePickForMe = useCallback(() => {
     const picked = pickWishlistItem(wishlistPickCandidates, {
       excludeId: lastWishlistPickRef.current,
@@ -4280,7 +4334,7 @@ function Content({
   return (
     <div className="collection-content flex flex-col gap-3">
       {/* Status filter pills + controls */}
-      <div className="journal-controls" ref={filtersRef}>
+      <div className={`journal-controls ${layout === "shelf" ? "is-shelf" : ""}`} ref={filtersRef}>
         {layout === "journal" && shelfReturnKey && (
           <div className="shelf-return-row">
             <button
@@ -4293,27 +4347,29 @@ function Content({
           </div>
         )}
 
-        <div className="journal-controls-top">
-          <div
-            className="status-pills status-pills-primary"
-            role="group"
-            aria-label="Filter by status"
-            onKeyDown={handleTabListKeyDown}
-          >
-            {(["all", "library", "currently", "wishlist", "dnf"] as StatusFilter[]).map((s) => (
-              <button
-                key={s}
-                type="button"
-                aria-pressed={statusFilter === s}
-                className={`status-pill status-pill-${s} ${statusFilter === s ? "active" : ""}`}
-                onFocus={(e) => e.currentTarget.scrollIntoView({ inline: "nearest", block: "nearest" })}
-                onClick={() => onStatusFilterChange(s)}
-              >
-                <span>{statusLabel(s)}</span>
-                <span className="pill-count">{counts[s]}</span>
-              </button>
-            ))}
-          </div>
+        <div className={`journal-controls-top ${layout === "shelf" ? "is-shelf" : ""}`}>
+          {layout === "journal" && (
+            <div
+              className="status-pills status-pills-primary"
+              role="group"
+              aria-label="Filter by status"
+              onKeyDown={handleTabListKeyDown}
+            >
+              {(["all", "library", "currently", "wishlist", "dnf"] as StatusFilter[]).map((s) => (
+                <button
+                  key={s}
+                  type="button"
+                  aria-pressed={statusFilter === s}
+                  className={`status-pill status-pill-${s} ${statusFilter === s ? "active" : ""}`}
+                  onFocus={(e) => e.currentTarget.scrollIntoView({ inline: "nearest", block: "nearest" })}
+                  onClick={() => onStatusFilterChange(s)}
+                >
+                  <span>{statusLabel(s)}</span>
+                  <span className="pill-count">{counts[s]}</span>
+                </button>
+              ))}
+            </div>
+          )}
 
           <div
             className="layout-toggle"
@@ -4344,20 +4400,22 @@ function Content({
           </div>
         </div>
 
-        <div className="status-pills media-pills" role="group" aria-label="Filter by media type" onKeyDown={handleTabListKeyDown}>
-          {[{ value: "all" as const, label: "All media" }, ...MEDIA_TYPES].map(({ value, label }) => (
-            <button
-              key={value}
-              type="button"
-              aria-pressed={typeFilter === value}
-              className={`status-pill type-${value} ${typeFilter === value ? "active" : ""}`}
-              onFocus={(e) => e.currentTarget.scrollIntoView({ inline: "nearest", block: "nearest" })}
-              onClick={() => onTypeFilterChange(value)}
-            >
-              {label}
-            </button>
-          ))}
-        </div>
+        {layout === "journal" && (
+          <div className="status-pills media-pills" role="group" aria-label="Filter by media type" onKeyDown={handleTabListKeyDown}>
+            {[{ value: "all" as const, label: "All media" }, ...MEDIA_TYPES].map(({ value, label }) => (
+              <button
+                key={value}
+                type="button"
+                aria-pressed={typeFilter === value}
+                className={`status-pill type-${value} ${typeFilter === value ? "active" : ""}`}
+                onFocus={(e) => e.currentTarget.scrollIntoView({ inline: "nearest", block: "nearest" })}
+                onClick={() => onTypeFilterChange(value)}
+              >
+                {label}
+              </button>
+            ))}
+          </div>
+        )}
 
         <div className="control-selects">
           {availableTags.length > 0 && (
@@ -4562,10 +4620,14 @@ function Content({
       {/* Shelf / Journal list */}
       {!workspace ? (
         <LoadingSkeleton />
-      ) : filteredItems.length === 0 ? (
+      ) : shelfIsEmpty ? (
         <div className="empty-state">
           <p className="empty-line">
-            {searchQuery.trim() || tagFilter
+            {layout === "shelf" ? (
+              searchQuery.trim() || tagFilter
+                ? "No matches on your shelf."
+                : "Nothing on your shelf yet."
+            ) : searchQuery.trim() || tagFilter
               ? "No matches in this view."
               : typeFilter !== "all"
               ? `No ${MEDIA_TYPE_MAP.get(typeFilter)?.label.toLowerCase()} entries in ${statusLabel(statusFilter)} yet.`
@@ -4580,7 +4642,11 @@ function Content({
               : "Your wishlist is empty."}
           </p>
           <p className="empty-sub">
-            {tagFilter
+            {layout === "shelf" ? (
+              searchQuery.trim() || tagFilter
+                ? "Try a different title or clear the filter."
+                : "Finished titles and in-progress items will appear here."
+            ) : tagFilter
               ? `No entries tagged #${tagFilter} here.`
               : searchQuery.trim()
               ? statusFilter !== "all"
@@ -4602,7 +4668,7 @@ function Content({
                 Clear #{tagFilter}
               </button>
             )}
-            {searchQuery.trim() && statusFilter !== "all" && (
+            {layout === "journal" && searchQuery.trim() && statusFilter !== "all" && (
               <button
                 type="button"
                 className="btn btn-ghost btn-sm"
@@ -4620,7 +4686,7 @@ function Content({
                 Clear search
               </button>
             )}
-            {typeFilter !== "all" && (
+            {layout === "journal" && typeFilter !== "all" && (
               <button
                 type="button"
                 className="btn btn-ghost btn-sm"
@@ -4638,7 +4704,7 @@ function Content({
                 All ratings
               </button>
             )}
-            {!readOnly && !searchQuery.trim() && !tagFilter && typeFilter === "all" && effectiveRatingTypeFilter === "all" && statusFilter !== "dnf" && (
+            {!readOnly && !searchQuery.trim() && !tagFilter && (layout === "shelf" || (typeFilter === "all" && statusFilter !== "dnf")) && effectiveRatingTypeFilter === "all" && (
               <button type="button" className="btn btn-primary btn-sm" onClick={onOpenAddModal}>
                 {Icons.plus} Log something
               </button>
@@ -4647,6 +4713,15 @@ function Content({
         </div>
       ) : layout === "shelf" ? (
         <div className="shelf-view">
+          {shelfInProgressItems.length > 0 && (
+            <ShelfSection
+              type="current"
+              items={shelfInProgressItems}
+              pulseKey={shelfPulseKey}
+              onOpenItem={onShelfItemClick}
+              scrollPositionsRef={shelfScrollPositionsRef}
+            />
+          )}
           {shelfSections.map((section) => (
             <ShelfSection
               key={section.type}
@@ -4855,11 +4930,11 @@ function ShelfSection({
   onOpenItem,
   scrollPositionsRef,
 }: {
-  type: MediaType;
+  type: MediaType | "current";
   items: UnifiedMedia[];
   pulseKey: string | null;
   onOpenItem: (item: UnifiedMedia) => void;
-  scrollPositionsRef: { current: Partial<Record<MediaType, number>> };
+  scrollPositionsRef: { current: Partial<Record<MediaType | "current", number>> };
 }) {
   const headingId = useId();
   const scrollerRef = useRef<HTMLDivElement | null>(null);
@@ -4916,7 +4991,7 @@ function ShelfSection({
       <div className="shelf-section-header">
         <h2 id={headingId} className="shelf-section-heading">
           <span className="shelf-section-icon" aria-hidden="true">
-            {MEDIA_TYPE_MAP.get(type)?.icon}
+            {type === "current" ? Icons.play : MEDIA_TYPE_MAP.get(type)?.icon}
           </span>
           <span className="shelf-section-title">{label}</span>
           <span className="shelf-section-count">{items.length}</span>

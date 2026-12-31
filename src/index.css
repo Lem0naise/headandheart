@@ -57,15 +57,14 @@
   --shelf-ink-faint: rgba(14, 7, 18, 0.16);
   --shelf-wishlist-edge: color-mix(in srgb, var(--app-muted) 68%, transparent);
   --shelf-chip-bg: color-mix(in srgb, var(--paper-surface) 92%, transparent);
-  --shelf-cabinet-top: #3a2839;
-  --shelf-cabinet-bottom: #251a28;
-  --shelf-cabinet-edge: rgba(255, 244, 237, 0.18);
-  --shelf-cabinet-inner: rgba(8, 4, 10, 0.35);
-  --shelf-ledge-face: linear-gradient(180deg, #6e4f6d 0%, #453048 42%, #2a1c2b 100%);
-  --shelf-ledge-highlight: rgba(255, 244, 237, 0.35);
-  --shelf-case-border: rgba(255, 244, 237, 0.2);
-  --shelf-case-gloss: rgba(255, 255, 255, 0.22);
-  --shelf-case-shadow: 0 12px 18px -8px rgba(8, 4, 10, 0.72), 0 4px 7px -3px rgba(8, 4, 10, 0.5);
+  --shelf-cabinet-top: #2f2332;
+  --shelf-cabinet-bottom: #211827;
+  --shelf-cabinet-edge: rgba(255, 244, 237, 0.12);
+  --shelf-cabinet-inner: rgba(8, 4, 10, 0.28);
+  --shelf-ledge-face: linear-gradient(180deg, #644a61 0%, #3d2b3f 55%, #241a26 100%);
+  --shelf-ledge-highlight: rgba(255, 244, 237, 0.28);
+  --shelf-case-border: rgba(255, 244, 237, 0.18);
+  --shelf-case-shadow: 3px 4px 0 -1px rgba(8, 4, 10, 0.4), 0 10px 16px -10px rgba(8, 4, 10, 0.7);
   --shelf-scroll-thumb: rgba(255, 244, 237, 0.22);
 
   --accent-movie: var(--color-primary);
@@ -110,15 +109,14 @@
   --shelf-ink-faint: rgba(92, 60, 88, 0.12);
   --shelf-wishlist-edge: color-mix(in srgb, var(--app-muted) 58%, transparent);
   --shelf-chip-bg: color-mix(in srgb, var(--paper-surface) 94%, transparent);
-  --shelf-cabinet-top: #f6ecde;
-  --shelf-cabinet-bottom: #e2d0b8;
-  --shelf-cabinet-edge: rgba(255, 255, 255, 0.85);
-  --shelf-cabinet-inner: rgba(92, 60, 88, 0.14);
-  --shelf-ledge-face: linear-gradient(180deg, #fffaf0 0%, #ead8bf 48%, #cdb598 100%);
-  --shelf-ledge-highlight: rgba(255, 255, 255, 0.95);
-  --shelf-case-border: rgba(92, 60, 88, 0.22);
-  --shelf-case-gloss: rgba(255, 255, 255, 0.35);
-  --shelf-case-shadow: 0 12px 18px -8px rgba(96, 62, 88, 0.3), 0 4px 7px -3px rgba(96, 62, 88, 0.2);
+  --shelf-cabinet-top: #f4e8d8;
+  --shelf-cabinet-bottom: #e4d2bb;
+  --shelf-cabinet-edge: rgba(255, 255, 255, 0.75);
+  --shelf-cabinet-inner: rgba(92, 60, 88, 0.1);
+  --shelf-ledge-face: linear-gradient(180deg, #eadac4 0%, #dbc6aa 55%, #c4ab8d 100%);
+  --shelf-ledge-highlight: rgba(255, 255, 255, 0.55);
+  --shelf-case-border: rgba(92, 60, 88, 0.2);
+  --shelf-case-shadow: 3px 4px 0 -1px rgba(92, 60, 88, 0.16), 0 10px 16px -10px rgba(96, 62, 88, 0.26);
   --shelf-scroll-thumb: rgba(92, 60, 88, 0.28);
 
   --accent-movie: #b8437a;
@@ -473,6 +471,13 @@ textarea:focus-visible {
   gap: 0.65rem;
   width: 100%;
   min-width: 0;
+}
+.journal-controls-top.is-shelf {
+  justify-content: flex-end;
+  box-shadow: none;
+}
+.journal-controls.is-shelf .control-selects {
+  margin-left: auto;
 }
 .journal-controls .status-pills-primary {
   flex: 1 1 auto;
@@ -7005,18 +7010,21 @@ div.home-sidebar-avatar {
 .shelf-section {
   position: relative;
   min-width: 0;
-  padding: 0.8rem 1rem 0.15rem;
-  border-radius: 18px;
-  background:
-    radial-gradient(120% 120% at 12% 0%, color-mix(in srgb, var(--paper-raised) 88%, transparent), transparent 58%),
-    linear-gradient(180deg, var(--shelf-cabinet-top), var(--shelf-cabinet-bottom));
+  padding: 0.75rem 1rem 0.1rem;
+  border-radius: 12px;
+  background: linear-gradient(180deg, var(--shelf-cabinet-top), var(--shelf-cabinet-bottom));
   border: 1px solid var(--app-border);
   box-shadow:
-    0 20px 34px -24px var(--app-shadow),
-    inset 0 1px 0 var(--shelf-cabinet-edge),
-    inset 0 -20px 32px -26px var(--shelf-cabinet-inner);
+    0 16px 26px -22px var(--app-shadow),
+    inset 0 1px 0 var(--shelf-cabinet-edge);
   content-visibility: auto;
-  contain-intrinsic-size: auto 260px;
+  contain-intrinsic-size: auto 250px;
+}
+.shelf-section.type-current {
+  --type-accent: var(--accent-videogame);
+  background:
+    linear-gradient(90deg, color-mix(in srgb, var(--color-accent) 10%, transparent), transparent 30%),
+    linear-gradient(180deg, var(--shelf-cabinet-top), var(--shelf-cabinet-bottom));
 }
 .shelf-section-header {
   display: flex;
@@ -7028,21 +7036,15 @@ div.home-sidebar-avatar {
 .shelf-section-heading {
   display: inline-flex;
   align-items: center;
-  gap: 0.45rem;
+  gap: 0.4rem;
   margin: 0;
-  padding: 0.3rem 0.75rem 0.3rem 0.55rem;
-  border-radius: 999px;
-  border: 1px solid color-mix(in srgb, var(--type-accent, var(--color-primary)) 38%, var(--app-border));
-  background: linear-gradient(
-    180deg,
-    color-mix(in srgb, var(--type-accent, var(--color-primary)) 26%, var(--paper-raised)),
-    color-mix(in srgb, var(--type-accent, var(--color-primary)) 10%, var(--paper-surface))
-  );
-  box-shadow:
-    inset 0 1px 0 var(--shelf-case-highlight),
-    0 4px 9px -5px var(--app-shadow);
+  padding: 0.18rem 0.55rem 0.18rem 0.45rem;
+  border-radius: 3px;
+  border: 1px solid color-mix(in srgb, var(--type-accent, var(--color-primary)) 28%, var(--app-border));
+  background: color-mix(in srgb, var(--type-accent, var(--color-primary)) 9%, transparent);
+  box-shadow: 2px 2px 0 -1px color-mix(in srgb, var(--type-accent, var(--color-primary)) 18%, transparent);
   font-family: var(--font-hand);
-  font-size: 1.2rem;
+  font-size: 1.14rem;
   font-weight: 400;
   line-height: 1.1;
   color: var(--app-text);
@@ -7074,24 +7076,22 @@ div.home-sidebar-avatar {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 2rem;
-  height: 2rem;
+  width: 1.85rem;
+  height: 1.85rem;
   padding: 0;
-  border-radius: 999px;
+  border-radius: 4px;
   border: 1px solid var(--app-border);
-  background: linear-gradient(180deg, var(--paper-raised), var(--paper-surface));
+  background: var(--paper-surface);
   color: var(--app-text);
   font-family: var(--font-hand);
-  font-size: 1.35rem;
+  font-size: 1.3rem;
   line-height: 1;
   cursor: pointer;
-  box-shadow:
-    inset 0 1px 0 var(--shelf-case-highlight),
-    0 3px 7px -3px var(--app-shadow);
-  transition: transform 0.14s ease, border-color 0.14s ease, opacity 0.14s ease;
+  box-shadow: 2px 2px 0 0 var(--app-border);
+  transition: background-color 0.14s ease, border-color 0.14s ease, opacity 0.14s ease;
 }
 .shelf-scroll-btn:hover:not(:disabled) {
-  transform: translateY(-1px);
+  background: var(--tape);
   border-color: color-mix(in srgb, var(--type-accent, var(--color-primary)) 45%, var(--app-border));
 }
 .shelf-scroll-btn:focus-visible {
@@ -7141,21 +7141,20 @@ div.home-sidebar-avatar {
 .shelf-track {
   display: flex;
   align-items: flex-end;
-  gap: 1rem;
+  gap: 0.9rem;
   padding: 0 8px;
 }
 .shelf-ledge {
   position: relative;
-  height: 16px;
+  height: 12px;
   margin-top: 1px;
   border-radius: 0;
   background: var(--shelf-ledge-face);
   border-top: 1px solid var(--shelf-ledge-highlight);
   border-bottom: 2px solid var(--shelf-ledge-bottom);
   box-shadow:
-    inset 0 2px 2px -1px var(--shelf-ledge-highlight),
-    0 8px 12px -7px var(--shelf-contact-shadow),
-    0 3px 0 -1px var(--shelf-ledge-bottom);
+    0 4px 0 -1px var(--shelf-cabinet-bottom),
+    0 7px 10px -7px var(--shelf-contact-shadow);
 }
 .shelf-ledge::before {
   content: "";
@@ -7163,10 +7162,9 @@ div.home-sidebar-avatar {
   left: 0;
   right: 0;
   top: 0;
-  height: 2px;
-  border-radius: 0;
-  background: linear-gradient(180deg, var(--shelf-ledge-highlight), transparent);
-  opacity: 0.5;
+  height: 1px;
+  background: var(--shelf-ledge-highlight);
+  opacity: 0.55;
   pointer-events: none;
 }
 
@@ -7180,7 +7178,7 @@ div.home-sidebar-avatar {
   aspect-ratio: 2 / 3;
   padding: 0;
   border: 0;
-  border-radius: 5px;
+  border-radius: 3px;
   background: transparent;
   color: inherit;
   font: inherit;
@@ -7189,11 +7187,11 @@ div.home-sidebar-avatar {
   -webkit-tap-highlight-color: transparent;
   transition: transform 200ms cubic-bezier(0.2, 0.8, 0.2, 1);
 }
-.shelf-case-movie { --case-width: 114px; aspect-ratio: 2 / 3; border-radius: 5px; }
-.shelf-case-book { --case-width: 106px; aspect-ratio: 0.68 / 1; border-radius: 2px 4px 4px 2px; }
-.shelf-case-tvshow { --case-width: 122px; aspect-ratio: 3 / 4; border-radius: 4px; }
-.shelf-case-videogame { --case-width: 116px; aspect-ratio: 3 / 3.9; border-radius: 8px; }
-.shelf-case-boardgame { --case-width: 140px; aspect-ratio: 1 / 1; border-radius: 6px; }
+.shelf-case-movie { --case-width: 114px; aspect-ratio: 2 / 3; border-radius: 3px; }
+.shelf-case-book { --case-width: 106px; aspect-ratio: 0.68 / 1; border-radius: 1px 3px 3px 1px; }
+.shelf-case-tvshow { --case-width: 122px; aspect-ratio: 3 / 4; border-radius: 3px; }
+.shelf-case-videogame { --case-width: 116px; aspect-ratio: 3 / 3.9; border-radius: 5px; }
+.shelf-case-boardgame { --case-width: 140px; aspect-ratio: 1 / 1; border-radius: 4px; }
 
 .shelf-case-frame {
   position: absolute;
@@ -7203,62 +7201,40 @@ div.home-sidebar-avatar {
   overflow: hidden;
   border-radius: inherit;
   border: 1px solid var(--shelf-case-border);
-  background: linear-gradient(155deg, var(--paper-raised), var(--paper-surface));
+  background: var(--paper-surface);
   --shelf-case-edge-shadow: 0 0 0 0 transparent;
-  --shelf-case-inset-shadow:
-    inset 0 1px 0 var(--shelf-case-highlight),
-    inset 0 -2px 4px var(--shelf-ink-soft);
+  --shelf-case-inset-shadow: inset 0 0 0 1px color-mix(in srgb, var(--shelf-case-highlight) 55%, transparent);
   box-shadow:
     var(--shelf-case-edge-shadow),
     var(--shelf-case-shadow),
     var(--shelf-case-inset-shadow);
   transition: box-shadow 200ms ease;
 }
-.shelf-case-frame::after {
-  content: "";
-  position: absolute;
-  inset: 0;
-  z-index: 4;
-  border-radius: inherit;
-  pointer-events: none;
-  background: linear-gradient(
-    128deg,
-    var(--shelf-case-gloss) 0%,
-    transparent 26%,
-    transparent 72%,
-    var(--shelf-ink-faint) 100%
-  );
-  opacity: 0.4;
-}
 .shelf-case-movie .shelf-case-frame {
-  border-radius: 5px;
+  border-radius: 3px;
 }
 .shelf-case-book .shelf-case-frame {
   inset: 0 5px 0 0;
-  border-radius: 2px 3px 3px 2px;
+  border-radius: 1px 3px 3px 1px;
   --shelf-case-inset-shadow:
-    inset 8px 0 9px -7px var(--shelf-ink-strong),
-    inset 2px 0 0 color-mix(in srgb, var(--accent-book) 45%, transparent),
-    inset 0 1px 0 var(--shelf-case-highlight);
+    inset 7px 0 8px -6px var(--shelf-ink-strong),
+    inset 2px 0 0 color-mix(in srgb, var(--accent-book) 42%, transparent);
 }
 .shelf-case-tvshow .shelf-case-frame {
-  border-radius: 4px;
+  border-radius: 3px;
   --shelf-case-edge-shadow:
-    6px -3px 0 -1px color-mix(in srgb, var(--accent-tvshow) 34%, var(--paper-raised)),
-    4px -2px 0 0 color-mix(in srgb, var(--accent-tvshow) 56%, var(--paper-surface)),
-    2px -1px 0 0 color-mix(in srgb, var(--accent-tvshow) 36%, var(--paper-surface));
+    5px -3px 0 -1px color-mix(in srgb, var(--accent-tvshow) 30%, var(--paper-raised)),
+    3px -2px 0 0 color-mix(in srgb, var(--accent-tvshow) 50%, var(--paper-surface));
 }
 .shelf-case-videogame .shelf-case-frame {
-  border-radius: 8px;
-  border-color: color-mix(in srgb, var(--accent-videogame) 32%, var(--shelf-case-border));
+  border-radius: 5px;
+  border-color: color-mix(in srgb, var(--accent-videogame) 28%, var(--shelf-case-border));
 }
 .shelf-case-boardgame .shelf-case-frame {
-  border-radius: 6px;
-  border-right: 4px solid color-mix(in srgb, var(--accent-boardgame) 46%, var(--desk));
-  border-bottom: 5px solid color-mix(in srgb, var(--accent-boardgame) 46%, var(--desk));
-  --shelf-case-inset-shadow:
-    inset 1px 1px 0 var(--shelf-case-highlight),
-    inset -1px -1px 0 color-mix(in srgb, var(--accent-boardgame) 24%, transparent);
+  border-radius: 4px;
+  border-right: 4px solid color-mix(in srgb, var(--accent-boardgame) 42%, var(--desk));
+  border-bottom: 4px solid color-mix(in srgb, var(--accent-boardgame) 42%, var(--desk));
+  --shelf-case-inset-shadow: inset 1px 1px 0 color-mix(in srgb, var(--shelf-case-highlight) 70%, transparent);
 }
 
 .shelf-case-edge {
@@ -7302,12 +7278,20 @@ div.home-sidebar-avatar {
   overflow: hidden;
   text-align: center;
   background:
-    radial-gradient(circle at 18% 12%, var(--shelf-case-gloss), transparent 34%),
     linear-gradient(
-      148deg,
-      color-mix(in srgb, var(--type-accent) 24%, var(--paper-raised)) 0%,
-      color-mix(in srgb, var(--type-accent) 12%, var(--paper-surface)) 52%,
-      color-mix(in srgb, var(--type-accent) 20%, var(--paper-surface)) 100%
+      90deg,
+      color-mix(in srgb, var(--type-accent) 52%, var(--desk)) 0 3px,
+      transparent 3px
+    ),
+    repeating-linear-gradient(
+      135deg,
+      color-mix(in srgb, var(--app-text) 4%, transparent) 0 1px,
+      transparent 1px 7px
+    ),
+    linear-gradient(
+      160deg,
+      color-mix(in srgb, var(--type-accent) 22%, var(--paper-raised)) 0%,
+      color-mix(in srgb, var(--type-accent) 8%, var(--paper-surface)) 100%
     );
   color: var(--app-text);
 }
@@ -7328,10 +7312,9 @@ div.home-sidebar-avatar {
 .shelf-case-placeholder::before {
   content: "";
   position: absolute;
-  inset: 6px;
-  border: 1px solid color-mix(in srgb, var(--type-accent) 46%, transparent);
-  box-shadow: inset 0 0 0 2px color-mix(in srgb, var(--paper-surface) 55%, transparent);
-  border-radius: 3px;
+  inset: 7px;
+  border: 1px solid color-mix(in srgb, var(--type-accent) 34%, transparent);
+  border-radius: 1px;
   pointer-events: none;
   z-index: 1;
 }
@@ -7346,7 +7329,6 @@ div.home-sidebar-avatar {
   align-items: center;
   gap: 0.3rem;
   max-width: 100%;
-  text-shadow: 0 1px 2px var(--shelf-ink-soft);
 }
 .shelf-case-placeholder-title {
   font-family: var(--font-hand);
@@ -7420,7 +7402,6 @@ div.home-sidebar-avatar {
   display: block;
   height: 100%;
   background: var(--type-accent, var(--color-accent));
-  box-shadow: 0 0 4px color-mix(in srgb, var(--type-accent, var(--color-accent)) 65%, transparent);
 }
 
 .shelf-rating-chip {
@@ -7436,18 +7417,15 @@ div.home-sidebar-avatar {
   height: 22px;
   padding: 0 3px;
   box-sizing: border-box;
-  border-radius: 999px;
+  border-radius: 4px;
   background: var(--shelf-chip-bg);
   border: 1px solid var(--app-border);
-  box-shadow:
-    inset 0 1px 0 var(--shelf-case-highlight),
-    0 2px 5px var(--app-shadow);
+  box-shadow: 2px 2px 0 -1px var(--app-border);
   color: var(--app-text);
   font-family: var(--font-hand);
   font-size: 0.7rem;
   line-height: 1;
   pointer-events: none;
-  backdrop-filter: blur(4px);
 }
 .shelf-rating-chip-dial {
   height: 24px;
@@ -7505,14 +7483,14 @@ div.home-sidebar-avatar {
 @media (hover: hover) and (pointer: fine) {
   .shelf-case:hover,
   .shelf-case:focus-visible {
-    transform: translateY(-10px) rotate(-0.8deg) scale(1.02);
+    transform: translateY(-6px) rotate(-0.6deg);
   }
   .shelf-case:hover .shelf-case-frame,
   .shelf-case:focus-visible .shelf-case-frame {
     box-shadow:
       var(--shelf-case-edge-shadow),
-      0 20px 26px -10px var(--app-shadow),
-      0 8px 12px -6px var(--shelf-contact-shadow),
+      4px 7px 0 -1px var(--shelf-contact-shadow),
+      0 16px 22px -12px var(--app-shadow),
       var(--shelf-case-inset-shadow);
   }
 }
@@ -7554,12 +7532,12 @@ div.home-sidebar-avatar {
     gap: 1rem;
   }
   .shelf-section {
-    padding: 0.7rem 0.7rem 0.1rem;
-    border-radius: 15px;
+    padding: 0.65rem 0.7rem 0.1rem;
+    border-radius: 10px;
   }
   .shelf-section-heading {
-    padding: 0.25rem 0.6rem 0.25rem 0.45rem;
-    font-size: 1.1rem;
+    padding: 0.16rem 0.48rem 0.16rem 0.38rem;
+    font-size: 1.04rem;
   }
   .shelf-scroll-buttons {
     display: none;
@@ -7573,7 +7551,7 @@ div.home-sidebar-avatar {
     padding: 0 6px;
   }
   .shelf-ledge {
-    height: 13px;
+    height: 10px;
   }
   .shelf-case-movie { --case-width: 92px; }
   .shelf-case-book { --case-width: 86px; }
