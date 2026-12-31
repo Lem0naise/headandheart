@@ -48,13 +48,18 @@ import {
 import {
   COLOR_THEMES,
   PROFILE_PRIVACY_OPTIONS,
-  findExistingMediaMatch,
+  buildRatingPayload,
+  buildTasteGrid,
+  describeTasteCell,
   filterAndSortJournalItems,
+  filterUnifiedByTasteCell,
+  findExistingMediaMatch,
   findLegacyMediaMatch,
   completeHeadHeartRerateEntry,
   createHeadHeartRerateState,
   getAvailableRatingCategories,
   getHeadHeartConversionQueue,
+  getInitialRatingDraft,
   getNormalizedScore,
   getOriginalRatingLabel,
   getWishlistPickCandidates,
@@ -70,6 +75,7 @@ import {
   type FriendRelation,
   type MediaEntry,
   type MediaType,
+  type RatingDraftState,
   type RatingTypeFilter,
   type RoutePath,
   type CurrentlyItem,
@@ -77,6 +83,9 @@ import {
   type AppMode,
   type StatusFilter,
   type RatingSystem,
+  type TasteCoordinate,
+  type TasteGrid,
+  type TasteGridCell,
   type UnifiedMedia,
   type UserSettings,
   type WorkspaceData,
@@ -509,18 +518,6 @@ const MEDIA_TYPES: { value: MediaType; label: string; icon: JSX.Element }[] = [
 
 const MEDIA_TYPE_MAP = new Map(MEDIA_TYPES.map((item) => [item.value, item] as const));
 
-const SHELF_SECTION_ORDER: MediaType[] = ["movie", "book", "tvshow", "videogame", "boardgame"];
-const SHELF_SECTION_LABELS: Record<MediaType | "current", string> = {
-  current: "In progress",
-  movie: "Movies",
-  book: "Books",
-  tvshow: "TV Shows",
-  videogame: "Video Games",
-  boardgame: "Board Games",
-};
-function unifiedItemKey(item: Pick<UnifiedMedia, "_id" | "status">): string {
-  return `${item.status}:${item._id}`;
-}
 function parseReleaseYearField(raw: string | number | undefined | null): number | undefined {
   if (raw === null || raw === undefined) return undefined;
   if (typeof raw === "number") {
@@ -2185,14 +2182,6 @@ export default function App() {
     wrappedYear,
     wrappedSlide,
   } = home;
-  const [shelfReturnKey, setShelfReturnKey] = useState<string | null>(null);
-  const [shelfPulseKey, setShelfPulseKey] = useState<string | null>(null);
-  const shelfReturnRef = useRef<{
-    key: string;
-    scrollY: number;
-    previousTypeFilter: MediaType | "all";
-    previousStatusFilter: StatusFilter;
-  } | null>(null);
   const deferredSearchQuery = useDeferredValue(searchQuery);
   const socialImmediate =
     isAuthenticated && route.kind === "home" && (view === "friends" || view === "profile");
@@ -2354,21 +2343,6 @@ export default function App() {
         const parsed = parseHomeState(window.location.search);
         homeRef.current = parsed;
         setHomeState(parsed);
-        if (parsed.layout === "shelf") {
-          const saved = shelfReturnRef.current;
-          shelfReturnRef.current = null;
-          setShelfReturnKey(null);
-          if (saved) {
-            setShelfPulseKey(saved.key);
-            window.requestAnimationFrame(() => {
-              window.requestAnimationFrame(() => {
-                window.scrollTo({ top: saved.scrollY, behavior: "instant" });
-              });
-            });
-          } else {
-            setShelfPulseKey(null);
-          }
-        }
       }
       const hash = window.location.hash.replace(/^#/, "");
       if (hash) {
@@ -2614,7 +2588,9 @@ export default function App() {
     Boolean(myUsername) &&
     route.username.trim().toLowerCase() === myUsername!.trim().toLowerCase();
 
-  const isDesktopSidebar = useMediaQuery("(min-width: 1024px)");
+  const isDesktopSidebar = useMediaQuery(
+    layout === "shelf" ? "(min-width: 1280px)" : "(min-width: 1024px)"
+  );
   const showingFriends = route.kind === "home" && view === "friends";
   const showProfileNav = hasWorkspaceShell && (
     isViewingOwnUsernameRoute || (route.kind === "home" && view === "profile") || showingFriends
@@ -2725,65 +2701,12 @@ export default function App() {
       updateHome({ inspectingKey: next }, next ? "push" : "replace"),
     [updateHome]
   );
-  const handleShelfItemClick = useCallback(
-    (item: UnifiedMedia) => {
-      const key = unifiedItemKey(item);
-      shelfReturnRef.current = {
-        key,
-        scrollY: typeof window !== "undefined" ? window.scrollY : 0,
-        previousTypeFilter: homeRef.current.typeFilter,
-        previousStatusFilter: homeRef.current.statusFilter,
-      };
-      setShelfReturnKey(key);
-      setShelfPulseKey(null);
-      updateHome(
-        {
-          layout: "journal",
-          typeFilter: item.type,
-          statusFilter: item.status,
-          inspectingKey: { id: item._id, status: item.status },
-        },
-        "push"
-      );
-    },
-    [updateHome]
-  );
   const handleLayoutChange = useCallback(
     (nextLayout: HomeLayout) => {
-      shelfReturnRef.current = null;
-      setShelfReturnKey(null);
-      setShelfPulseKey(null);
       updateHome({ layout: nextLayout, inspectingKey: null }, "push");
     },
     [updateHome]
   );
-  const handleBackToShelf = useCallback(() => {
-    const saved = shelfReturnRef.current;
-    shelfReturnRef.current = null;
-    setShelfReturnKey(null);
-    updateHome(
-      {
-        layout: "shelf",
-        typeFilter: saved?.previousTypeFilter ?? "all",
-        statusFilter: saved?.previousStatusFilter ?? "all",
-        inspectingKey: null,
-      },
-      "replace"
-    );
-    if (!saved) return;
-    setShelfPulseKey(saved.key);
-    window.requestAnimationFrame(() => {
-      window.requestAnimationFrame(() => {
-        window.scrollTo({ top: saved.scrollY, behavior: "instant" });
-      });
-    });
-  }, [updateHome]);
-
-  useEffect(() => {
-    if (!shelfPulseKey) return;
-    const timeout = window.setTimeout(() => setShelfPulseKey(null), 1100);
-    return () => window.clearTimeout(timeout);
-  }, [shelfPulseKey]);
 
   return (
     <>
@@ -2954,10 +2877,6 @@ export default function App() {
                       workspace={workspace}
                       layout={layout}
                       onLayoutChange={handleLayoutChange}
-                      shelfReturnKey={shelfReturnKey}
-                      shelfPulseKey={shelfPulseKey}
-                      onShelfItemClick={handleShelfItemClick}
-                      onBackToShelf={handleBackToShelf}
                       statusFilter={statusFilter}
                       onStatusFilterChange={handleStatusFilterChange}
                       typeFilter={typeFilter}
@@ -3977,10 +3896,6 @@ function Content({
   workspace,
   layout,
   onLayoutChange,
-  shelfReturnKey,
-  shelfPulseKey,
-  onShelfItemClick,
-  onBackToShelf,
   statusFilter,
   onStatusFilterChange,
   typeFilter,
@@ -4007,10 +3922,6 @@ function Content({
   workspace: WorkspaceData | null;
   layout: HomeLayout;
   onLayoutChange: (layout: HomeLayout) => void;
-  shelfReturnKey: string | null;
-  shelfPulseKey: string | null;
-  onShelfItemClick: (item: UnifiedMedia) => void;
-  onBackToShelf: () => void;
   statusFilter: StatusFilter;
   onStatusFilterChange: (f: StatusFilter) => void;
   typeFilter: MediaType | "all";
@@ -4038,6 +3949,19 @@ function Content({
   const [completingItem, setCompletingItem] = useState<CurrentlyItem | null>(null);
   const [droppingItem, setDroppingItem] = useState<CurrentlyItem | null>(null);
   const [reexperiencingItem, setReexperiencingItem] = useState<MediaEntry | null>(null);
+  const [tasteSelection, setTasteSelection] = useState<{
+    coord: TasteCoordinate;
+    signature: string;
+  } | null>(null);
+  const [filtersOpen, setFiltersOpen] = useState(false);
+  const [ratingStamp, setRatingStamp] = useState<{
+    head: number;
+    heart: number;
+    headRating: number;
+    heartRating: number;
+    nonce: number;
+  } | null>(null);
+  const filtersPanelId = useId();
 
   const promoteToCurrently = useMutation(api.currently.promoteToCurrently)
     .withOptimisticUpdate(optimisticPromoteToCurrently);
@@ -4139,10 +4063,9 @@ function Content({
   const hasAnyRatedEntries = availableRatingCategories.some((c) => c !== "unrated");
   const hasHeadHeartEntries = availableRatingCategories.includes("head_heart");
   const showRatingSort =
-    (layout === "shelf" || statusFilter === "all" || statusFilter === "library") &&
-    hasAnyRatedEntries;
+    (statusFilter === "all" || statusFilter === "library") && hasAnyRatedEntries;
   const showRatingTypeFilter =
-    (layout === "shelf" || statusFilter === "all" || statusFilter === "library") &&
+    (statusFilter === "all" || statusFilter === "library") &&
     availableRatingCategories.length >= 2;
   const effectiveRatingTypeFilter: RatingTypeFilter =
     showRatingTypeFilter &&
@@ -4187,81 +4110,188 @@ function Content({
     key: journalFilterKey,
     count: JOURNAL_PAGE_SIZE,
   });
-  const selectedShelfIndex = shelfReturnKey
-    ? filteredItems.findIndex((item) => unifiedItemKey(item) === shelfReturnKey)
-    : -1;
-  const baseVisibleJournalCount =
+  const visibleJournalCount =
     visibleJournalState.key === journalFilterKey ? visibleJournalState.count : JOURNAL_PAGE_SIZE;
-  const visibleJournalCount = Math.max(
-    baseVisibleJournalCount,
-    selectedShelfIndex >= 0 ? selectedShelfIndex + 1 : 0
-  );
   const visibleJournalItems =
     filteredItems.length > visibleJournalCount
       ? filteredItems.slice(0, visibleJournalCount)
       : filteredItems;
 
-  const shelfDoneItems = useMemo(
-    () =>
-      layout === "shelf"
-        ? filterAndSortJournalItems(
-            allUnified.filter((item) => item.status === "library"),
-            {
-              statusFilter: "library",
-              typeFilter: "all",
-              tagFilter,
-              ratingTypeFilter: effectiveRatingTypeFilter,
-              searchQuery,
-              sortOption: effectiveSortOption,
-            }
-          )
-        : [],
-    [
-      layout,
-      allUnified,
+  const filteredTasteEntries = useMemo(() => {
+    if (!libraryEntries) return [];
+    const libraryUnified = allUnified.filter(
+      (item): item is Extract<UnifiedMedia, { status: "library" }> =>
+        item.status === "library"
+    );
+    return filterAndSortJournalItems(libraryUnified, {
+      statusFilter: "library",
+      typeFilter,
       tagFilter,
-      effectiveRatingTypeFilter,
+      ratingTypeFilter: effectiveRatingTypeFilter,
       searchQuery,
-      effectiveSortOption,
-    ]
+      sortOption: "dateNewest",
+    }).filter(
+      (item): item is Extract<UnifiedMedia, { status: "library" }> =>
+        item.status === "library"
+    );
+  }, [
+    libraryEntries,
+    allUnified,
+    typeFilter,
+    tagFilter,
+    effectiveRatingTypeFilter,
+    searchQuery,
+  ]);
+  const tasteGrid = useMemo(
+    () => buildTasteGrid(filteredTasteEntries),
+    [filteredTasteEntries]
   );
-  const shelfInProgressItems = useMemo(
+
+  // The selected coordinate is local UI state (not URL state) and is
+  // scoped to the current filter/layout signature so it clears on changes.
+  const tasteFilterSignature = `${layout}|${statusFilter}|${typeFilter}|${tagFilter ?? ""}|${searchQuery}|${effectiveRatingTypeFilter}`;
+  const selectedTaste =
+    tasteSelection && tasteSelection.signature === tasteFilterSignature
+      ? tasteSelection.coord
+      : null;
+
+  const collectionItems = useMemo(
     () =>
-      layout === "shelf"
-        ? filterAndSortJournalItems(
-            allUnified.filter((item) => item.status === "currently"),
-            {
-              statusFilter: "currently",
-              typeFilter: "all",
-              tagFilter,
-              ratingTypeFilter: "all",
-              searchQuery,
-              sortOption: effectiveSortOption.startsWith("rating")
-                ? "dateNewest"
-                : effectiveSortOption,
-            }
-          )
-        : [],
-    [layout, allUnified, tagFilter, searchQuery, effectiveSortOption]
+      selectedTaste
+        ? filterUnifiedByTasteCell(filteredItems, selectedTaste.head, selectedTaste.heart)
+        : filteredItems,
+    [filteredItems, selectedTaste]
   );
-  const shelfSections = useMemo(() => {
-    if (layout !== "shelf") return [];
-    const grouped = new Map<MediaType, UnifiedMedia[]>();
-    for (const item of shelfDoneItems) {
-      const list = grouped.get(item.type);
-      if (list) list.push(item);
-      else grouped.set(item.type, [item]);
-    }
-    return SHELF_SECTION_ORDER.map((type) => ({
-      type,
-      items: grouped.get(type) ?? [],
-    })).filter((section) => section.items.length > 0);
-  }, [shelfDoneItems, layout]);
-  const shelfScrollPositionsRef = useRef<Partial<Record<MediaType | "current", number>>>({});
-  const shelfIsEmpty =
-    layout === "shelf"
-      ? shelfDoneItems.length === 0 && shelfInProgressItems.length === 0
-      : filteredItems.length === 0;
+  const visibleCollectionItems =
+    collectionItems.length > visibleJournalCount
+      ? collectionItems.slice(0, visibleJournalCount)
+      : collectionItems;
+
+  const deskInProgressItems = useMemo<UnifiedMedia[]>(() => {
+    if (!workspace) return [];
+    return [...workspace.currently]
+      .sort((a, b) => b.dateStarted - a.dateStarted)
+      .map((item) => ({
+        ...item,
+        status: "currently" as const,
+        activityDate: item.dateStarted,
+      }));
+  }, [workspace]);
+
+  const recentlyFinishedItems = useMemo<UnifiedMedia[]>(() => {
+    if (!workspace) return [];
+    return [...workspace.library]
+      .sort((a, b) => b.dateWatched - a.dateWatched)
+      .slice(0, 6)
+      .map((item) => ({
+        ...item,
+        status: "library" as const,
+        activityDate: item.dateWatched,
+      }));
+  }, [workspace]);
+
+  const activeDeskFilter = Boolean(
+    searchQuery.trim() ||
+      tagFilter ||
+      typeFilter !== "all" ||
+      effectiveRatingTypeFilter !== "all"
+  );
+  const showDeskOverview = statusFilter === "all" && !activeDeskFilter;
+  const showDeskTaste =
+    (statusFilter === "all" || statusFilter === "library") &&
+    (effectiveRatingTypeFilter === "all" || effectiveRatingTypeFilter === "head_heart");
+
+  const handleSelectTaste = useCallback(
+    (coord: TasteCoordinate) => {
+      setTasteSelection((prev) => {
+        const sameCoord =
+          prev &&
+          prev.signature === tasteFilterSignature &&
+          prev.coord.head === coord.head &&
+          prev.coord.heart === coord.heart;
+        return sameCoord ? null : { coord, signature: tasteFilterSignature };
+      });
+    },
+    [tasteFilterSignature]
+  );
+  const handleClearTaste = useCallback(() => setTasteSelection(null), []);
+  const handleLayoutChangeWithTasteReset = useCallback(
+    (nextLayout: HomeLayout) => {
+      setTasteSelection(null);
+      onLayoutChange(nextLayout);
+    },
+    [onLayoutChange]
+  );
+  const handleStatusFilterWithTasteReset = useCallback(
+    (f: StatusFilter) => {
+      setTasteSelection(null);
+      onStatusFilterChange(f);
+    },
+    [onStatusFilterChange]
+  );
+  const handleTypeFilterWithTasteReset = useCallback(
+    (f: MediaType | "all") => {
+      setTasteSelection(null);
+      onTypeFilterChange(f);
+    },
+    [onTypeFilterChange]
+  );
+  const handleTagFilterWithTasteReset = useCallback(
+    (t: string | null) => {
+      setTasteSelection(null);
+      onTagFilterChange(t);
+    },
+    [onTagFilterChange]
+  );
+  const handleRatingFilterWithTasteReset = useCallback(
+    (f: RatingTypeFilter) => {
+      setTasteSelection(null);
+      onRatingTypeFilterChange(f);
+    },
+    [onRatingTypeFilterChange]
+  );
+  const handleSearchWithTasteReset = useCallback(
+    (q: string) => {
+      setTasteSelection(null);
+      onSearchChange(q);
+    },
+    [onSearchChange]
+  );
+  const handleRatingSaved = useCallback(
+    (result: {
+      ratingSystem: RatingSystem;
+      headRating?: number;
+      heartRating?: number;
+    }) => {
+      if (
+        result.ratingSystem === "head_heart" &&
+        result.headRating != null &&
+        result.heartRating != null
+      ) {
+        setRatingStamp({
+          head: Math.max(0, Math.min(5, Math.floor(result.headRating))),
+          heart: Math.max(0, Math.min(5, Math.floor(result.heartRating))),
+          headRating: result.headRating,
+          heartRating: result.heartRating,
+          nonce: Date.now(),
+        });
+      }
+    },
+    []
+  );
+  useEffect(() => {
+    if (!ratingStamp) return;
+    const timeout = window.setTimeout(() => setRatingStamp(null), 1900);
+    return () => window.clearTimeout(timeout);
+  }, [ratingStamp]);
+
+  const handleInviteRate = useCallback(() => {
+    const latest = workspace?.library.length
+      ? [...workspace.library].sort((a, b) => b.dateWatched - a.dateWatched)[0]
+      : null;
+    if (latest) onInspectKeyChange({ id: latest._id, status: "library" });
+    else if (!readOnly) onOpenAddModal();
+  }, [workspace, onInspectKeyChange, readOnly, onOpenAddModal]);
 
   const wishlistPickCandidates = useMemo(
     () =>
@@ -4276,7 +4306,7 @@ function Content({
   );
   const lastWishlistPickRef = useRef<string | null>(null);
   const showWishlistPick =
-    layout === "journal" && statusFilter === "wishlist" && (workspace?.wishlist.length ?? 0) > 0;
+    statusFilter === "wishlist" && (workspace?.wishlist.length ?? 0) > 0;
   const handlePickForMe = useCallback(() => {
     const picked = pickWishlistItem(wishlistPickCandidates, {
       excludeId: lastWishlistPickRef.current,
@@ -4330,47 +4360,17 @@ function Content({
 
   const defaultAddStatus: AppMode = statusFilter === "all" ? "library" : statusFilter;
   const existingTags = useMemo(() => availableTags.map((t) => t.tag), [availableTags]);
+  const activeSecondaryFilterCount =
+    (typeFilter !== "all" ? 1 : 0) +
+    (tagFilter ? 1 : 0) +
+    (effectiveRatingTypeFilter !== "all" ? 1 : 0) +
+    (effectiveSortOption !== "dateNewest" ? 1 : 0);
 
   return (
     <div className="collection-content flex flex-col gap-3">
-      {/* Status filter pills + controls */}
-      <div className={`journal-controls ${layout === "shelf" ? "is-shelf" : ""}`} ref={filtersRef}>
-        {layout === "journal" && shelfReturnKey && (
-          <div className="shelf-return-row">
-            <button
-              type="button"
-              className="btn btn-ghost btn-sm shelf-return-pill"
-              onClick={onBackToShelf}
-            >
-              ← Back to shelf
-            </button>
-          </div>
-        )}
-
-        <div className={`journal-controls-top ${layout === "shelf" ? "is-shelf" : ""}`}>
-          {layout === "journal" && (
-            <div
-              className="status-pills status-pills-primary"
-              role="group"
-              aria-label="Filter by status"
-              onKeyDown={handleTabListKeyDown}
-            >
-              {(["all", "library", "currently", "wishlist", "dnf"] as StatusFilter[]).map((s) => (
-                <button
-                  key={s}
-                  type="button"
-                  aria-pressed={statusFilter === s}
-                  className={`status-pill status-pill-${s} ${statusFilter === s ? "active" : ""}`}
-                  onFocus={(e) => e.currentTarget.scrollIntoView({ inline: "nearest", block: "nearest" })}
-                  onClick={() => onStatusFilterChange(s)}
-                >
-                  <span>{statusLabel(s)}</span>
-                  <span className="pill-count">{counts[s]}</span>
-                </button>
-              ))}
-            </div>
-          )}
-
+      {/* Desk / Journal toolbar: layout toggle, status tabs, compact filters */}
+      <div className={`journal-controls ${layout === "shelf" ? "is-desk" : "is-journal"}`} ref={filtersRef}>
+        <div className={`journal-controls-top ${layout === "shelf" ? "is-desk" : ""}`}>
           <div
             className="layout-toggle"
             role="group"
@@ -4381,27 +4381,72 @@ function Content({
               type="button"
               className={`layout-toggle-btn ${layout === "shelf" ? "active" : ""}`}
               aria-pressed={layout === "shelf"}
-              aria-label="Shelf layout"
-              onClick={() => onLayoutChange("shelf")}
+              aria-label="Desk layout"
+              onClick={() => handleLayoutChangeWithTasteReset("shelf")}
             >
               <span className="layout-toggle-icon" aria-hidden="true">{Icons.shelf}</span>
-              <span className="layout-toggle-label">Shelf</span>
+              <span className="layout-toggle-label">Desk</span>
             </button>
             <button
               type="button"
               className={`layout-toggle-btn ${layout === "journal" ? "active" : ""}`}
               aria-pressed={layout === "journal"}
               aria-label="Journal layout"
-              onClick={() => onLayoutChange("journal")}
+              onClick={() => handleLayoutChangeWithTasteReset("journal")}
             >
               <span className="layout-toggle-icon" aria-hidden="true">{Icons.journal}</span>
               <span className="layout-toggle-label">Journal</span>
             </button>
           </div>
+
+          <div
+            className="status-pills status-pills-primary"
+            role="group"
+            aria-label="Filter by status"
+            onKeyDown={handleTabListKeyDown}
+          >
+            {(["all", "library", "currently", "wishlist", "dnf"] as StatusFilter[]).map((s) => (
+              <button
+                key={s}
+                type="button"
+                aria-pressed={statusFilter === s}
+                className={`status-pill status-pill-${s} ${statusFilter === s ? "active" : ""}`}
+                onFocus={(e) => e.currentTarget.scrollIntoView({ inline: "nearest", block: "nearest" })}
+                onClick={() => handleStatusFilterWithTasteReset(s)}
+              >
+                <span>{statusLabel(s)}</span>
+                <span className="pill-count">{counts[s]}</span>
+              </button>
+            ))}
+          </div>
+
+          <button
+            type="button"
+            className="desk-filters-toggle"
+            aria-expanded={filtersOpen}
+            aria-controls={filtersPanelId}
+            onClick={() => setFiltersOpen((open) => !open)}
+          >
+            <span>Filters</span>
+            {activeSecondaryFilterCount > 0 && (
+              <span className="desk-filters-count" aria-label={`${activeSecondaryFilterCount} active`}>
+                {activeSecondaryFilterCount}
+              </span>
+            )}
+            <span className="desk-filters-caret" aria-hidden="true">▾</span>
+          </button>
         </div>
 
-        {layout === "journal" && (
-          <div className="status-pills media-pills" role="group" aria-label="Filter by media type" onKeyDown={handleTabListKeyDown}>
+        <div
+          id={filtersPanelId}
+          className={`journal-secondary-controls ${filtersOpen ? "is-open" : ""}`}
+        >
+          <div
+            className="status-pills media-pills"
+            role="group"
+            aria-label="Filter by media type"
+            onKeyDown={handleTabListKeyDown}
+          >
             {[{ value: "all" as const, label: "All media" }, ...MEDIA_TYPES].map(({ value, label }) => (
               <button
                 key={value}
@@ -4409,102 +4454,104 @@ function Content({
                 aria-pressed={typeFilter === value}
                 className={`status-pill type-${value} ${typeFilter === value ? "active" : ""}`}
                 onFocus={(e) => e.currentTarget.scrollIntoView({ inline: "nearest", block: "nearest" })}
-                onClick={() => onTypeFilterChange(value)}
+                onClick={() => handleTypeFilterWithTasteReset(value)}
               >
                 {label}
               </button>
             ))}
           </div>
-        )}
 
-        <div className="control-selects">
-          {availableTags.length > 0 && (
+          <div className="control-selects">
+            {availableTags.length > 0 && (
+              <select
+                className="select select-compact"
+                aria-label="Filter by tag"
+                value={tagFilter ?? ""}
+                onChange={(e) => handleTagFilterWithTasteReset(e.target.value || null)}
+              >
+                <option value="">All tags</option>
+                {availableTags.map((t) => (
+                  <option key={t.tag} value={t.tag}>
+                    #{t.tag} ({t.count})
+                  </option>
+                ))}
+              </select>
+            )}
+
+            {showRatingTypeFilter && (
+              <select
+                className="select select-compact"
+                aria-label="Filter by rating type"
+                value={effectiveRatingTypeFilter}
+                onChange={(e) => handleRatingFilterWithTasteReset(e.target.value as RatingTypeFilter)}
+              >
+                <option value="all">All ratings</option>
+                {availableRatingCategories.includes("head_heart") && (
+                  <option value="head_heart">Head &amp; Heart</option>
+                )}
+                {availableRatingCategories.includes("stars_5") && (
+                  <option value="stars_5">5-Star</option>
+                )}
+                {availableRatingCategories.includes("thumbs") && (
+                  <option value="thumbs">Thumbs</option>
+                )}
+                {availableRatingCategories.includes("unrated") && (
+                  <option value="unrated">Unrated</option>
+                )}
+              </select>
+            )}
+
             <select
               className="select select-compact"
-              aria-label="Filter by tag"
-              value={tagFilter ?? ""}
-              onChange={(e) => onTagFilterChange(e.target.value || null)}
+              aria-label="Sort entries"
+              value={effectiveSortOption}
+              onChange={(e) => onSortOptionChange(e.target.value as SortOption)}
             >
-              <option value="">All tags</option>
-              {availableTags.map((t) => (
-                <option key={t.tag} value={t.tag}>
-                  #{t.tag} ({t.count})
-                </option>
-              ))}
+              <option value="dateNewest">Newest</option>
+              <option value="dateOldest">Oldest</option>
+              {showRatingSort && <option value="rating">Highest rated</option>}
+              {showRatingSort && <option value="ratingAscending">Lowest rated</option>}
+              {showRatingSort && canUseHeadHeartSorts && (
+                <option value="ratingHead">Highest Head</option>
+              )}
+              {showRatingSort && canUseHeadHeartSorts && (
+                <option value="ratingHeart">Highest Heart</option>
+              )}
+              {showRatingSort && canUseHeadHeartSorts && (
+                <option value="ratingDiff">Biggest difference</option>
+              )}
+              <option value="alphaAZ">A–Z</option>
+              <option value="alphaZA">Z–A</option>
             </select>
-          )}
-
-          {showRatingTypeFilter && (
-            <select
-              className="select select-compact"
-              aria-label="Filter by rating type"
-              value={effectiveRatingTypeFilter}
-              onChange={(e) => onRatingTypeFilterChange(e.target.value as RatingTypeFilter)}
-            >
-              <option value="all">All ratings</option>
-              {availableRatingCategories.includes("head_heart") && (
-                <option value="head_heart">Head &amp; Heart</option>
-              )}
-              {availableRatingCategories.includes("stars_5") && (
-                <option value="stars_5">5-Star</option>
-              )}
-              {availableRatingCategories.includes("thumbs") && (
-                <option value="thumbs">Thumbs</option>
-              )}
-              {availableRatingCategories.includes("unrated") && (
-                <option value="unrated">Unrated</option>
-              )}
-            </select>
-          )}
-
-          <select
-            className="select select-compact"
-            aria-label="Sort entries"
-            value={effectiveSortOption}
-            onChange={(e) => onSortOptionChange(e.target.value as SortOption)}
-          >
-            <option value="dateNewest">Newest</option>
-            <option value="dateOldest">Oldest</option>
-            {showRatingSort && <option value="rating">Highest rated</option>}
-            {showRatingSort && <option value="ratingAscending">Lowest rated</option>}
-            {showRatingSort && canUseHeadHeartSorts && (
-              <option value="ratingHead">Highest Head</option>
-            )}
-            {showRatingSort && canUseHeadHeartSorts && (
-              <option value="ratingHeart">Highest Heart</option>
-            )}
-            {showRatingSort && canUseHeadHeartSorts && (
-              <option value="ratingDiff">Biggest difference</option>
-            )}
-            <option value="alphaAZ">A–Z</option>
-            <option value="alphaZA">Z–A</option>
-          </select>
+          </div>
         </div>
 
         {showWishlistPick && (
-          <button
-            type="button"
-            className="btn btn-primary btn-sm wishlist-pick-btn"
-            onClick={handlePickForMe}
-            disabled={wishlistPickCandidates.length === 0}
-            title={
-              wishlistPickCandidates.length === 0
-                ? "No wishlist items match these filters"
-                : `Pick from ${wishlistPickCandidates.length} filtered wishlist ${wishlistPickCandidates.length === 1 ? "item" : "items"}`
-            }
-          >
-            {Icons.dice}
-            <span>Pick for me</span>
-          </button>
+          <div className="wishlist-pick-row">
+            <button
+              type="button"
+              className="btn btn-primary btn-sm wishlist-pick-btn"
+              onClick={handlePickForMe}
+              disabled={wishlistPickCandidates.length === 0}
+              title={
+                wishlistPickCandidates.length === 0
+                  ? "No wishlist items match these filters"
+                  : `Pick from ${wishlistPickCandidates.length} filtered wishlist ${wishlistPickCandidates.length === 1 ? "item" : "items"}`
+              }
+            >
+              {Icons.dice}
+              <span>Pick for me</span>
+            </button>
+          </div>
         )}
 
         {tagFilter && (
-          <div className="w-full flex items-center gap-2 text-xs">
+          <div className="active-tag-row">
             <span className="opacity-65">Filtered by tag:</span>
             <button
               type="button"
               className="tag-chip is-active"
-              onClick={() => onTagFilterChange(null)}
+              onClick={() => handleTagFilterWithTasteReset(null)}
             >
               <span>#{tagFilter}</span>
               <span aria-hidden="true">×</span>
@@ -4549,6 +4596,8 @@ function Content({
           key={inspectingItem._id}
           item={inspectingItem}
           readOnly={readOnly}
+          ratingSystem={ratingSystem}
+          onRatingSaved={handleRatingSaved}
           onClose={() => onInspectKeyChange(null)}
           onEdit={() => {
             const target = inspectingItem;
@@ -4583,7 +4632,7 @@ function Content({
               : undefined
           }
           onSelectTag={(tag) => {
-            onTagFilterChange(tag);
+            handleTagFilterWithTasteReset(tag);
             onInspectKeyChange(null);
           }}
           onToast={onToast}
@@ -4617,17 +4666,144 @@ function Content({
         />
       )}
 
-      {/* Shelf / Journal list */}
+      {/* Desk / Journal list */}
       {!workspace ? (
         <LoadingSkeleton />
-      ) : shelfIsEmpty ? (
+      ) : layout === "shelf" ? (
+        <CuratorDesk
+          workspace={workspace}
+          statusFilter={statusFilter}
+          tasteGrid={tasteGrid}
+          selectedTaste={selectedTaste}
+          onSelectTaste={handleSelectTaste}
+          onClearTaste={handleClearTaste}
+          ratingStamp={ratingStamp}
+          showTaste={showDeskTaste}
+          showOverview={showDeskOverview}
+          inProgressItems={deskInProgressItems}
+          recentlyFinishedItems={recentlyFinishedItems}
+          selectedTasteItems={collectionItems}
+          collectionItems={visibleCollectionItems}
+          collectionTotalCount={collectionItems.length}
+          hasMore={collectionItems.length > visibleCollectionItems.length}
+          onLoadMore={() =>
+            setVisibleJournalState({
+              key: journalFilterKey,
+              count: visibleJournalCount + JOURNAL_PAGE_SIZE,
+            })
+          }
+          onOpenItem={(item) => handleCardInspect(item._id, item.status)}
+          onInviteRate={handleInviteRate}
+          readOnly={readOnly}
+          emptyState={
+            selectedTaste ? (
+              <div className="empty-state desk-empty-state">
+                <p className="empty-line">
+                  Nothing at Head {selectedTaste.head} · Heart {selectedTaste.heart} yet.
+                </p>
+                <p className="empty-sub">
+                  Pick another square to explore, or clear the coordinate to see everything again.
+                </p>
+                <div className="flex items-center justify-center gap-2 flex-wrap">
+                  <button
+                    type="button"
+                    className="btn btn-ghost btn-sm"
+                    onClick={handleClearTaste}
+                  >
+                    Clear coordinate
+                  </button>
+                </div>
+              </div>
+            ) : (
+              <div className="empty-state desk-empty-state">
+                <p className="empty-line">
+                  {searchQuery.trim() || tagFilter
+                    ? "No matches on your desk."
+                    : typeFilter !== "all"
+                    ? `No ${MEDIA_TYPE_MAP.get(typeFilter)?.label.toLowerCase()} entries in ${statusLabel(statusFilter)} yet.`
+                    : statusFilter === "all"
+                    ? "Your desk is empty."
+                    : statusFilter === "library"
+                    ? "Nothing finished yet."
+                    : statusFilter === "currently"
+                    ? "Nothing in progress."
+                    : statusFilter === "dnf"
+                    ? "No dropped titles."
+                    : "Your wishlist is empty."}
+                </p>
+                <p className="empty-sub">
+                  {tagFilter
+                    ? `No entries tagged #${tagFilter} here.`
+                    : searchQuery.trim()
+                    ? statusFilter !== "all"
+                      ? "Try searching across All statuses."
+                      : "Try a different title or clear the filter."
+                    : statusFilter === "dnf"
+                    ? "Dropped books, shows, or games live here quietly with your progress and notes intact."
+                    : typeFilter !== "all"
+                    ? "Try another media type or clear the filter."
+                    : "Jot down something you watched, read, or played."}
+                </p>
+                <div className="flex items-center justify-center gap-2 flex-wrap">
+                  {tagFilter && (
+                    <button
+                      type="button"
+                      className="btn btn-ghost btn-sm"
+                      onClick={() => handleTagFilterWithTasteReset(null)}
+                    >
+                      Clear #{tagFilter}
+                    </button>
+                  )}
+                  {searchQuery.trim() && statusFilter !== "all" && (
+                    <button
+                      type="button"
+                      className="btn btn-ghost btn-sm"
+                      onClick={() => handleStatusFilterWithTasteReset("all")}
+                    >
+                      Search All
+                    </button>
+                  )}
+                  {searchQuery.trim() && (
+                    <button
+                      type="button"
+                      className="btn btn-ghost btn-sm"
+                      onClick={() => handleSearchWithTasteReset("")}
+                    >
+                      Clear search
+                    </button>
+                  )}
+                  {typeFilter !== "all" && (
+                    <button
+                      type="button"
+                      className="btn btn-ghost btn-sm"
+                      onClick={() => handleTypeFilterWithTasteReset("all")}
+                    >
+                      All media
+                    </button>
+                  )}
+                  {effectiveRatingTypeFilter !== "all" && (
+                    <button
+                      type="button"
+                      className="btn btn-ghost btn-sm"
+                      onClick={() => handleRatingFilterWithTasteReset("all")}
+                    >
+                      All ratings
+                    </button>
+                  )}
+                  {!readOnly && !searchQuery.trim() && !tagFilter && effectiveRatingTypeFilter === "all" && (
+                    <button type="button" className="btn btn-primary btn-sm" onClick={onOpenAddModal}>
+                      {Icons.plus} Log something
+                    </button>
+                  )}
+                </div>
+              </div>
+            )
+          }
+        />
+      ) : filteredItems.length === 0 ? (
         <div className="empty-state">
           <p className="empty-line">
-            {layout === "shelf" ? (
-              searchQuery.trim() || tagFilter
-                ? "No matches on your shelf."
-                : "Nothing on your shelf yet."
-            ) : searchQuery.trim() || tagFilter
+            {searchQuery.trim() || tagFilter
               ? "No matches in this view."
               : typeFilter !== "all"
               ? `No ${MEDIA_TYPE_MAP.get(typeFilter)?.label.toLowerCase()} entries in ${statusLabel(statusFilter)} yet.`
@@ -4642,11 +4818,7 @@ function Content({
               : "Your wishlist is empty."}
           </p>
           <p className="empty-sub">
-            {layout === "shelf" ? (
-              searchQuery.trim() || tagFilter
-                ? "Try a different title or clear the filter."
-                : "Finished titles and in-progress items will appear here."
-            ) : tagFilter
+            {tagFilter
               ? `No entries tagged #${tagFilter} here.`
               : searchQuery.trim()
               ? statusFilter !== "all"
@@ -4663,16 +4835,16 @@ function Content({
               <button
                 type="button"
                 className="btn btn-ghost btn-sm"
-                onClick={() => onTagFilterChange(null)}
+                onClick={() => handleTagFilterWithTasteReset(null)}
               >
                 Clear #{tagFilter}
               </button>
             )}
-            {layout === "journal" && searchQuery.trim() && statusFilter !== "all" && (
+            {searchQuery.trim() && statusFilter !== "all" && (
               <button
                 type="button"
                 className="btn btn-ghost btn-sm"
-                onClick={() => onStatusFilterChange("all")}
+                onClick={() => handleStatusFilterWithTasteReset("all")}
               >
                 Search All
               </button>
@@ -4681,16 +4853,16 @@ function Content({
               <button
                 type="button"
                 className="btn btn-ghost btn-sm"
-                onClick={() => onSearchChange("")}
+                onClick={() => handleSearchWithTasteReset("")}
               >
                 Clear search
               </button>
             )}
-            {layout === "journal" && typeFilter !== "all" && (
+            {typeFilter !== "all" && (
               <button
                 type="button"
                 className="btn btn-ghost btn-sm"
-                onClick={() => onTypeFilterChange("all")}
+                onClick={() => handleTypeFilterWithTasteReset("all")}
               >
                 All media
               </button>
@@ -4699,39 +4871,17 @@ function Content({
               <button
                 type="button"
                 className="btn btn-ghost btn-sm"
-                onClick={() => onRatingTypeFilterChange("all")}
+                onClick={() => handleRatingFilterWithTasteReset("all")}
               >
                 All ratings
               </button>
             )}
-            {!readOnly && !searchQuery.trim() && !tagFilter && (layout === "shelf" || (typeFilter === "all" && statusFilter !== "dnf")) && effectiveRatingTypeFilter === "all" && (
+            {!readOnly && !searchQuery.trim() && !tagFilter && typeFilter === "all" && statusFilter !== "dnf" && effectiveRatingTypeFilter === "all" && (
               <button type="button" className="btn btn-primary btn-sm" onClick={onOpenAddModal}>
                 {Icons.plus} Log something
               </button>
             )}
           </div>
-        </div>
-      ) : layout === "shelf" ? (
-        <div className="shelf-view">
-          {shelfInProgressItems.length > 0 && (
-            <ShelfSection
-              type="current"
-              items={shelfInProgressItems}
-              pulseKey={shelfPulseKey}
-              onOpenItem={onShelfItemClick}
-              scrollPositionsRef={shelfScrollPositionsRef}
-            />
-          )}
-          {shelfSections.map((section) => (
-            <ShelfSection
-              key={section.type}
-              type={section.type}
-              items={section.items}
-              pulseKey={shelfPulseKey}
-              onOpenItem={onShelfItemClick}
-              scrollPositionsRef={shelfScrollPositionsRef}
-            />
-          ))}
         </div>
       ) : (
         <div className="journal-page">
@@ -4829,14 +4979,12 @@ function ShelfRatingChip({
   );
 }
 
-function ShelfCase({
+const ShelfCover = memo(function ShelfCover({
   item,
-  pulsing,
-  onOpen,
+  showBadges = true,
 }: {
   item: UnifiedMedia;
-  pulsing: boolean;
-  onOpen: (item: UnifiedMedia) => void;
+  showBadges?: boolean;
 }) {
   const [failedPoster, setFailedPoster] = useState<string>();
   const typeInfo = MEDIA_TYPE_MAP.get(item.type);
@@ -4851,38 +4999,9 @@ function ShelfCase({
   );
   const hasNotes = Boolean(item.notes && item.notes.trim());
   const placeholderMeta = [item.creator, item.releaseYear].filter(Boolean).join(" · ");
-  const ratingLabel = entry ? getOriginalRatingLabel(entry) : "";
-  const ariaLabel = [
-    item.title,
-    typeInfo?.label ?? item.type,
-    item.releaseYear ? String(item.releaseYear) : null,
-    statusLabel(item.status),
-    ratingLabel && ratingLabel !== "Unrated" ? ratingLabel : null,
-    hasNotes ? "has notes" : null,
-  ]
-    .filter(Boolean)
-    .join(", ");
-
-  const className = [
-    "shelf-case",
-    `shelf-case-${item.type}`,
-    `type-${item.type}`,
-    `is-${item.status}`,
-    item.status === "wishlist" ? "is-wishlist" : "",
-    item.status === "dnf" ? "is-dnf" : "",
-    pulsing ? "is-pulsing" : "",
-  ]
-    .filter(Boolean)
-    .join(" ");
 
   return (
-    <button
-      type="button"
-      className={className}
-      aria-label={ariaLabel}
-      title={item.title}
-      onClick={() => onOpen(item)}
-    >
+    <>
       <span className="shelf-case-frame">
         {hasPoster ? (
           <img
@@ -4891,6 +5010,8 @@ function ShelfCase({
             className="shelf-case-img"
             loading="lazy"
             decoding="async"
+            width={300}
+            height={450}
             referrerPolicy="no-referrer"
             draggable={false}
             onError={() => setFailedPoster(item.posterUrl)}
@@ -4915,36 +5036,434 @@ function ShelfCase({
             />
           </span>
         )}
-        {entry && <ShelfRatingChip entry={entry} />}
-        {hasNotes && <span className="shelf-case-note-dot" aria-hidden="true" />}
+        {showBadges && entry && <ShelfRatingChip entry={entry} />}
+        {showBadges && hasNotes && <span className="shelf-case-note-dot" aria-hidden="true" />}
       </span>
       {item.type === "book" && <span className="shelf-case-edge" aria-hidden="true" />}
+    </>
+  );
+});
+
+const ShelfCase = memo(function ShelfCase({
+  item,
+  onOpen,
+  showBadges = true,
+  className = "",
+}: {
+  item: UnifiedMedia;
+  onOpen: (item: UnifiedMedia) => void;
+  showBadges?: boolean;
+  className?: string;
+}) {
+  const typeInfo = MEDIA_TYPE_MAP.get(item.type);
+  const entry = item.status === "library" ? item : null;
+  const hasNotes = Boolean(item.notes && item.notes.trim());
+  const ratingLabel = entry ? getOriginalRatingLabel(entry) : "";
+  const ariaLabel = [
+    item.title,
+    typeInfo?.label ?? item.type,
+    item.releaseYear ? String(item.releaseYear) : null,
+    statusLabel(item.status),
+    ratingLabel && ratingLabel !== "Unrated" ? ratingLabel : null,
+    hasNotes ? "has notes" : null,
+  ]
+    .filter(Boolean)
+    .join(", ");
+
+  const classes = [
+    "shelf-case",
+    `shelf-case-${item.type}`,
+    `type-${item.type}`,
+    `is-${item.status}`,
+    item.status === "wishlist" ? "is-wishlist" : "",
+    item.status === "dnf" ? "is-dnf" : "",
+    className,
+  ]
+    .filter(Boolean)
+    .join(" ");
+
+  return (
+    <button
+      type="button"
+      className={classes}
+      aria-label={ariaLabel}
+      title={item.title}
+      onClick={() => onOpen(item)}
+    >
+      <ShelfCover item={item} showBadges={showBadges} />
     </button>
+  );
+});
+
+interface DeskRatingStamp {
+  head: number;
+  heart: number;
+  headRating: number;
+  heartRating: number;
+  nonce: number;
+}
+
+function TasteInkCircle({ className = "" }: { className?: string }) {
+  return (
+    <svg
+      className={`taste-ink-circle ${className}`}
+      viewBox="0 0 100 100"
+      preserveAspectRatio="none"
+      aria-hidden="true"
+      focusable="false"
+    >
+      <path
+        d="M52 5 C 78 3, 96 21, 95 50 C 96 78, 76 96, 48 95 C 20 96, 4 78, 5 50 C 4 22, 22 4, 55 6 C 70 7, 84 14, 91 25"
+        fill="none"
+        stroke="currentColor"
+        strokeWidth="2.4"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+        vectorEffect="non-scaling-stroke"
+        pathLength={300}
+      />
+    </svg>
   );
 }
 
-function ShelfSection({
-  type,
-  items,
-  pulseKey,
-  onOpenItem,
-  scrollPositionsRef,
+function TasteStamp({
+  stamp,
 }: {
-  type: MediaType | "current";
+  stamp: Pick<DeskRatingStamp, "headRating" | "heartRating">;
+}) {
+  return (
+    <span className="taste-cell-stamp" aria-hidden="true">
+      <HeadHeartDial head={stamp.headRating} heart={stamp.heartRating} size={26} />
+    </span>
+  );
+}
+
+const DeskTasteGrid = memo(function DeskTasteGrid({
+  grid,
+  selected,
+  onSelect,
+  stamp,
+}: {
+  grid: TasteGrid;
+  selected: TasteCoordinate | null;
+  onSelect: (coord: TasteCoordinate) => void;
+  stamp: DeskRatingStamp | null;
+}) {
+  const cellRefs = useRef<Array<HTMLButtonElement | null>>([]);
+  const [preview, setPreview] = useState<TasteCoordinate | null>(null);
+  const [activeIndex, setActiveIndex] = useState(() => {
+    if (selected) return (5 - selected.head) * 6 + selected.heart;
+    for (const row of grid.rows) {
+      for (const cell of row) {
+        if (cell.count > 0) return (5 - cell.head) * 6 + cell.heart;
+      }
+    }
+    return 0;
+  });
+
+  const activeCoord = preview ?? selected;
+  const captionCoord = preview ?? selected;
+  const captionCell = captionCoord
+    ? grid.rows[5 - captionCoord.head]?.[captionCoord.heart] ?? null
+    : null;
+  const caption = captionCoord
+    ? describeTasteCell(captionCoord.head, captionCoord.heart, captionCell?.count ?? 0)
+    : grid.ratedCount > 0
+    ? `${grid.ratedCount} rated ${grid.ratedCount === 1 ? "thing" : "things"} across ${grid.occupiedCells} ${grid.occupiedCells === 1 ? "square" : "squares"}. Pick a square to explore.`
+    : "Every finished thing has a place on the map.";
+
+  const handleCellKeyDown = (
+    event: React.KeyboardEvent<HTMLButtonElement>,
+    row: number,
+    col: number
+  ) => {
+    if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
+    const index = row * 6 + col;
+    let next = index;
+    if (event.key === "ArrowRight") next = row * 6 + Math.min(5, col + 1);
+    else if (event.key === "ArrowLeft") next = row * 6 + Math.max(0, col - 1);
+    else if (event.key === "ArrowUp") next = Math.max(0, row - 1) * 6 + col;
+    else if (event.key === "ArrowDown") next = Math.min(5, row + 1) * 6 + col;
+    else if (event.key === "Home") next = row * 6;
+    else if (event.key === "End") next = row * 6 + 5;
+    else return;
+    event.preventDefault();
+    if (next === index) return;
+    setActiveIndex(next);
+    cellRefs.current[next]?.focus();
+  };
+
+  return (
+    <div className="desk-taste-map">
+      <div className="desk-taste-axis desk-taste-axis-head" aria-hidden="true">
+        <span className="desk-axis-word">Head</span>
+        <span className="desk-axis-arrow">↑</span>
+      </div>
+      <div className="desk-taste-grid-wrap">
+        <div className="desk-taste-y-ticks" aria-hidden="true">
+          {[5, 4, 3, 2, 1, 0].map((head) => (
+            <span
+              key={head}
+              className={`desk-taste-tick ${activeCoord?.head === head ? "is-active" : ""}`}
+            >
+              {head}
+            </span>
+          ))}
+        </div>
+        <div
+          className="desk-taste-grid"
+          role="grid"
+          aria-label={`Taste map: Head 0 at the bottom to 5 at the top, Heart 0 at the left to 5 at the right. ${grid.ratedCount} rated ${grid.ratedCount === 1 ? "thing" : "things"}.`}
+          onMouseLeave={() => setPreview(null)}
+        >
+          {grid.rows.map((row, rowIndex) => (
+            <div className="desk-taste-row" role="row" key={rowIndex}>
+              {row.map((cell) => {
+                const index = rowIndex * 6 + cell.heart;
+                const isSelected =
+                  selected?.head === cell.head && selected?.heart === cell.heart;
+                const isPreview =
+                  preview?.head === cell.head && preview?.heart === cell.heart;
+                const onHeadLine =
+                  activeCoord?.head === cell.head && !isSelected && !isPreview;
+                const onHeartLine =
+                  activeCoord?.heart === cell.heart && !isSelected && !isPreview;
+                const cellStamp =
+                  stamp && stamp.head === cell.head && stamp.heart === cell.heart
+                    ? stamp
+                    : null;
+                const label = describeTasteCell(cell.head, cell.heart, cell.count);
+                const className = [
+                  "desk-taste-cell",
+                  cell.count > 0 ? "is-occupied" : "is-empty",
+                  isSelected ? "is-selected" : "",
+                  isPreview ? "is-preview" : "",
+                  onHeadLine ? "is-head-line" : "",
+                  onHeartLine ? "is-heart-line" : "",
+                  cell.count >= 2 ? "has-stack-1" : "",
+                  cell.count >= 3 ? "has-stack-2" : "",
+                ]
+                  .filter(Boolean)
+                  .join(" ");
+                const latestItem: UnifiedMedia | null = cell.latest
+                  ? {
+                      ...cell.latest,
+                      status: "library",
+                      activityDate: cell.latest.dateWatched,
+                    }
+                  : null;
+                return (
+                  <button
+                    key={`${cell.head}-${cell.heart}`}
+                    ref={(node) => {
+                      cellRefs.current[index] = node;
+                    }}
+                    type="button"
+                    role="gridcell"
+                    className={className}
+                    tabIndex={index === activeIndex ? 0 : -1}
+                    aria-selected={isSelected}
+                    aria-pressed={isSelected}
+                    aria-label={`${label} ${isSelected ? "Selected." : "Activate to explore this square."}`}
+                    title={label}
+                    onClick={() => onSelect({ head: cell.head, heart: cell.heart })}
+                    onKeyDown={(event) => handleCellKeyDown(event, rowIndex, cell.heart)}
+                    onMouseEnter={() => setPreview({ head: cell.head, heart: cell.heart })}
+                    onMouseLeave={() =>
+                      setPreview((prev) =>
+                        prev?.head === cell.head && prev?.heart === cell.heart ? null : prev
+                      )
+                    }
+                    onFocus={() => {
+                      setActiveIndex(index);
+                      setPreview({ head: cell.head, heart: cell.heart });
+                    }}
+                    onBlur={() =>
+                      setPreview((prev) =>
+                        prev?.head === cell.head && prev?.heart === cell.heart ? null : prev
+                      )
+                    }
+                  >
+                    {cell.count >= 2 && (
+                      <span className="taste-cell-edge taste-cell-edge-1" aria-hidden="true" />
+                    )}
+                    {cell.count >= 3 && (
+                      <span className="taste-cell-edge taste-cell-edge-2" aria-hidden="true" />
+                    )}
+                    {latestItem && (
+                      <span className="taste-cell-object-wrap" aria-hidden="true">
+                        <span
+                          className={`taste-cell-object shelf-case-${latestItem.type} shelf-case-${latestItem.status}`}
+                        >
+                          <ShelfCover item={latestItem} showBadges={false} />
+                        </span>
+                      </span>
+                    )}
+                    {cell.count > 0 && (
+                      <span className="taste-cell-count" aria-hidden="true">
+                        {cell.count}
+                      </span>
+                    )}
+                    {isSelected && <TasteInkCircle className="taste-cell-selection-ring" />}
+                    {cellStamp && (
+                      <>
+                        <TasteInkCircle
+                          key={`stamp-ring-${cellStamp.nonce}`}
+                          className="taste-cell-stamp-ring"
+                        />
+                        <TasteStamp key={cellStamp.nonce} stamp={cellStamp} />
+                      </>
+                    )}
+                  </button>
+                );
+              })}
+            </div>
+          ))}
+        </div>
+      </div>
+      <div className="desk-taste-grid-wrap desk-taste-x-axis">
+        <span aria-hidden="true" />
+        <div className="desk-taste-x-ticks" aria-hidden="true">
+          {[0, 1, 2, 3, 4, 5].map((heart) => (
+            <span
+              key={heart}
+              className={`desk-taste-tick ${activeCoord?.heart === heart ? "is-active" : ""}`}
+            >
+              {heart}
+            </span>
+          ))}
+        </div>
+      </div>
+      <div className="desk-taste-axis desk-taste-axis-heart" aria-hidden="true">
+        <span className="desk-axis-word">Heart</span>
+        <span className="desk-axis-arrow">→</span>
+      </div>
+      <p className="desk-taste-caption" aria-live="polite">
+        {caption}
+      </p>
+    </div>
+  );
+});
+
+function DeskTasteInvitation({
+  readOnly,
+  canInvite,
+  onInviteRate,
+}: {
+  readOnly: boolean;
+  canInvite: boolean;
+  onInviteRate: () => void;
+}) {
+  return (
+    <section className="desk-taste-invitation" aria-labelledby="desk-taste-invite-title">
+      <div className="desk-taste-invite-art" aria-hidden="true">
+        {Array.from({ length: 36 }, (_, index) => (
+          <span key={index} className="desk-taste-invite-cell" />
+        ))}
+      </div>
+      <div className="desk-taste-invite-copy">
+        <p className="desk-eyebrow">Taste map</p>
+        <h2 id="desk-taste-invite-title">Your map starts with one Head &amp; Heart rating.</h2>
+        <p>
+          Rate a finished thing on both axes and it settles into this grid. Stars and thumbs
+          still live in your collection.
+        </p>
+        {!readOnly && (
+          <button type="button" className="btn btn-primary btn-sm" onClick={onInviteRate}>
+            {canInvite ? "Rate a finished title" : "Log something finished"}
+          </button>
+        )}
+      </div>
+    </section>
+  );
+}
+
+function DeskTastePanel({
+  selected,
+  cell,
+  items,
+  onClear,
+  onOpenItem,
+}: {
+  selected: TasteCoordinate;
+  cell: TasteGridCell | null;
   items: UnifiedMedia[];
-  pulseKey: string | null;
+  onClear: () => void;
   onOpenItem: (item: UnifiedMedia) => void;
-  scrollPositionsRef: { current: Partial<Record<MediaType | "current", number>> };
+}) {
+  const mapCount = cell?.count ?? items.length;
+  return (
+    <section className="desk-taste-panel" aria-labelledby="desk-taste-panel-title">
+      <div className="desk-taste-panel-head">
+        <div>
+          <p className="desk-eyebrow">Exploring a square</p>
+          <h2 id="desk-taste-panel-title" className="desk-taste-panel-title">
+            Head {selected.head} · Heart {selected.heart}
+          </h2>
+        </div>
+        <button type="button" className="btn btn-ghost btn-sm" onClick={onClear}>
+          Clear
+        </button>
+      </div>
+      <p className="desk-taste-panel-caption">
+        {describeTasteCell(selected.head, selected.heart, mapCount)}
+      </p>
+      {items.length === 0 ? (
+        <p className="desk-taste-panel-empty">
+          Nothing in this square matches the current filters.
+        </p>
+      ) : (
+        <div className="desk-taste-panel-list">
+          {items.map((item) => (
+            <button
+              key={`${item.status}-${item._id}`}
+              type="button"
+              className="desk-taste-result"
+              onClick={() => onOpenItem(item)}
+            >
+              <span
+                className={`desk-taste-result-cover shelf-case-${item.type}`}
+                aria-hidden="true"
+              >
+                <ShelfCover item={item} showBadges={false} />
+              </span>
+              <span className="desk-taste-result-text">
+                <span className="desk-taste-result-title">{item.title}</span>
+                <span className="desk-taste-result-meta">
+                  {item.status === "library"
+                    ? `${getOriginalRatingLabel(item)} · ${formatShortDate(item.dateWatched)}`
+                    : statusLabel(item.status)}
+                </span>
+              </span>
+              {item.status === "library" && <RatingBadge entry={item} size={30} />}
+            </button>
+          ))}
+        </div>
+      )}
+    </section>
+  );
+}
+
+function DeskStrip({
+  title,
+  subtitle,
+  items,
+  onOpenItem,
+  variant,
+}: {
+  title: string;
+  subtitle?: string;
+  items: UnifiedMedia[];
+  onOpenItem: (item: UnifiedMedia) => void;
+  variant: "progress" | "recent";
 }) {
   const headingId = useId();
   const scrollerRef = useRef<HTMLDivElement | null>(null);
   const [scrollEdges, setScrollEdges] = useState({ left: false, right: false });
-  const label = SHELF_SECTION_LABELS[type];
 
   const updateScrollEdges = useCallback(() => {
     const el = scrollerRef.current;
     if (!el) return;
-    scrollPositionsRef.current[type] = el.scrollLeft;
     const max = el.scrollWidth - el.clientWidth;
     const next = {
       left: el.scrollLeft > 2,
@@ -4953,13 +5472,11 @@ function ShelfSection({
     setScrollEdges((prev) =>
       prev.left === next.left && prev.right === next.right ? prev : next
     );
-  }, [scrollPositionsRef, type]);
+  }, []);
 
   useLayoutEffect(() => {
     const el = scrollerRef.current;
     if (!el) return;
-    const saved = scrollPositionsRef.current[type] ?? 0;
-    if (saved > 0) el.scrollLeft = saved;
     updateScrollEdges();
     let observer: ResizeObserver | undefined;
     if (typeof ResizeObserver !== "undefined") {
@@ -4972,73 +5489,286 @@ function ShelfSection({
       observer?.disconnect();
       window.removeEventListener("resize", updateScrollEdges);
     };
-  }, [updateScrollEdges, items.length, scrollPositionsRef, type]);
+  }, [updateScrollEdges, items.length]);
 
-  const scrollShelf = (direction: -1 | 1) => {
+  const scrollStrip = (direction: -1 | 1) => {
     const el = scrollerRef.current;
     if (!el) return;
     const reduceMotion =
       typeof window !== "undefined" &&
       window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
     el.scrollBy({
-      left: direction * Math.max(220, el.clientWidth * 0.82),
+      left: direction * Math.max(200, el.clientWidth * 0.82),
       behavior: reduceMotion ? "auto" : "smooth",
     });
   };
 
   return (
-    <section className={`shelf-section type-${type}`} aria-labelledby={headingId}>
-      <div className="shelf-section-header">
-        <h2 id={headingId} className="shelf-section-heading">
-          <span className="shelf-section-icon" aria-hidden="true">
-            {type === "current" ? Icons.play : MEDIA_TYPE_MAP.get(type)?.icon}
-          </span>
-          <span className="shelf-section-title">{label}</span>
-          <span className="shelf-section-count">{items.length}</span>
+    <section className={`desk-strip desk-strip-${variant}`} aria-labelledby={headingId}>
+      <div className="desk-strip-head">
+        <h2 id={headingId} className="desk-strip-title">
+          {title}
+          <span className="desk-strip-count">{items.length}</span>
         </h2>
-        <div className="shelf-scroll-buttons">
+        {subtitle && <span className="desk-strip-subtitle">{subtitle}</span>}
+        <div className="desk-strip-arrows">
           <button
             type="button"
-            className="shelf-scroll-btn"
-            aria-label={`Scroll ${label} left`}
+            className="desk-strip-arrow"
+            aria-label={`Scroll ${title} left`}
             disabled={!scrollEdges.left}
-            onClick={() => scrollShelf(-1)}
+            onClick={() => scrollStrip(-1)}
           >
             ‹
           </button>
           <button
             type="button"
-            className="shelf-scroll-btn"
-            aria-label={`Scroll ${label} right`}
+            className="desk-strip-arrow"
+            aria-label={`Scroll ${title} right`}
             disabled={!scrollEdges.right}
-            onClick={() => scrollShelf(1)}
+            onClick={() => scrollStrip(1)}
           >
             ›
           </button>
         </div>
       </div>
       <div
-        className="shelf-scroller"
+        className="desk-strip-scroller"
         ref={scrollerRef}
         onScroll={updateScrollEdges}
         data-scroll-left={scrollEdges.left ? "true" : undefined}
         data-scroll-right={scrollEdges.right ? "true" : undefined}
       >
-        <div className="shelf-scroll-inner">
-          <div className="shelf-track">
-            {items.map((item) => (
-              <ShelfCase
-                key={`${item.status}-${item._id}`}
-                item={item}
-                pulsing={pulseKey === unifiedItemKey(item)}
-                onOpen={onOpenItem}
-              />
-            ))}
-          </div>
-          <div className="shelf-ledge" aria-hidden="true" />
+        <div className={`desk-strip-track desk-strip-track-${variant}`}>
+          {items.map((item) => {
+            const progress =
+              item.status === "currently" ? getProgressDisplay(item) : null;
+            const meta =
+              variant === "progress"
+                ? progress?.hasProgress
+                  ? progress.progressLabel
+                  : statusLabel(item.status)
+                : formatShortDate(item.activityDate);
+            return (
+              <figure className="desk-strip-item" key={`${item.status}-${item._id}`}>
+                <ShelfCase item={item} onOpen={onOpenItem} />
+                <figcaption className="desk-strip-caption">
+                  <span className="desk-strip-item-title">{item.title}</span>
+                  <span className="desk-strip-item-meta">{meta}</span>
+                </figcaption>
+              </figure>
+            );
+          })}
         </div>
       </div>
     </section>
+  );
+}
+
+function DeskOverview({
+  inProgressItems,
+  recentlyFinishedItems,
+  onOpenItem,
+}: {
+  inProgressItems: UnifiedMedia[];
+  recentlyFinishedItems: UnifiedMedia[];
+  onOpenItem: (item: UnifiedMedia) => void;
+}) {
+  return (
+    <div className="desk-overview">
+      {inProgressItems.length > 0 && (
+        <DeskStrip
+          title="On my desk"
+          subtitle="In progress"
+          items={inProgressItems}
+          onOpenItem={onOpenItem}
+          variant="progress"
+        />
+      )}
+      {recentlyFinishedItems.length > 0 && (
+        <DeskStrip
+          title="Recently finished"
+          subtitle="Latest six"
+          items={recentlyFinishedItems}
+          onOpenItem={onOpenItem}
+          variant="recent"
+        />
+      )}
+    </div>
+  );
+}
+
+function CuratorDesk({
+  workspace,
+  statusFilter,
+  tasteGrid,
+  selectedTaste,
+  onSelectTaste,
+  onClearTaste,
+  ratingStamp,
+  showTaste,
+  showOverview,
+  inProgressItems,
+  recentlyFinishedItems,
+  selectedTasteItems,
+  collectionItems,
+  collectionTotalCount,
+  hasMore,
+  onLoadMore,
+  onOpenItem,
+  onInviteRate,
+  readOnly,
+  emptyState,
+}: {
+  workspace: WorkspaceData;
+  statusFilter: StatusFilter;
+  tasteGrid: TasteGrid;
+  selectedTaste: TasteCoordinate | null;
+  onSelectTaste: (coord: TasteCoordinate) => void;
+  onClearTaste: () => void;
+  ratingStamp: DeskRatingStamp | null;
+  showTaste: boolean;
+  showOverview: boolean;
+  inProgressItems: UnifiedMedia[];
+  recentlyFinishedItems: UnifiedMedia[];
+  selectedTasteItems: UnifiedMedia[];
+  collectionItems: UnifiedMedia[];
+  collectionTotalCount: number;
+  hasMore: boolean;
+  onLoadMore: () => void;
+  onOpenItem: (item: UnifiedMedia) => void;
+  onInviteRate: () => void;
+  readOnly: boolean;
+  emptyState: ReactNode;
+}) {
+  const collectionHeadingId = useId();
+
+  useEffect(() => {
+    if (!selectedTaste) return;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key !== "Escape") return;
+      if (document.querySelector("dialog[open], .modal-overlay")) return;
+      onClearTaste();
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [selectedTaste, onClearTaste]);
+
+  const selectedCell = selectedTaste
+    ? tasteGrid.rows[5 - selectedTaste.head]?.[selectedTaste.heart] ?? null
+    : null;
+  const hasOverviewItems =
+    inProgressItems.length > 0 || recentlyFinishedItems.length > 0;
+  const sideContent = selectedTaste ? (
+    <DeskTastePanel
+      selected={selectedTaste}
+      cell={selectedCell}
+      items={selectedTasteItems}
+      onClear={onClearTaste}
+      onOpenItem={onOpenItem}
+    />
+  ) : showOverview && hasOverviewItems ? (
+    <DeskOverview
+      inProgressItems={inProgressItems}
+      recentlyFinishedItems={recentlyFinishedItems}
+      onOpenItem={onOpenItem}
+    />
+  ) : null;
+  const showDeskTop = showTaste || sideContent !== null;
+
+  return (
+    <div className="curator-desk">
+      {showDeskTop && (
+        <div className={`desk-top ${sideContent ? "" : "is-solo"}`}>
+          {showTaste && (
+            <section
+              className="desk-taste-section"
+              aria-label="Taste map"
+              key="taste"
+            >
+              {tasteGrid.ratedCount === 0 ? (
+                <DeskTasteInvitation
+                  readOnly={readOnly}
+                  canInvite={workspace.library.length > 0}
+                  onInviteRate={onInviteRate}
+                />
+              ) : (
+                <div className="desk-taste-card">
+                  <div className="desk-taste-card-head">
+                    <h2 className="desk-section-title">Your taste</h2>
+                    <span className="desk-section-note">
+                      {tasteGrid.ratedCount} placed
+                    </span>
+                  </div>
+                  <DeskTasteGrid
+                    grid={tasteGrid}
+                    selected={selectedTaste}
+                    onSelect={onSelectTaste}
+                    stamp={ratingStamp}
+                  />
+                </div>
+              )}
+            </section>
+          )}
+          {sideContent && <div className="desk-side">{sideContent}</div>}
+        </div>
+      )}
+
+      <section className="desk-collection" aria-labelledby={collectionHeadingId}>
+        <div className="desk-collection-head">
+          <div className="desk-collection-title-wrap">
+            <h2 id={collectionHeadingId} className="desk-section-title">
+              My collection
+            </h2>
+            <span className="desk-collection-count">
+              {collectionTotalCount} {collectionTotalCount === 1 ? "piece" : "pieces"}
+            </span>
+            {selectedTaste && (
+              <button
+                type="button"
+                className="desk-taste-filter-chip"
+                onClick={onClearTaste}
+                aria-label={`Clear taste filter Head ${selectedTaste.head}, Heart ${selectedTaste.heart}`}
+              >
+                <span>
+                  Head {selectedTaste.head} · Heart {selectedTaste.heart}
+                </span>
+                <span aria-hidden="true">×</span>
+              </button>
+            )}
+            {statusFilter !== "all" && (
+              <span className="desk-status-note">{statusLabel(statusFilter)}</span>
+            )}
+          </div>
+        </div>
+        {collectionItems.length === 0 ? (
+          emptyState
+        ) : (
+          <>
+            <div className="desk-collection-grid">
+              {collectionItems.map((item) => (
+                <div
+                  className="desk-collection-slot"
+                  key={`${item.status}-${item._id}`}
+                >
+                  <ShelfCase item={item} onOpen={onOpenItem} className="desk-settle" />
+                </div>
+              ))}
+            </div>
+            {hasMore && (
+              <div className="load-more-row">
+                <button type="button" className="btn btn-ghost btn-sm" onClick={onLoadMore}>
+                  Load more
+                  <span className="opacity-60">
+                    {" "}({collectionItems.length} of {collectionTotalCount})
+                  </span>
+                </button>
+              </div>
+            )}
+          </>
+        )}
+      </section>
+    </div>
   );
 }
 
@@ -5509,6 +6239,8 @@ function PublicReviewPage({ reviewId }: { reviewId: string }) {
 function MediaDetailModal({
   item,
   readOnly,
+  ratingSystem = "head_heart",
+  onRatingSaved,
   onClose,
   onEdit,
   onComplete,
@@ -5520,6 +6252,13 @@ function MediaDetailModal({
 }: {
   item: UnifiedMedia;
   readOnly?: boolean;
+  ratingSystem?: RatingSystem;
+  onRatingSaved?: (result: {
+    ratingSystem: RatingSystem;
+    headRating?: number;
+    heartRating?: number;
+    rating?: number;
+  }) => void;
   onClose: () => void;
   onEdit: () => void;
   onComplete?: () => void;
@@ -5529,6 +6268,8 @@ function MediaDetailModal({
   onToast?: (message: string) => void;
   onOpenUsernameProfile?: (username: string) => void;
 }) {
+  const updateEntry = useMutation(api.mediaEntries.updateMediaEntry)
+    .withOptimisticUpdate(optimisticUpdateMediaEntry);
   const deleteEntry = useMutation(api.mediaEntries.deleteMediaEntry)
     .withOptimisticUpdate((store, args) => optimisticDeleteFromWorkspace(store, "library", args.id));
   const deleteWishlistItem = useMutation(api.wishlist.deleteWishlistItem)
@@ -5588,6 +6329,13 @@ function MediaDetailModal({
 
   const requestClose = useCallback(() => {
     if (closing) return;
+    const reduceMotion =
+      typeof window !== "undefined" &&
+      window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
+    if (reduceMotion) {
+      onClose();
+      return;
+    }
     setClosing(true);
     closeTimerRef.current = setTimeout(() => {
       onClose();
@@ -5604,6 +6352,77 @@ function MediaDetailModal({
   const wishlist = item.status === "wishlist" ? item : null;
   const currently = item.status === "currently" ? item : null;
   const dnf = item.status === "dnf" ? item : null;
+  const ratingBaselineRef = useRef<RatingDraftState>(
+    getInitialRatingDraft(entry, ratingSystem)
+  );
+  const [ratingEditorOpen, setRatingEditorOpen] = useState(false);
+  const [ratingDraft, setRatingDraft] = useState<RatingDraftState>(() =>
+    getInitialRatingDraft(entry, ratingSystem)
+  );
+  const [ratingCleared, setRatingCleared] = useState(false);
+  const [ratingSaving, setRatingSaving] = useState(false);
+  const [ratingError, setRatingError] = useState<string | null>(null);
+  const openRatingEditor = () => {
+    if (!entry) return;
+    const baseline = getInitialRatingDraft(entry, ratingSystem);
+    ratingBaselineRef.current = baseline;
+    setRatingDraft(baseline);
+    setRatingCleared(false);
+    setRatingError(null);
+    setRatingEditorOpen(true);
+  };
+  const closeRatingEditor = () => {
+    setRatingEditorOpen(false);
+    setRatingError(null);
+    setRatingCleared(false);
+    setRatingDraft(ratingBaselineRef.current);
+  };
+  const handleDraftSystemChange = (nextSystem: RatingSystem) => {
+    setRatingError(null);
+    setRatingCleared(nextSystem === "none");
+    setRatingDraft((prev) => {
+      if (nextSystem === prev.system) return prev;
+      if (nextSystem === "none") {
+        return { ...prev, system: "none", hasRating: false };
+      }
+      const baseline = ratingBaselineRef.current;
+      if (nextSystem === baseline.system && baseline.hasRating) {
+        return { ...baseline };
+      }
+      return {
+        ...prev,
+        system: nextSystem,
+        hasRating: false,
+        simpleRating: nextSystem === "thumbs" ? 1 : nextSystem === "stars_5" ? 4 : prev.simpleRating,
+      };
+    });
+  };
+  const canSaveRating = ratingDraft.hasRating || ratingCleared;
+  const handleSaveRating = async () => {
+    if (!entry || ratingSaving || !canSaveRating) return;
+    setRatingSaving(true);
+    setRatingError(null);
+    const draft = ratingDraft;
+    const payload = buildRatingPayload(draft);
+    try {
+      await updateEntry({ id: entry._id, ...payload });
+      onRatingSaved?.({
+        ratingSystem:
+          draft.hasRating && draft.system !== "none" ? draft.system : "none",
+        headRating: payload.headRating,
+        heartRating: payload.heartRating,
+        rating: payload.rating,
+      });
+      onToast?.(payload.clearRating ? "Rating cleared." : "Rating saved.");
+      onClose();
+    } catch (error) {
+      console.error("Failed to save rating:", error);
+      setRatingError("Couldn't save that rating. Your draft is still here — try again.");
+      onToast?.("Could not save rating.");
+    } finally {
+      setRatingSaving(false);
+    }
+  };
   const typeInfo = MEDIA_TYPES.find((t) => t.value === item.type);
   const normalizedScore = entry ? getNormalizedScore(entry) : null;
   const viewerRef = entry
@@ -5900,20 +6719,97 @@ function MediaDetailModal({
           {(entry
             ? !readOnly || normalizedScore !== null || isHeadHeartEntry(entry)
             : !readOnly) && (
-            <div className="detail-scorecard">
+            <div className={`detail-scorecard ${ratingEditorOpen ? "is-rating" : ""}`}>
               <div className="detail-scorecard-main">
                 {entry && <RatingBadge entry={entry} size={44} />}
-                {!readOnly && (
-                  <button
-                    ref={friendRatingsTriggerRef}
-                    type="button"
-                    className="friend-ratings-link"
-                    onClick={() => setShowFriendRatings(true)}
-                  >
-                    Friends who rated this →
-                  </button>
-                )}
+                <div className="detail-scorecard-actions">
+                  {entry && !readOnly && (
+                    <button
+                      type="button"
+                      className="btn btn-ghost btn-sm detail-rate-toggle"
+                      aria-expanded={ratingEditorOpen}
+                      onClick={() =>
+                        ratingEditorOpen ? closeRatingEditor() : openRatingEditor()
+                      }
+                    >
+                      {ratingEditorOpen
+                        ? "Close rating"
+                        : normalizedScore !== null || isHeadHeartEntry(entry)
+                        ? "Change rating"
+                        : "Rate"}
+                    </button>
+                  )}
+                  {!readOnly && (
+                    <button
+                      ref={friendRatingsTriggerRef}
+                      type="button"
+                      className="friend-ratings-link"
+                      onClick={() => setShowFriendRatings(true)}
+                    >
+                      Friends who rated this →
+                    </button>
+                  )}
+                </div>
               </div>
+              {entry && !readOnly && ratingEditorOpen && (
+                <div className="detail-rating-editor">
+                  <FlexibleRatingPicker
+                    system={ratingDraft.system}
+                    hasRating={ratingDraft.hasRating}
+                    headRating={ratingDraft.headRating}
+                    heartRating={ratingDraft.heartRating}
+                    simpleRating={ratingDraft.simpleRating}
+                    onChangeSystem={handleDraftSystemChange}
+                    onChangeHeadHeart={(head, heart) => {
+                      setRatingError(null);
+                      setRatingCleared(false);
+                      setRatingDraft((prev) => ({
+                        ...prev,
+                        headRating: head,
+                        heartRating: heart,
+                        hasRating: true,
+                      }));
+                    }}
+                    onChangeSimple={(value) => {
+                      setRatingError(null);
+                      setRatingCleared(false);
+                      setRatingDraft((prev) => ({
+                        ...prev,
+                        simpleRating: value,
+                        hasRating: true,
+                      }));
+                    }}
+                    onClear={() => {
+                      setRatingError(null);
+                      setRatingCleared(true);
+                      setRatingDraft((prev) => ({ ...prev, hasRating: false }));
+                    }}
+                  />
+                  {ratingError && (
+                    <p className="detail-rating-error" role="alert">
+                      {ratingError}
+                    </p>
+                  )}
+                  <div className="detail-rating-actions">
+                    <button
+                      type="button"
+                      className="btn btn-ghost btn-sm"
+                      onClick={closeRatingEditor}
+                      disabled={ratingSaving}
+                    >
+                      Cancel
+                    </button>
+                    <button
+                      type="button"
+                      className="btn btn-primary btn-sm"
+                      onClick={() => void handleSaveRating()}
+                      disabled={ratingSaving || !canSaveRating}
+                    >
+                      {ratingSaving ? "Saving…" : "Save rating"}
+                    </button>
+                  </div>
+                </div>
+              )}
             </div>
           )}
 
@@ -6936,33 +7832,14 @@ function MediaModal({
 
   const dialogRef = useModalDialog(onClose);
 
-  const buildRatingPayload = () => {
-    if (!hasRating || activeRatingSystem === "none") {
-      return {
-        headRating: undefined,
-        heartRating: undefined,
-        rating: undefined,
-        ratingSystem: undefined,
-        clearRating: true,
-      };
-    }
-    if (activeRatingSystem === "head_heart") {
-      return {
-        headRating,
-        heartRating,
-        rating: undefined,
-        ratingSystem: "head_heart" as const,
-        clearRating: false,
-      };
-    }
-    return {
-      headRating: undefined,
-      heartRating: undefined,
-      rating: simpleRating,
-      ratingSystem: activeRatingSystem,
-      clearRating: false,
-    };
-  };
+  const ratingPayload = () =>
+    buildRatingPayload({
+      system: activeRatingSystem,
+      hasRating,
+      headRating,
+      heartRating,
+      simpleRating,
+    });
 
   type SavedTarget = { status: AppMode; id: string };
 
@@ -7046,7 +7923,7 @@ function MediaModal({
     try {
       if (isEditing && existing) {
         if (existing.status !== status) {
-          const r = buildRatingPayload();
+          const r = ratingPayload();
           const movedId = await moveItemStatus({
             fromStatus: existing.status,
             toStatus: status,
@@ -7079,7 +7956,7 @@ function MediaModal({
           attachCatalogInBackground({ status, id: movedId }, backgroundCatalog, fillCreatorFromCatalog, fillReleaseYearFromCatalog);
           onSuccess?.(`Moved to ${statusLabel(status)}.`);
         } else if (existing.status === "library") {
-          const r = buildRatingPayload();
+          const r = ratingPayload();
           await updateEntry({
             id: existing._id,
             catalogId: catalogId ?? null,
@@ -7167,7 +8044,7 @@ function MediaModal({
         existingMatch.status !== "library" &&
         existingMatch.status !== status
       ) {
-        const r = status === "library" ? buildRatingPayload() : null;
+        const r = status === "library" ? ratingPayload() : null;
         const mergedTags = mergeTags(existingMatch.tags, finalTags);
         const mergedNotes = resolveMovedNotes(existingMatch.notes, trimmedNotes);
         const mergedReleaseYear = parsedReleaseYear ?? existingMatch.releaseYear;
@@ -7256,7 +8133,7 @@ function MediaModal({
         onSuccess?.(`Moved from ${statusLabel(existingMatch.status)} to ${statusLabel(status)}.`);
       } else {
         if (status === "library") {
-          const r = buildRatingPayload();
+          const r = ratingPayload();
           const createdId = await addEntry({
             catalogId,
             title: trimmedTitle,
@@ -8841,20 +9718,33 @@ function RatingGrid({
   heartRating: number | null;
   onSelect: (head: number, heart: number) => void;
 }) {
+  const [preview, setPreview] = useState<{ head: number; heart: number } | null>(null);
+  const selected =
+    headRating !== null && heartRating !== null
+      ? { head: headRating, heart: heartRating }
+      : null;
+  const shown = preview ?? selected;
   const cells = [];
   for (let row = 0; row < 6; row++) {
     for (let col = 0; col < 6; col++) {
       const heart = col;
       const head = 5 - row;
-      const isSelected = headRating !== null && heartRating !== null && head === headRating && heart === heartRating;
+      const isSelected = Boolean(selected && selected.head === head && selected.heart === heart);
+      const isPreviewed = Boolean(preview && preview.head === head && preview.heart === heart);
       const index = row * 6 + col;
-      const isTabStop = isSelected || (headRating === null && heartRating === null && index === 0);
+      const isTabStop = isSelected || (selected === null && index === 0);
       cells.push(
         <button
           key={`${head}-${heart}`}
           type="button"
-          className={`rating-cell ${isSelected ? "selected" : ""}`}
+          className={`rating-cell ${isSelected ? "selected" : ""} ${isPreviewed ? "previewed" : ""}`}
           onClick={() => onSelect(head, heart)}
+          onMouseEnter={() => setPreview({ head, heart })}
+          onFocus={() => setPreview({ head, heart })}
+          onBlur={(event) => {
+            const grid = event.currentTarget.closest(".rating-grid");
+            if (!grid?.contains(event.relatedTarget as Node | null)) setPreview(null);
+          }}
           title={`Head ${head}, Heart ${heart}`}
           aria-label={`Head ${head}, Heart ${heart}`}
           aria-pressed={isSelected}
@@ -8884,15 +9774,24 @@ function RatingGrid({
       <div className="rating-grid-container">
         <div className="rating-axis left">Head</div>
         <div className="rating-axis bottom">Heart</div>
-        <div className="rating-grid">{cells}</div>
+        <div className="rating-grid" onMouseLeave={() => setPreview(null)}>
+          {cells}
+        </div>
       </div>
       <div className="rating-display">
-        {headRating !== null && heartRating !== null
-          ? <HeadHeartDial head={headRating} heart={heartRating} size={64} />
-          : "Tap a square to rate, or leave blank"}
+        {shown ? (
+          <>
+            <HeadHeartDial head={shown.head} heart={shown.heart} size={64} />
+            <span className="rating-display-caption">
+              {preview ? "Preview" : "Selected"} · Head {shown.head} · Heart {shown.heart}
+            </span>
+          </>
+        ) : (
+          "Tap a square to rate, or leave blank"
+        )}
         <span className="sr-only" aria-live="polite">
-          {headRating !== null && heartRating !== null
-            ? `Head ${headRating}, Heart ${heartRating}`
+          {shown
+            ? `${preview ? "Preview" : "Selected"}: Head ${shown.head}, Heart ${shown.heart}`
             : ""}
         </span>
       </div>

@@ -38,18 +38,24 @@ import {
 } from "../../convex/users";
 import {
   DEFAULT_STATS_VISIBILITY,
+  buildRatingPayload,
+  buildTasteGrid,
   completeHeadHeartRerateEntry,
   computeJournalStats,
   computeWrappedStats,
   countEntriesByMediaType,
   createHeadHeartRerateState,
+  describeTasteCell,
   filterAndSortJournalItems,
   filterEntriesByMediaType,
+  filterUnifiedByTasteCell,
   findExistingMediaMatch,
   findLegacyMediaMatch,
   getAvailableRatingCategories,
   getEntryRatingCategory,
+  getHeadHeartCell,
   getHeadHeartConversionQueue,
+  getInitialRatingDraft,
   getNormalizedScore,
   getOriginalRatingLabel,
   getWishlistPickCandidates,
@@ -70,6 +76,7 @@ import {
   type WorkspaceData,
 } from "../types";
 import { parseCsvImport } from "../importers";
+import { optimisticUpdateMediaEntry } from "../optimisticWorkspace";
 import { isDefaultHomeState, parseCompareSlide, parseHomeState, parseRoutePath, serializeCompareUrl, serializeHomeState } from "../urlState";
 import { buildFriendComparison, scoreOnFive, type CompareEntryInput } from "../../convex/compareLogic";
 import { validateMediaFields } from "../../convex/validation";
@@ -1217,6 +1224,11 @@ describe("URL state syncing (src/urlState)", () => {
     assert.equal(serializeHomeState(journal), "/?layout=journal");
     assert.equal(parseHomeState(serializeHomeState(journal).slice(1)).layout, "journal");
 
+    const explicitDesk = parseHomeState("?layout=shelf");
+    assert.equal(explicitDesk.layout, "shelf");
+    assert.equal(isDefaultHomeState(explicitDesk), true);
+    assert.equal(serializeHomeState(explicitDesk), "/");
+
     const invalid = parseHomeState("?layout=grid");
     assert.equal(invalid.layout, "shelf");
     assert.equal(parseHomeState("?layout=journal&status=wishlist&type=book").layout, "journal");
@@ -1980,6 +1992,279 @@ describe("Head & Heart re-rating queue helpers", () => {
     assert.deepEqual(state.skipped, []);
     // Entries that were not current cannot be marked converted.
     assert.equal(completeHeadHeartRerateEntry(state, "c"), state);
+  });
+});
+
+describe("Curator's Desk taste grid and rating draft helpers", () => {
+  it("buckets Head & Heart entries into the 6x6 grid, newest first per cell", () => {
+    const entries = [
+      makeEntry({
+        _id: "a" as Id<"mediaEntries">,
+        title: "A",
+        headRating: 2,
+        heartRating: 5,
+        ratingSystem: "head_heart",
+        dateWatched: 100,
+      }),
+      makeEntry({
+        _id: "b" as Id<"mediaEntries">,
+        title: "B",
+        headRating: 2,
+        heartRating: 5,
+        ratingSystem: "head_heart",
+        dateWatched: 300,
+      }),
+      makeEntry({
+        _id: "c" as Id<"mediaEntries">,
+        title: "C",
+        headRating: 5,
+        heartRating: 0,
+        ratingSystem: "head_heart",
+        dateWatched: 200,
+      }),
+      makeEntry({
+        _id: "stars" as Id<"mediaEntries">,
+        title: "Stars",
+        ratingSystem: "stars_5",
+        rating: 4.5,
+      }),
+      makeEntry({
+        _id: "thumbs" as Id<"mediaEntries">,
+        title: "Thumbs",
+        ratingSystem: "thumbs",
+        rating: 1,
+      }),
+      makeEntry({
+        _id: "stale" as Id<"mediaEntries">,
+        title: "Stale",
+        headRating: 4,
+        heartRating: 4,
+        ratingSystem: "stars_5",
+        rating: 4,
+      }),
+      makeEntry({ _id: "unrated" as Id<"mediaEntries">, title: "Unrated" }),
+    ];
+    const grid = buildTasteGrid(entries);
+    assert.equal(grid.ratedCount, 3);
+    assert.equal(grid.occupiedCells, 2);
+    assert.equal(grid.maxCount, 2);
+    assert.equal(grid.rows.length, 6);
+    assert.deepEqual(grid.rows.map((row) => row.length), [6, 6, 6, 6, 6, 6]);
+    assert.equal(grid.rows[0][0]?.head, 5);
+    assert.equal(grid.rows[0][0]?.heart, 0);
+    assert.equal(grid.rows[0][0]?.count, 1);
+    const cell = grid.rows[3][5];
+    assert.equal(cell.head, 2);
+    assert.equal(cell.heart, 5);
+    assert.equal(cell.count, 2);
+    assert.equal(cell.latest?.title, "B");
+    assert.deepEqual(cell.entries.map((entry) => entry.title), ["B", "A"]);
+    assert.equal(grid.rows[1][4]?.count, 0);
+    assert.equal(grid.rows[1][4]?.latest, null);
+    assert.equal(getHeadHeartCell({ headRating: 4, heartRating: 4, ratingSystem: "stars_5" }), null);
+  });
+
+  it("filters the collection to a coordinate without inventing 2D ratings", () => {
+    const library = [
+      makeEntry({
+        _id: "a" as Id<"mediaEntries">,
+        title: "A",
+        headRating: 2,
+        heartRating: 5,
+        ratingSystem: "head_heart",
+      }),
+      makeEntry({
+        _id: "b" as Id<"mediaEntries">,
+        title: "B",
+        headRating: 2,
+        heartRating: 4,
+        ratingSystem: "head_heart",
+      }),
+      makeEntry({
+        _id: "c" as Id<"mediaEntries">,
+        title: "C",
+        ratingSystem: "stars_5",
+        rating: 5,
+      }),
+    ];
+    const unified: UnifiedMedia[] = [
+      ...library.map((entry) => ({
+        ...entry,
+        status: "library" as const,
+        activityDate: entry.dateWatched,
+      })),
+      {
+        _id: "wish" as Id<"wishlistItems">,
+        title: "Wish",
+        type: "book" as const,
+        dateAdded: 10,
+        status: "wishlist" as const,
+        activityDate: 10,
+      },
+    ];
+    assert.deepEqual(
+      filterUnifiedByTasteCell(unified, 2, 5).map((item) => item.title),
+      ["A"]
+    );
+    assert.deepEqual(
+      filterUnifiedByTasteCell(unified, 2, 4).map((item) => item.title),
+      ["B"]
+    );
+    assert.equal(filterUnifiedByTasteCell(unified, 5, 5).length, 0);
+    assert.equal(filterUnifiedByTasteCell(unified, 0, 0).length, 0);
+  });
+
+  it("builds deterministic taste captions", () => {
+    assert.equal(
+      describeTasteCell(2, 5, 8),
+      "Head 2 · Heart 5 — 8 things you adored despite yourself."
+    );
+    assert.equal(
+      describeTasteCell(5, 5, 1),
+      "Head 5 · Heart 5 — 1 thing you loved with your whole heart."
+    );
+    assert.equal(
+      describeTasteCell(4, 1, 3),
+      "Head 4 · Heart 1 — 3 things you admired more than you enjoyed."
+    );
+    assert.equal(
+      describeTasteCell(1, 1, 4),
+      "Head 1 · Heart 1 — 4 things that never quite won you over."
+    );
+    assert.equal(
+      describeTasteCell(3, 2, 0),
+      "Head 3 · Heart 2 — nothing filed here yet."
+    );
+  });
+
+  it("builds rating payloads that clear stale fields when switching systems", () => {
+    const fromStars = getInitialRatingDraft(
+      { ratingSystem: "stars_5", rating: 4.5 },
+      "head_heart"
+    );
+    assert.equal(fromStars.system, "stars_5");
+    assert.equal(fromStars.hasRating, true);
+    assert.equal(fromStars.simpleRating, 4.5);
+
+    const toHeadHeart = buildRatingPayload({
+      ...fromStars,
+      system: "head_heart",
+      hasRating: true,
+      headRating: 4,
+      heartRating: 5,
+    });
+    assert.deepEqual(toHeadHeart, {
+      headRating: 4,
+      heartRating: 5,
+      rating: undefined,
+      ratingSystem: "head_heart",
+      clearRating: false,
+    });
+
+    const toStars = buildRatingPayload({
+      system: "stars_5",
+      hasRating: true,
+      headRating: 4,
+      heartRating: 5,
+      simpleRating: 3.5,
+    });
+    assert.deepEqual(toStars, {
+      headRating: undefined,
+      heartRating: undefined,
+      rating: 3.5,
+      ratingSystem: "stars_5",
+      clearRating: false,
+    });
+
+    const cleared = buildRatingPayload({
+      system: "none",
+      hasRating: false,
+      headRating: 3,
+      heartRating: 3,
+      simpleRating: 4,
+    });
+    assert.deepEqual(cleared, {
+      headRating: undefined,
+      heartRating: undefined,
+      rating: undefined,
+      ratingSystem: undefined,
+      clearRating: true,
+    });
+
+    const unrated = getInitialRatingDraft({}, "stars_5");
+    assert.equal(unrated.system, "stars_5");
+    assert.equal(unrated.hasRating, false);
+    assert.equal(unrated.simpleRating, 4);
+
+    const legacy = getInitialRatingDraft(
+      { ratingSystem: "score_10" as unknown as RatingSystem, rating: 7 },
+      "head_heart"
+    );
+    assert.equal(legacy.system, "stars_5");
+    assert.equal(legacy.simpleRating, 3.5);
+
+    const disliked = getInitialRatingDraft(
+      { ratingSystem: "thumbs", rating: 0 },
+      "head_heart"
+    );
+    assert.equal(disliked.system, "thumbs");
+    assert.equal(disliked.hasRating, true);
+    assert.equal(disliked.simpleRating, 0);
+  });
+
+  it("clears stale optimistic fields when switching rating systems", () => {
+    const workspace = {
+      userId: "user_1",
+      library: [
+        {
+          _id: "entry_1",
+          title: "Test Film",
+          type: "movie",
+          dateWatched: 100,
+          ratingSystem: "stars_5",
+          rating: 4,
+        },
+      ],
+      currently: [],
+      wishlist: [],
+      dnf: [],
+      settings: { ratingSystem: "stars_5" },
+    };
+    let stored: unknown = workspace;
+    const store = {
+      getQuery: () => stored,
+      setQuery: (_query: unknown, _args: unknown, value: unknown) => {
+        stored = value;
+      },
+    } as unknown as Parameters<typeof optimisticUpdateMediaEntry>[0];
+
+    optimisticUpdateMediaEntry(store, {
+      id: "entry_1",
+      ratingSystem: "head_heart",
+      headRating: 4,
+      heartRating: 5,
+      rating: undefined,
+      clearRating: false,
+    });
+    const switchedToHH = (stored as typeof workspace).library[0] as Record<string, unknown>;
+    assert.equal(switchedToHH.ratingSystem, "head_heart");
+    assert.equal(switchedToHH.headRating, 4);
+    assert.equal(switchedToHH.heartRating, 5);
+    assert.equal("rating" in switchedToHH, false);
+
+    optimisticUpdateMediaEntry(store, {
+      id: "entry_1",
+      ratingSystem: "stars_5",
+      rating: 3.5,
+      headRating: undefined,
+      heartRating: undefined,
+      clearRating: false,
+    });
+    const switchedToStars = (stored as typeof workspace).library[0] as Record<string, unknown>;
+    assert.equal(switchedToStars.ratingSystem, "stars_5");
+    assert.equal(switchedToStars.rating, 3.5);
+    assert.equal("headRating" in switchedToStars, false);
+    assert.equal("heartRating" in switchedToStars, false);
   });
 });
 

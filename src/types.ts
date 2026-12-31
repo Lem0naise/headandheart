@@ -528,6 +528,220 @@ export function isHeadHeartEntry<T extends RatingFields>(
   return e.headRating != null && e.heartRating != null;
 }
 
+export interface TasteCoordinate {
+  head: number;
+  heart: number;
+}
+
+export interface TasteGridCell {
+  /** Head axis coordinate, 0–5 (higher is more craft / thought). */
+  head: number;
+  /** Heart axis coordinate, 0–5 (higher is more enjoyment / love). */
+  heart: number;
+  count: number;
+  /** Most recently finished entry in this cell. */
+  latest: HeadHeartEntry | null;
+  /** All entries in this cell, newest finish first. */
+  entries: HeadHeartEntry[];
+}
+
+export interface TasteGrid {
+  /** Six rows from Head 5 (top) down to Head 0 (bottom). */
+  rows: TasteGridCell[][];
+  /** Total Head & Heart entries placed on the grid. */
+  ratedCount: number;
+  occupiedCells: number;
+  maxCount: number;
+}
+
+/**
+ * Returns the 6×6 grid coordinate for a Head & Heart entry.
+ * Stars, thumbs, unrated entries, and stale mismatched systems return null —
+ * we never infer a second axis for a single-axis rating.
+ */
+export function getHeadHeartCell(entry: RatingFields): TasteCoordinate | null {
+  if (!isHeadHeartEntry(entry)) return null;
+  if (entry.ratingSystem && entry.ratingSystem !== "head_heart") return null;
+  const head = Math.floor(entry.headRating);
+  const heart = Math.floor(entry.heartRating);
+  if (head < 0 || head > 5 || heart < 0 || heart > 5) return null;
+  return { head, heart };
+}
+
+/**
+ * Buckets Head & Heart entries into the shared 6×6 taste grid.
+ * Rows run top (Head 5) to bottom (Head 0); columns run left (Heart 0) to
+ * right (Heart 5). Entries inside each cell are sorted newest finish first.
+ */
+export function buildTasteGrid(entries: readonly MediaEntry[]): TasteGrid {
+  const rows: TasteGridCell[][] = Array.from({ length: 6 }, (_, row) =>
+    Array.from({ length: 6 }, (_, col) => ({
+      head: 5 - row,
+      heart: col,
+      count: 0,
+      latest: null as HeadHeartEntry | null,
+      entries: [] as HeadHeartEntry[],
+    }))
+  );
+
+  let ratedCount = 0;
+  for (const entry of entries) {
+    const coord = getHeadHeartCell(entry);
+    if (!coord) continue;
+    const cell = rows[5 - coord.head][coord.heart];
+    cell.entries.push(entry as HeadHeartEntry);
+    ratedCount++;
+  }
+
+  let occupiedCells = 0;
+  let maxCount = 0;
+  for (const row of rows) {
+    for (const cell of row) {
+      if (cell.entries.length === 0) continue;
+      cell.entries.sort(
+        (a, b) =>
+          b.dateWatched - a.dateWatched ||
+          a.title.localeCompare(b.title) ||
+          a._id.localeCompare(b._id)
+      );
+      cell.count = cell.entries.length;
+      cell.latest = cell.entries[0];
+      occupiedCells++;
+      if (cell.count > maxCount) maxCount = cell.count;
+    }
+  }
+
+  return { rows, ratedCount, occupiedCells, maxCount };
+}
+
+/** Filters a unified collection to entries filed at one Head & Heart coordinate. */
+export function filterUnifiedByTasteCell(
+  items: readonly UnifiedMedia[],
+  head: number,
+  heart: number
+): UnifiedMedia[] {
+  return items.filter((item) => {
+    if (item.status !== "library") return false;
+    const coord = getHeadHeartCell(item);
+    return coord !== null && coord.head === head && coord.heart === heart;
+  });
+}
+
+/** Deterministic handwritten caption for a taste-map cell. */
+export function describeTasteCell(head: number, heart: number, count: number): string {
+  const prefix = `Head ${head} · Heart ${heart}`;
+  if (count <= 0) return `${prefix} — nothing filed here yet.`;
+  const noun = count === 1 ? "thing" : "things";
+  let clause: string;
+  if (head >= 3 && heart >= 3) {
+    clause = "you loved with your whole heart.";
+  } else if (head >= 3 && heart <= 2) {
+    clause = "you admired more than you enjoyed.";
+  } else if (head <= 2 && heart >= 3) {
+    clause = "you adored despite yourself.";
+  } else {
+    clause = "that never quite won you over.";
+  }
+  return `${prefix} — ${count} ${noun} ${clause}`;
+}
+
+export interface RatingDraftState {
+  system: RatingSystem;
+  hasRating: boolean;
+  headRating: number;
+  heartRating: number;
+  simpleRating: number;
+}
+
+export interface EntryRatingPayload {
+  headRating: number | undefined;
+  heartRating: number | undefined;
+  rating: number | undefined;
+  ratingSystem: Exclude<RatingSystem, "none"> | undefined;
+  clearRating: boolean;
+}
+
+export function normalizeEditableRatingSystem(
+  system: string | undefined,
+  fallback: RatingSystem = "head_heart"
+): RatingSystem {
+  const raw = system ?? fallback;
+  if (raw === "score_10") return "stars_5";
+  if (raw === "head_heart" || raw === "stars_5" || raw === "thumbs" || raw === "none") {
+    return raw;
+  }
+  return fallback;
+}
+
+/** Initial draft state for editing an entry's rating in a picker. */
+export function getInitialRatingDraft(
+  entry: RatingFields | null | undefined,
+  defaultSystem: RatingSystem
+): RatingDraftState {
+  const fallback = normalizeEditableRatingSystem(defaultSystem, "head_heart");
+  const rawSystem =
+    entry?.ratingSystem ??
+    (entry && entry.headRating != null && entry.heartRating != null
+      ? "head_heart"
+      : fallback);
+  const system = normalizeEditableRatingSystem(rawSystem, fallback);
+  const hasHeadHeart = entry?.headRating != null && entry?.heartRating != null;
+  const hasSimple = entry?.rating != null;
+  const hasRating =
+    system === "none"
+      ? false
+      : system === "head_heart"
+      ? hasHeadHeart
+      : hasSimple;
+  const rawSimple = entry?.rating;
+  const simpleRating =
+    system === "thumbs"
+      ? rawSimple === 0
+        ? 0
+        : 1
+      : rawSimple != null
+      ? (entry?.ratingSystem as string) === "score_10"
+        ? Math.max(0.5, Math.min(5, Math.round(rawSimple) / 2))
+        : Math.max(0.5, Math.min(5, rawSimple))
+      : 4;
+  return {
+    system,
+    hasRating,
+    headRating: entry?.headRating ?? 3,
+    heartRating: entry?.heartRating ?? 3,
+    simpleRating,
+  };
+}
+
+/** Builds the exact rating mutation payload used by MediaModal and inline rating. */
+export function buildRatingPayload(draft: RatingDraftState): EntryRatingPayload {
+  if (!draft.hasRating || draft.system === "none") {
+    return {
+      headRating: undefined,
+      heartRating: undefined,
+      rating: undefined,
+      ratingSystem: undefined,
+      clearRating: true,
+    };
+  }
+  if (draft.system === "head_heart") {
+    return {
+      headRating: draft.headRating,
+      heartRating: draft.heartRating,
+      rating: undefined,
+      ratingSystem: "head_heart",
+      clearRating: false,
+    };
+  }
+  return {
+    headRating: undefined,
+    heartRating: undefined,
+    rating: draft.simpleRating,
+    ratingSystem: draft.system,
+    clearRating: false,
+  };
+}
+
 const RATING_TYPE_ORDER: readonly Exclude<RatingTypeFilter, "all">[] = [
   "head_heart",
   "stars_5",
