@@ -517,14 +517,6 @@ const SHELF_SECTION_LABELS: Record<MediaType, string> = {
   videogame: "Video Games",
   boardgame: "Board Games",
 };
-const SHELF_CASE_TARGET_WIDTHS: Record<MediaType, number> = {
-  movie: 114,
-  book: 108,
-  tvshow: 124,
-  videogame: 118,
-  boardgame: 144,
-};
-
 function unifiedItemKey(item: Pick<UnifiedMedia, "_id" | "status">): string {
   return `${item.status}:${item._id}`;
 }
@@ -2194,7 +2186,11 @@ export default function App() {
   } = home;
   const [shelfReturnKey, setShelfReturnKey] = useState<string | null>(null);
   const [shelfPulseKey, setShelfPulseKey] = useState<string | null>(null);
-  const shelfReturnRef = useRef<{ key: string; scrollY: number } | null>(null);
+  const shelfReturnRef = useRef<{
+    key: string;
+    scrollY: number;
+    previousTypeFilter: MediaType | "all";
+  } | null>(null);
   const deferredSearchQuery = useDeferredValue(searchQuery);
   const socialImmediate =
     isAuthenticated && route.kind === "home" && (view === "friends" || view === "profile");
@@ -2733,11 +2729,16 @@ export default function App() {
       shelfReturnRef.current = {
         key,
         scrollY: typeof window !== "undefined" ? window.scrollY : 0,
+        previousTypeFilter: homeRef.current.typeFilter,
       };
       setShelfReturnKey(key);
       setShelfPulseKey(null);
       updateHome(
-        { layout: "journal", inspectingKey: { id: item._id, status: item.status } },
+        {
+          layout: "journal",
+          typeFilter: item.type,
+          inspectingKey: { id: item._id, status: item.status },
+        },
         "push"
       );
     },
@@ -2756,7 +2757,14 @@ export default function App() {
     const saved = shelfReturnRef.current;
     shelfReturnRef.current = null;
     setShelfReturnKey(null);
-    updateHome({ layout: "shelf", inspectingKey: null }, "replace");
+    updateHome(
+      {
+        layout: "shelf",
+        typeFilter: saved?.previousTypeFilter ?? "all",
+        inspectingKey: null,
+      },
+      "replace"
+    );
     if (!saved) return;
     setShelfPulseKey(saved.key);
     window.requestAnimationFrame(() => {
@@ -4200,6 +4208,7 @@ function Content({
       items: grouped.get(type) ?? [],
     })).filter((section) => section.items.length > 0);
   }, [filteredItems, layout]);
+  const shelfScrollPositionsRef = useRef<Partial<Record<MediaType, number>>>({});
 
   const wishlistPickCandidates = useMemo(
     () =>
@@ -4645,6 +4654,7 @@ function Content({
               items={section.items}
               pulseKey={shelfPulseKey}
               onOpenItem={onShelfItemClick}
+              scrollPositionsRef={shelfScrollPositionsRef}
             />
           ))}
         </div>
@@ -4690,42 +4700,6 @@ function Content({
       )}
     </div>
   );
-}
-
-function useShelfColumns(targetCaseWidth: number) {
-  const containerRef = useRef<HTMLDivElement | null>(null);
-  const [containerWidth, setContainerWidth] = useState(0);
-
-  useLayoutEffect(() => {
-    const el = containerRef.current;
-    if (!el) return;
-    const measure = () => {
-      const next = el.clientWidth;
-      setContainerWidth((prev) => (prev === next ? prev : next));
-    };
-    measure();
-    if (typeof ResizeObserver === "undefined") {
-      window.addEventListener("resize", measure);
-      return () => window.removeEventListener("resize", measure);
-    }
-    const observer = new ResizeObserver(() => measure());
-    observer.observe(el);
-    return () => observer.disconnect();
-  }, []);
-
-  let columns = 3;
-  const effectiveWidth =
-    containerWidth > 0
-      ? containerWidth
-      : typeof window !== "undefined"
-      ? Math.max(0, Math.min(window.innerWidth - 24, 1024))
-      : 0;
-  if (effectiveWidth > 0) {
-    const gap = effectiveWidth < 640 ? 12 : 16;
-    columns = Math.floor((effectiveWidth + gap) / (targetCaseWidth + gap));
-    columns = Math.max(3, Math.min(8, columns));
-  }
-  return { containerRef, columns };
 }
 
 function ShelfRatingChip({
@@ -4848,6 +4822,7 @@ function ShelfCase({
           />
         ) : (
           <span className="shelf-case-placeholder" aria-hidden="true">
+            <span className="shelf-case-placeholder-icon">{typeInfo?.icon}</span>
             <span className="shelf-case-placeholder-inner">
               <span className="shelf-case-placeholder-title">{item.title}</span>
               {placeholderMeta && (
@@ -4878,50 +4853,115 @@ function ShelfSection({
   items,
   pulseKey,
   onOpenItem,
+  scrollPositionsRef,
 }: {
   type: MediaType;
   items: UnifiedMedia[];
   pulseKey: string | null;
   onOpenItem: (item: UnifiedMedia) => void;
+  scrollPositionsRef: { current: Partial<Record<MediaType, number>> };
 }) {
   const headingId = useId();
-  const { containerRef, columns } = useShelfColumns(SHELF_CASE_TARGET_WIDTHS[type]);
-  const rows = useMemo(() => {
-    const chunks: UnifiedMedia[][] = [];
-    for (let index = 0; index < items.length; index += columns) {
-      chunks.push(items.slice(index, index + columns));
+  const scrollerRef = useRef<HTMLDivElement | null>(null);
+  const [scrollEdges, setScrollEdges] = useState({ left: false, right: false });
+  const label = SHELF_SECTION_LABELS[type];
+
+  const updateScrollEdges = useCallback(() => {
+    const el = scrollerRef.current;
+    if (!el) return;
+    scrollPositionsRef.current[type] = el.scrollLeft;
+    const max = el.scrollWidth - el.clientWidth;
+    const next = {
+      left: el.scrollLeft > 2,
+      right: el.scrollLeft < max - 2,
+    };
+    setScrollEdges((prev) =>
+      prev.left === next.left && prev.right === next.right ? prev : next
+    );
+  }, [scrollPositionsRef, type]);
+
+  useLayoutEffect(() => {
+    const el = scrollerRef.current;
+    if (!el) return;
+    const saved = scrollPositionsRef.current[type] ?? 0;
+    if (saved > 0) el.scrollLeft = saved;
+    updateScrollEdges();
+    let observer: ResizeObserver | undefined;
+    if (typeof ResizeObserver !== "undefined") {
+      observer = new ResizeObserver(updateScrollEdges);
+      observer.observe(el);
+    } else {
+      window.addEventListener("resize", updateScrollEdges);
     }
-    return chunks;
-  }, [items, columns]);
+    return () => {
+      observer?.disconnect();
+      window.removeEventListener("resize", updateScrollEdges);
+    };
+  }, [updateScrollEdges, items.length, scrollPositionsRef, type]);
+
+  const scrollShelf = (direction: -1 | 1) => {
+    const el = scrollerRef.current;
+    if (!el) return;
+    const reduceMotion =
+      typeof window !== "undefined" &&
+      window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
+    el.scrollBy({
+      left: direction * Math.max(220, el.clientWidth * 0.82),
+      behavior: reduceMotion ? "auto" : "smooth",
+    });
+  };
 
   return (
     <section className={`shelf-section type-${type}`} aria-labelledby={headingId}>
-      <h2 id={headingId} className="shelf-section-heading">
-        <span className="shelf-section-title">{SHELF_SECTION_LABELS[type]}</span>
-        <span className="shelf-section-count">{items.length}</span>
-      </h2>
-      <div className="shelf-rows" ref={containerRef}>
-        {rows.map((row) => {
-          const first = row[0];
-          return (
-            <div className="shelf-row" key={`${first.status}-${first._id}`}>
-              <div
-                className="shelf-row-grid"
-                style={{ gridTemplateColumns: `repeat(${columns}, minmax(0, 1fr))` }}
-              >
-                {row.map((item) => (
-                  <ShelfCase
-                    key={`${item.status}-${item._id}`}
-                    item={item}
-                    pulsing={pulseKey === unifiedItemKey(item)}
-                    onOpen={onOpenItem}
-                  />
-                ))}
-              </div>
-              <div className="shelf-ledge" aria-hidden="true" />
-            </div>
-          );
-        })}
+      <div className="shelf-section-header">
+        <h2 id={headingId} className="shelf-section-heading">
+          <span className="shelf-section-icon" aria-hidden="true">
+            {MEDIA_TYPE_MAP.get(type)?.icon}
+          </span>
+          <span className="shelf-section-title">{label}</span>
+          <span className="shelf-section-count">{items.length}</span>
+        </h2>
+        <div className="shelf-scroll-buttons">
+          <button
+            type="button"
+            className="shelf-scroll-btn"
+            aria-label={`Scroll ${label} left`}
+            disabled={!scrollEdges.left}
+            onClick={() => scrollShelf(-1)}
+          >
+            ‹
+          </button>
+          <button
+            type="button"
+            className="shelf-scroll-btn"
+            aria-label={`Scroll ${label} right`}
+            disabled={!scrollEdges.right}
+            onClick={() => scrollShelf(1)}
+          >
+            ›
+          </button>
+        </div>
+      </div>
+      <div
+        className="shelf-scroller"
+        ref={scrollerRef}
+        onScroll={updateScrollEdges}
+        data-scroll-left={scrollEdges.left ? "true" : undefined}
+        data-scroll-right={scrollEdges.right ? "true" : undefined}
+      >
+        <div className="shelf-scroll-inner">
+          <div className="shelf-track">
+            {items.map((item) => (
+              <ShelfCase
+                key={`${item.status}-${item._id}`}
+                item={item}
+                pulsing={pulseKey === unifiedItemKey(item)}
+                onOpen={onOpenItem}
+              />
+            ))}
+          </div>
+          <div className="shelf-ledge" aria-hidden="true" />
+        </div>
       </div>
     </section>
   );
