@@ -252,7 +252,7 @@ function ProfileEntryModal({
         <div className="detail-body">
           <div className="detail-head">
             {entry.posterUrl && (
-              <img src={entry.posterUrl} alt="" className="detail-poster" referrerPolicy="no-referrer" />
+              <img src={entry.posterUrl} alt="" className="detail-poster" loading="lazy" decoding="async" referrerPolicy="no-referrer" />
             )}
             <div className="min-w-0 flex-1">
               <h2 className="detail-title">{entry.title}</h2>
@@ -719,6 +719,7 @@ export default function ProfilePage({
                         alt={entry.title}
                         className="lb-poster-img"
                         loading="lazy"
+                        decoding="async"
                       />
                     ) : (
                       <div className="lb-poster-fallback">
@@ -761,7 +762,7 @@ export default function ProfilePage({
           <div className="profile-header-top">
             <div className="profile-identity">
               {settings.avatarUrl ? (
-                <img src={settings.avatarUrl} alt="" className="profile-avatar-lg" />
+                <img src={settings.avatarUrl} alt="" className="profile-avatar-lg" loading="lazy" decoding="async" />
               ) : (
                 <div className="profile-avatar-placeholder" aria-hidden="true">
                   {initials}
@@ -813,7 +814,7 @@ export default function ProfilePage({
           <form onSubmit={(e) => void handleSave(e)} className="flex flex-col gap-4">
             <div className="avatar-upload-row">
               {avatarPreview ? (
-                <img src={avatarPreview} alt="Avatar preview" className="avatar-preview-sm" />
+                <img src={avatarPreview} alt="Avatar preview" className="avatar-preview-sm" loading="lazy" decoding="async" />
               ) : (
                 <div className="profile-avatar-placeholder" style={{ width: "3rem", height: "3rem", fontSize: "1.2rem" }}>
                   {editInitials}
@@ -1085,7 +1086,7 @@ export default function ProfilePage({
                 >
                   <div className="top-movie-poster-wrap">
                     {entry.posterUrl ? (
-                      <img src={entry.posterUrl} alt={entry.title} className="top-movie-poster" />
+                      <img src={entry.posterUrl} alt={entry.title} className="top-movie-poster" loading="lazy" decoding="async" />
                     ) : (
                       <div className="top-movie-poster-fallback" aria-hidden="true">
                         <span>{mediaFallbackEmoji(entry.type)}</span>
@@ -1145,7 +1146,7 @@ export default function ProfilePage({
                 >
                   <div className="top-movie-poster-wrap">
                     {entry.posterUrl ? (
-                      <img src={entry.posterUrl} alt={entry.title} className="top-movie-poster" />
+                      <img src={entry.posterUrl} alt={entry.title} className="top-movie-poster" loading="lazy" decoding="async" />
                     ) : (
                       <div className="top-movie-poster-fallback" aria-hidden="true">
                         <span>{mediaFallbackEmoji(entry.type)}</span>

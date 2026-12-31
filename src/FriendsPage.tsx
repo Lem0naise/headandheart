@@ -22,7 +22,7 @@ function AvatarCircle({ name, avatarUrl }: { name: string; avatarUrl?: string })
     .toUpperCase();
 
   if (avatarUrl) {
-    return <img src={avatarUrl} alt="" className="friend-avatar" />;
+    return <img src={avatarUrl} alt="" className="friend-avatar" loading="lazy" decoding="async" />;
   }
   return (
     <div className="friend-avatar-placeholder" aria-hidden="true">

@@ -676,7 +676,7 @@ export default function StatsView({
                             {stats.favorites.map(({ entry, score }, index) => (
                                 <div className="favorite-item" key={entry._id}>
                                     <span className="favorite-rank">{index + 1}</span>
-                                    {entry.posterUrl && <img src={entry.posterUrl} alt="" className="favorite-poster" />}
+                                    {entry.posterUrl && <img src={entry.posterUrl} alt="" className="favorite-poster" loading="lazy" decoding="async" />}
                                     <span className="min-w-0 flex-1">
                                         <strong className="block truncate">{entry.title}</strong>
                                         <span className="text-xs opacity-65 capitalize">{friendlyType(entry.type)}</span>

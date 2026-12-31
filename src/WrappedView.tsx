@@ -1300,7 +1300,7 @@ export default function WrappedView({
                         {wrapped.podium.map(({ winner, type }) => (
                             <div key={type} className="story-pick">
                                 {winner.posterUrl
-                                    ? <img src={winner.posterUrl} alt="" />
+                                                    ? <img src={winner.posterUrl} alt="" loading="lazy" decoding="async" />
                                     : <span aria-hidden="true">{mediaEmoji(type)}</span>}
                                 <div className="min-w-0">
                                     <small style={{ color: mediaAccent(type) }}>{mediaSingular(type)}</small>
@@ -1358,7 +1358,7 @@ export default function WrappedView({
                             {wrapped.entries.slice(0, 12).map(entry => (
                                 <div key={entry._id} title={entry.title}>
                                     {entry.posterUrl
-                                        ? <img src={entry.posterUrl} alt={entry.title} />
+                                        ? <img src={entry.posterUrl} alt={entry.title} loading="lazy" decoding="async" />
                                         : <span>{mediaEmoji(entry.type)} {entry.title}</span>}
                                 </div>
                             ))}

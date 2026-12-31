@@ -328,7 +328,7 @@ export default function CompareView({
           <div className="compare-avatars-row">
             <div className="compare-avatar-chip">
               {viewer.avatarUrl ? (
-                <img src={viewer.avatarUrl} alt="" className="compare-avatar" />
+                <img src={viewer.avatarUrl} alt="" className="compare-avatar" loading="lazy" decoding="async" />
               ) : (
                 <span className="compare-avatar-placeholder">
                   {(viewer.displayName || "Y").slice(0, 1).toUpperCase()}
@@ -339,7 +339,7 @@ export default function CompareView({
             <span className="compare-avatar-amp" aria-hidden="true">&amp;</span>
             <div className="compare-avatar-chip">
               {friend.avatarUrl ? (
-                <img src={friend.avatarUrl} alt="" className="compare-avatar" />
+                <img src={friend.avatarUrl} alt="" className="compare-avatar" loading="lazy" decoding="async" />
               ) : (
                 <span className="compare-avatar-placeholder">
                   {(friend.displayName || "?").slice(0, 1).toUpperCase()}

@@ -190,7 +190,7 @@ export default function AboutPage({
 
       <section className="page-sheet">
         <h2 className="text-2xl mb-3">Catalogue credits</h2>
-        <a href="https://www.themoviedb.org/"><img src="/tmdb.svg" width="112" alt="TMDB" /></a>
+        <a href="https://www.themoviedb.org/"><img src="/tmdb.svg" width="112" alt="TMDB" loading="lazy" decoding="async" /></a>
         <p className="mt-2">This product uses the TMDB API but is not endorsed or certified by TMDB.</p>
         <p className="mt-2">
           Book information comes from <a className="underline" href="https://openlibrary.org/">Open Library</a>.
