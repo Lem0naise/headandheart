@@ -1737,6 +1737,135 @@ describe("Stats visibility settings (convex/users)", () => {
   });
 });
 
+describe("Custom profile favourites (convex/users)", () => {
+  it("saves ordered picks per showcase mode and rejects entries outside the user's journal", async () => {
+    const t = convexTest(schema, {
+      "./_generated/api.js": () => import("../../convex/_generated/api"),
+      "./users.ts": () => import("../../convex/users"),
+    });
+    const userId = await t.run((ctx) => ctx.db.insert("users", {}));
+    const otherUserId = await t.run((ctx) => ctx.db.insert("users", {}));
+    const [movie1, movie2, book1, otherEntry] = await t.run(async (ctx) => {
+      const movie1 = await ctx.db.insert("mediaEntries", {
+        userId,
+        title: "Duel",
+        type: "movie",
+        dateWatched: 100,
+      });
+      const movie2 = await ctx.db.insert("mediaEntries", {
+        userId,
+        title: "The Truman Show",
+        type: "movie",
+        dateWatched: 200,
+      });
+      const book1 = await ctx.db.insert("mediaEntries", {
+        userId,
+        title: "Piranesi",
+        type: "book",
+        dateWatched: 300,
+      });
+      const otherEntry = await ctx.db.insert("mediaEntries", {
+        userId: otherUserId,
+        title: "Not Mine",
+        type: "movie",
+        dateWatched: 400,
+      });
+      return [movie1, movie2, book1, otherEntry];
+    });
+    const authed = t.withIdentity({ subject: userId });
+
+    await authed.mutation(api.users.updateProfileFavorites, {
+      mode: "all",
+      entryIds: [book1, movie1],
+    });
+    let settings = await authed.query(api.users.getUserSettings, {});
+    assert.deepEqual(settings.profileFavorites?.all, [book1, movie1]);
+
+    await authed.mutation(api.users.updateProfileFavorites, {
+      mode: "each",
+      entryIds: [movie1, book1],
+    });
+    settings = await authed.query(api.users.getUserSettings, {});
+    assert.deepEqual(settings.profileFavorites?.each, [movie1, book1]);
+    assert.deepEqual(settings.profileFavorites?.all, [book1, movie1]);
+
+    await assert.rejects(
+      authed.mutation(api.users.updateProfileFavorites, {
+        mode: "each",
+        entryIds: [movie1, movie2],
+      }),
+      /one favourite per media/
+    );
+    await assert.rejects(
+      authed.mutation(api.users.updateProfileFavorites, {
+        mode: "all",
+        entryIds: [otherEntry],
+      }),
+      /your own journal/
+    );
+    await assert.rejects(
+      authed.mutation(api.users.updateProfileFavorites, {
+        mode: "book",
+        entryIds: [movie1],
+      }),
+      /match this media type/
+    );
+  });
+
+  it("strips profile favourite picks with the favourites visibility and locked profiles", () => {
+    const baseSettings: RawProfileSettings = {
+      userId: "user_kai",
+      ratingSystem: "head_heart",
+      displayName: "Kai",
+      username: "kai",
+      profilePrivacy: "public",
+      profileShowcase: "all",
+      profileFavorites: { all: ["entry_1" as Id<"mediaEntries">] },
+      profileVisibility: {
+        showTopMovies: true,
+        showJournalStats: true,
+        showContributionGraph: true,
+        showHeatmapAndScatter: true,
+        showGoals: true,
+      },
+    };
+    const entries: RawProfileMediaEntry[] = [
+      { _id: "entry_1", userId: "user_kai", title: "Past Lives", type: "movie", dateWatched: 1 },
+    ];
+    const visible = projectProfileByUsername({
+      viewerId: null,
+      settings: baseSettings,
+      relation: "none",
+      friendCount: 0,
+      entries,
+    });
+    assert.deepEqual(visible.settings.profileFavorites, {
+      all: ["entry_1" as Id<"mediaEntries">],
+    });
+
+    const hidden = projectProfileByUsername({
+      viewerId: null,
+      settings: {
+        ...baseSettings,
+        profileVisibility: { ...baseSettings.profileVisibility!, showTopMovies: false },
+      },
+      relation: "none",
+      friendCount: 0,
+      entries,
+    });
+    assert.equal(hidden.settings.profileFavorites, undefined);
+
+    const locked = projectProfileByUsername({
+      viewerId: null,
+      settings: { ...baseSettings, profilePrivacy: "private" },
+      relation: "none",
+      friendCount: 0,
+      entries,
+    });
+    assert.equal(locked.settings.profileFavorites, undefined);
+  });
+});
+
 describe("Wishlist Pick for me shuffle", () => {
   const wish = (id: string, title: string, type: MediaEntry["type"], extra: Partial<WishlistItem> = {}): UnifiedMedia => ({
     _id: id as Id<"wishlistItems">,

@@ -8667,9 +8667,6 @@ function HeadHeartRerateModal({
                   <strong>{getOriginalRatingLabel(current)}</strong>
                 </div>
               </div>
-              <span className="rerate-original-note">
-                For reference — saving replaces it with your new Head &amp; Heart rating.
-              </span>
             </div>
 
             {current.notes && (
@@ -8680,13 +8677,8 @@ function HeadHeartRerateModal({
             )}
 
             <div className="rating-picker-box rerate-picker">
-              <div className="flex items-center justify-between gap-2 flex-wrap mb-2">
-                <span className="text-xs opacity-70">New Head &amp; Heart rating</span>
-                {headRating !== null && heartRating !== null && (
-                  <span className="text-xs opacity-70" aria-live="polite">
-                    Head {headRating} · Heart {heartRating}
-                  </span>
-                )}
+              <div className="rerate-picker-label">
+                New Head &amp; Heart rating
               </div>
               <RatingGrid
                 headRating={headRating}
@@ -8698,14 +8690,7 @@ function HeadHeartRerateModal({
               />
             </div>
 
-            <p className="rerate-preserve-note">
-              Your date, notes, tags, favourite, cover, creator, title links and list memberships stay untouched.
-            </p>
-
             <div className="rerate-footer">
-              <button type="button" className="btn btn-ghost btn-sm" onClick={onClose}>
-                Close
-              </button>
               <div className="rerate-footer-actions">
                 <button
                   type="button"
@@ -8790,6 +8775,11 @@ function RatingGrid({
         {headRating !== null && heartRating !== null
           ? <HeadHeartDial head={headRating} heart={heartRating} size={64} />
           : "Tap a square to rate, or leave blank"}
+        <span className="sr-only" aria-live="polite">
+          {headRating !== null && heartRating !== null
+            ? `Head ${headRating}, Heart ${heartRating}`
+            : ""}
+        </span>
       </div>
     </div>
   );

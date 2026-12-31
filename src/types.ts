@@ -34,6 +34,7 @@ export const COLOR_THEMES: { id: ColorThemeId; label: string; swatch: string }[]
 ];
 
 export type ProfileShowcaseMode = "all" | "each" | MediaType;
+export type ProfileFavorites = Partial<Record<ProfileShowcaseMode, Id<"mediaEntries">[]>>;
 
 export const PROFILE_SHOWCASE_OPTIONS: {
   value: ProfileShowcaseMode;
@@ -134,6 +135,7 @@ export interface UserSettings {
   bio?: string;
   avatarUrl?: string;
   profileShowcase?: ProfileShowcaseMode;
+  profileFavorites?: ProfileFavorites;
   profileVisibility?: ProfileVisibility;
   statsVisibility?: StatsVisibility;
   yearlyGoals?: YearlyGoal[];

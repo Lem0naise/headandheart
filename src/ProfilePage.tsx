@@ -310,6 +310,234 @@ function sortFavorites(list: MediaEntry[]) {
     .sort((a, b) => (b.score ?? -1) - (a.score ?? -1) || b.entry.dateWatched - a.entry.dateWatched);
 }
 
+function getLegacyShowcaseItems(entries: MediaEntry[], mode: ProfileShowcaseMode) {
+  const favs = entries.filter((entry) => entry.isFavorite === true);
+  if (mode === "all") return sortFavorites(favs).slice(0, 5);
+  if (mode === "each") {
+    return MEDIA_TYPE_ORDER.flatMap((type) => {
+      const best = sortFavorites(favs.filter((entry) => entry.type === type))[0];
+      return best ? [best] : [];
+    });
+  }
+  return sortFavorites(favs.filter((entry) => entry.type === mode)).slice(0, 5);
+}
+
+function FavoritePickerModal({
+  mode,
+  entries,
+  initialIds,
+  onClose,
+  onToast,
+}: {
+  mode: ProfileShowcaseMode;
+  entries: MediaEntry[];
+  initialIds: Id<"mediaEntries">[];
+  onClose: () => void;
+  onToast: (msg: string) => void;
+}) {
+  const saveFavorites = useMutation(api.users.updateProfileFavorites);
+  const dialogRef = useModalDialog(onClose);
+  const [selectedIds, setSelectedIds] = useState<Id<"mediaEntries">[]>(initialIds);
+  const [typeFilter, setTypeFilter] = useState<"all" | MediaType>(
+    mode === "all" || mode === "each" ? "all" : mode
+  );
+  const [query, setQuery] = useState("");
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const canFilterTypes = mode === "all" || mode === "each";
+  const title = "Edit favourites";
+
+  const byId = useMemo(() => new Map(entries.map((entry) => [entry._id, entry])), [entries]);
+  const visibleEntries = useMemo(() => {
+    const needle = query.trim().toLowerCase();
+    return entries
+      .filter((entry) => canFilterTypes || entry.type === mode)
+      .filter((entry) => !canFilterTypes || typeFilter === "all" || entry.type === typeFilter)
+      .filter(
+        (entry) =>
+          !needle ||
+          entry.title.toLowerCase().includes(needle) ||
+          (entry.creator ?? "").toLowerCase().includes(needle)
+      )
+      .sort((a, b) => a.title.localeCompare(b.title));
+  }, [entries, mode, canFilterTypes, typeFilter, query]);
+
+  const toggleEntry = (entry: MediaEntry) => {
+    setError(null);
+    setSelectedIds((prev) => {
+      if (prev.includes(entry._id)) return prev.filter((id) => id !== entry._id);
+      if (mode === "each") {
+        const existingSameType = prev.find((id) => byId.get(id)?.type === entry.type);
+        if (existingSameType) {
+          return prev.map((id) => (id === existingSameType ? entry._id : id));
+        }
+        return [...prev, entry._id];
+      }
+      if (prev.length >= 5) return prev;
+      return [...prev, entry._id];
+    });
+  };
+
+  const handleSave = async () => {
+    setSaving(true);
+    setError(null);
+    try {
+      await saveFavorites({ mode, entryIds: selectedIds });
+      onToast("Favourites updated.");
+      onClose();
+    } catch (err) {
+      console.error("Failed to update favourites:", err);
+      setError(
+        err instanceof ConvexError && typeof err.data === "string"
+          ? err.data
+          : "Could not save favourites."
+      );
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  return (
+    <div className="modal-overlay" onClick={onClose}>
+      <div
+        className="modal-content favorite-picker-modal"
+        ref={dialogRef}
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="favorite-picker-title"
+        tabIndex={-1}
+        onClick={(e) => e.stopPropagation()}
+      >
+        <div className="modal-header">
+          <h2 id="favorite-picker-title">{title}</h2>
+          <button type="button" className="icon-close-btn" onClick={onClose} aria-label="Close">
+            ✕
+          </button>
+        </div>
+
+        <div className="favorite-picker-toolbar">
+          <input
+            className="input favorite-picker-search"
+            type="search"
+            placeholder="Search your journal…"
+            aria-label="Search your journal"
+            value={query}
+            onChange={(e) => setQuery(e.target.value)}
+          />
+          <span className="favorite-picker-count" aria-live="polite">
+            {selectedIds.length}/5
+          </span>
+        </div>
+
+        {canFilterTypes && (
+          <div className="favorite-picker-types" role="group" aria-label="Filter by media type">
+            {(
+              [
+                { value: "all", label: "All" },
+                ...MEDIA_TYPE_ORDER.map((type) => ({
+                  value: type,
+                  label: mediaShortLabel(type),
+                })),
+              ] as { value: "all" | MediaType; label: string }[]
+            ).map((option) => (
+              <button
+                key={option.value}
+                type="button"
+                aria-pressed={typeFilter === option.value}
+                className={`favorite-picker-type ${typeFilter === option.value ? "active" : ""}`}
+                onClick={() => setTypeFilter(option.value)}
+              >
+                {option.label}
+              </button>
+            ))}
+          </div>
+        )}
+
+        <div className="favorite-picker-list">
+          {visibleEntries.length === 0 ? (
+            <p className="margin-note py-6 text-center">No entries found.</p>
+          ) : (
+            visibleEntries.map((entry) => {
+              const selected = selectedIds.includes(entry._id);
+              const position = selectedIds.indexOf(entry._id);
+              const atLimit = mode !== "each" && selectedIds.length >= 5 && !selected;
+              return (
+                <button
+                  key={entry._id}
+                  type="button"
+                  className={`favorite-picker-row ${selected ? "selected" : ""}`}
+                  aria-pressed={selected}
+                  disabled={atLimit}
+                  onClick={() => toggleEntry(entry)}
+                >
+                  {entry.posterUrl ? (
+                    <img
+                      src={entry.posterUrl}
+                      alt=""
+                      className="favorite-picker-poster"
+                      loading="lazy"
+                      decoding="async"
+                      referrerPolicy="no-referrer"
+                    />
+                  ) : (
+                    <span className="favorite-picker-poster favorite-picker-poster-fallback" aria-hidden="true">
+                      {mediaFallbackEmoji(entry.type)}
+                    </span>
+                  )}
+                  <span className="favorite-picker-info">
+                    <strong>{entry.title}</strong>
+                    <small>
+                      {mediaShortLabel(entry.type)}
+                      {entry.releaseYear ? ` · ${entry.releaseYear}` : ""}
+                    </small>
+                  </span>
+                  <span className="favorite-picker-state" aria-hidden="true">
+                    {selected ? (mode === "each" ? "✓" : position + 1) : "+"}
+                  </span>
+                  {selected && (
+                    <span className="sr-only">
+                      {mode === "each" ? "Selected" : `Favourite ${position + 1}`}
+                    </span>
+                  )}
+                </button>
+              );
+            })
+          )}
+        </div>
+
+        {error && <p className="favorite-picker-error" role="alert">{error}</p>}
+
+        <div className="favorite-picker-footer">
+          <button
+            type="button"
+            className="btn btn-ghost btn-sm"
+            disabled={selectedIds.length === 0 || saving}
+            onClick={() => {
+              setSelectedIds([]);
+              setError(null);
+            }}
+          >
+            Clear
+          </button>
+          <div className="favorite-picker-footer-actions">
+            <button type="button" className="btn btn-ghost btn-sm" onClick={onClose}>
+              Cancel
+            </button>
+            <button
+              type="button"
+              className="btn btn-primary btn-sm"
+              disabled={saving}
+              onClick={() => void handleSave()}
+            >
+              {saving ? "Saving…" : "Save"}
+            </button>
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}
+
 export default function ProfilePage({
   entries,
   settings,
@@ -354,6 +582,7 @@ export default function ProfilePage({
   const activityScrollRef = useRef(0);
   const [heatmapMediaFilter, setHeatmapMediaFilter] = useState<MediaTypeFilter>("all");
   const [selectedEntry, setSelectedEntry] = useState<MediaEntry | null>(null);
+  const [editingFavorites, setEditingFavorites] = useState(false);
 
   useEffect(() => {
     const params = new URLSearchParams(window.location.search);
@@ -455,19 +684,31 @@ export default function ProfilePage({
     [hhEntries, heatmapMediaFilter]
   );
 
+  const savedFavoritesForMode = settings.profileFavorites?.[activeShowcase];
   const showcaseItems = useMemo(() => {
-    const favs = entries.filter((entry) => entry.isFavorite === true);
-    if (activeShowcase === "all") {
-      return sortFavorites(favs).slice(0, 5);
+    if (savedFavoritesForMode !== undefined) {
+      const seenTypes = new Set<MediaType>();
+      const items: { entry: MediaEntry; score: number | null }[] = [];
+      for (const id of savedFavoritesForMode) {
+        const entry = entries.find((candidate) => candidate._id === id);
+        if (!entry) continue;
+        if (activeShowcase === "each") {
+          if (seenTypes.has(entry.type)) continue;
+          seenTypes.add(entry.type);
+        } else if (activeShowcase !== "all" && entry.type !== activeShowcase) {
+          continue;
+        }
+        items.push({ entry, score: getNormalizedScore(entry) });
+      }
+      return items.slice(0, 5);
     }
-    if (activeShowcase === "each") {
-      return MEDIA_TYPE_ORDER.flatMap((type) => {
-        const best = sortFavorites(favs.filter((entry) => entry.type === type))[0];
-        return best ? [best] : [];
-      });
-    }
-    return sortFavorites(favs.filter((entry) => entry.type === activeShowcase)).slice(0, 5);
-  }, [entries, activeShowcase]);
+    return getLegacyShowcaseItems(entries, activeShowcase);
+  }, [entries, activeShowcase, savedFavoritesForMode]);
+
+  const favoritePickerInitialIds = useMemo<Id<"mediaEntries">[]>(() => {
+    if (savedFavoritesForMode !== undefined) return savedFavoritesForMode;
+    return getLegacyShowcaseItems(entries, activeShowcase).map(({ entry }) => entry._id);
+  }, [entries, activeShowcase, savedFavoritesForMode]);
 
   const showcaseOption =
     PROFILE_SHOWCASE_OPTIONS.find((opt) => opt.value === activeShowcase) ??
@@ -1051,29 +1292,32 @@ export default function ProfilePage({
               {showcaseOption.heading}
             </h2>
             {!readOnly && (
-              <select
-                className="select lb-sort-select"
-                aria-label="Showcase mode"
-                value={activeShowcase}
-                disabled={savingShowcase}
-                onChange={(e) => void handleQuickShowcaseChange(e.target.value as ProfileShowcaseMode)}
-              >
-                {PROFILE_SHOWCASE_OPTIONS.map((opt) => (
-                  <option key={opt.value} value={opt.value}>
-                    {opt.label}
-                  </option>
-                ))}
-              </select>
+              <div className="profile-showcase-controls">
+                <button
+                  type="button"
+                  className="btn btn-ghost btn-sm"
+                  onClick={() => setEditingFavorites(true)}
+                >
+                  Edit favourites
+                </button>
+                <select
+                  className="select lb-sort-select"
+                  aria-label="Showcase mode"
+                  value={activeShowcase}
+                  disabled={savingShowcase}
+                  onChange={(e) => void handleQuickShowcaseChange(e.target.value as ProfileShowcaseMode)}
+                >
+                  {PROFILE_SHOWCASE_OPTIONS.map((opt) => (
+                    <option key={opt.value} value={opt.value}>
+                      {opt.label}
+                    </option>
+                  ))}
+                </select>
+              </div>
             )}
           </div>
           {showcaseItems.length === 0 ? (
-            <p className="margin-note">
-              {activeShowcase === "all"
-                ? "No favourites yet. Mark entries as favourite in your journal to feature up to 5 here."
-                : activeShowcase === "each"
-                ? "No favourites yet. Mark entries as favourite in your journal to feature your #1 pick for each media type."
-                : `No favourite ${friendlyType(activeShowcase)} yet. Mark ${friendlyType(activeShowcase)} as favourite in your journal to feature up to 5 here.`}
-            </p>
+            <p className="margin-note">No favourites picked yet.</p>
           ) : (
             <div className="top-movies-row">
               {showcaseItems.map(({ entry }, index) => (
@@ -1223,6 +1467,16 @@ export default function ProfilePage({
       )}
 
       {footerContent}
+
+      {editingFavorites && (
+        <FavoritePickerModal
+          mode={activeShowcase}
+          entries={entries}
+          initialIds={favoritePickerInitialIds}
+          onClose={() => setEditingFavorites(false)}
+          onToast={onToast}
+        />
+      )}
 
       {selectedEntry && (
         <ProfileEntryModal

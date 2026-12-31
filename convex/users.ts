@@ -39,6 +39,16 @@ export const profileShowcaseValidator = v.union(
   v.literal("boardgame")
 );
 
+export const profileFavoritesValidator = v.object({
+  all: v.optional(v.array(v.id("mediaEntries"))),
+  each: v.optional(v.array(v.id("mediaEntries"))),
+  movie: v.optional(v.array(v.id("mediaEntries"))),
+  book: v.optional(v.array(v.id("mediaEntries"))),
+  tvshow: v.optional(v.array(v.id("mediaEntries"))),
+  videogame: v.optional(v.array(v.id("mediaEntries"))),
+  boardgame: v.optional(v.array(v.id("mediaEntries"))),
+});
+
 export const profilePrivacyValidator = v.union(
   v.literal("private"),
   v.literal("friends"),
@@ -190,6 +200,7 @@ export const getUserSettings = query({
       bio: existing?.bio,
       avatarUrl,
       profileShowcase: existing?.profileShowcase ?? ("all" as const),
+      profileFavorites: existing?.profileFavorites,
       profileVisibility: normalizeProfileVisibility(existing?.profileVisibility),
       statsVisibility: normalizeStatsVisibility(existing?.statsVisibility),
       yearlyGoals: existing?.yearlyGoals ?? [],
@@ -251,6 +262,59 @@ export const updateYearlyGoals = mutation({
         yearlyGoals: cleaned.length > 0 ? cleaned : undefined,
       });
     }
+  },
+});
+
+/** Saves the user's custom picks for one profile showcase mode (max 5; one per media for "each"). */
+export const updateProfileFavorites = mutation({
+  args: {
+    mode: profileShowcaseValidator,
+    entryIds: v.array(v.id("mediaEntries")),
+  },
+  handler: async (ctx, args) => {
+    const userId = await getAuthUserId(ctx);
+    if (!userId) throw new Error("Not authenticated");
+
+    const seen = new Set<Id<"mediaEntries">>();
+    const seenTypes = new Set<string>();
+    const cleaned: Id<"mediaEntries">[] = [];
+    for (const entryId of args.entryIds) {
+      if (seen.has(entryId)) continue;
+      if (cleaned.length >= 5) throw new ConvexError("Pick up to 5 favourites.");
+      const entry = await ctx.db.get("mediaEntries", entryId);
+      if (!entry || entry.userId !== userId) {
+        throw new ConvexError("Pick favourites from your own journal.");
+      }
+      if (args.mode === "each") {
+        if (seenTypes.has(entry.type)) {
+          throw new ConvexError("Pick one favourite per media type.");
+        }
+        seenTypes.add(entry.type);
+      } else if (args.mode !== "all" && entry.type !== args.mode) {
+        throw new ConvexError("Favourite does not match this media type.");
+      }
+      seen.add(entryId);
+      cleaned.push(entryId);
+    }
+
+    const existing = await ctx.db
+      .query("userSettings")
+      .withIndex("by_user", (q) => q.eq("userId", userId))
+      .first();
+    const profileFavorites = {
+      ...(existing?.profileFavorites ?? {}),
+      [args.mode]: cleaned,
+    };
+    if (existing) {
+      await ctx.db.patch("userSettings", existing._id, { profileFavorites });
+    } else {
+      await ctx.db.insert("userSettings", {
+        userId,
+        ratingSystem: "head_heart",
+        profileFavorites,
+      });
+    }
+    return cleaned;
   },
 });
 
@@ -1351,6 +1415,8 @@ export type ProfileShowcaseValue =
   | "videogame"
   | "boardgame";
 
+export type ProfileFavoritesValue = Partial<Record<ProfileShowcaseValue, Id<"mediaEntries">[]>>;
+
 export interface ProfileVisibilityValue {
   showTopMovies: boolean;
   showJournalStats: boolean;
@@ -1385,6 +1451,7 @@ export interface RawProfileSettings<UserId extends string = string> {
   shareNotes?: boolean;
   shareWishlist?: boolean;
   profileShowcase?: ProfileShowcaseValue;
+  profileFavorites?: ProfileFavoritesValue;
   profileVisibility?: RawProfileVisibility;
   yearlyGoals?: RawProfileYearlyGoal[];
 }
@@ -1498,6 +1565,7 @@ export function projectProfileByUsername<
     bio?: string;
     avatarUrl?: string;
     profileShowcase: ProfileShowcaseValue;
+    profileFavorites?: ProfileFavoritesValue;
     profileVisibility: ProfileVisibilityValue;
     yearlyGoals?: RawProfileYearlyGoal[];
     profilePrivacy?: ProfilePrivacyValue;
@@ -1512,6 +1580,9 @@ export function projectProfileByUsername<
     bio: opts.settings.bio,
     avatarUrl: opts.avatarUrl,
     profileShowcase: opts.settings.profileShowcase ?? "all",
+    ...(includeFavorite && canViewFull && opts.settings.profileFavorites
+      ? { profileFavorites: opts.settings.profileFavorites }
+      : {}),
     profileVisibility: canViewFull ? visibility : HIDDEN_VISIBILITY,
     ...(canViewFull && (isSelf || visibility.showGoals) && opts.settings.yearlyGoals?.length
       ? { yearlyGoals: opts.settings.yearlyGoals }
