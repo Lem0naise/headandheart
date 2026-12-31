@@ -48,21 +48,27 @@ import {
 import {
   COLOR_THEMES,
   PROFILE_PRIVACY_OPTIONS,
-  findExistingMediaMatch,
+  buildRatingPayload,
   filterAndSortJournalItems,
+  findExistingMediaMatch,
   findLegacyMediaMatch,
   completeHeadHeartRerateEntry,
   createHeadHeartRerateState,
   getAvailableRatingCategories,
   getHeadHeartConversionQueue,
+  getInitialRatingDraft,
   getNormalizedScore,
   getOriginalRatingLabel,
+  getRoomPreviewItems,
+  getRoomZoneItems,
   getWishlistPickCandidates,
   isHeadHeartEntry,
   mergeTags,
   normalizeTag,
   pickWishlistItem,
   reexperienceVerb,
+  ROOM_ZONE_IDS,
+  sortUnifiedItems,
   resolveMovedNotes,
   reviewSkippedHeadHeartEntries,
   skipHeadHeartRerateEntry,
@@ -70,6 +76,7 @@ import {
   type FriendRelation,
   type MediaEntry,
   type MediaType,
+  type RatingDraftState,
   type RatingTypeFilter,
   type RoutePath,
   type CurrentlyItem,
@@ -77,6 +84,8 @@ import {
   type AppMode,
   type StatusFilter,
   type RatingSystem,
+  type RoomScreenFilter,
+  type RoomZoneId,
   type UnifiedMedia,
   type UserSettings,
   type WorkspaceData,
@@ -113,8 +122,10 @@ import {
   serializeHomeState,
   type AppRoute,
   type AppView as View,
+  type HomeLayout,
   type HomeUiState,
   type InspectingKey,
+  type RoomZoneSort,
 } from "./urlState";
 
 const LandingPage = lazy(() => import("./LandingPage"));
@@ -473,6 +484,21 @@ const Icons = {
       <path d="M19 16l.9 2.1L22 19l-2.1.9L19 22l-.9-2.1L16 19l2.1-.9L19 16z" />
     </svg>
   ),
+  shelf: (
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <path d="M3 20h18" />
+      <path d="M5 4v14" />
+      <rect x="7.2" y="7" width="4.1" height="9" rx="0.6" />
+      <rect x="12.4" y="5" width="4.4" height="11" rx="0.6" />
+      <path d="M19 5v11" />
+    </svg>
+  ),
+  journal: (
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <rect x="5" y="3" width="14" height="18" rx="2" />
+      <path d="M9 8h6M9 12h6M9 16h4" />
+    </svg>
+  ),
   repeat: (
     <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
       <polyline points="17 1 21 5 17 9" />
@@ -492,6 +518,7 @@ const MEDIA_TYPES: { value: MediaType; label: string; icon: JSX.Element }[] = [
 ];
 
 const MEDIA_TYPE_MAP = new Map(MEDIA_TYPES.map((item) => [item.value, item] as const));
+
 function parseReleaseYearField(raw: string | number | undefined | null): number | undefined {
   if (raw === null || raw === undefined) return undefined;
   if (typeof raw === "number") {
@@ -1516,128 +1543,6 @@ function FriendActivityFeed({
   );
 }
 
-function HomeSidebar({
-  workspace,
-  active,
-  socialEnabled,
-  onOpenProfile,
-  onOpenFriends,
-  onOpenUsernameProfile,
-  seenActivityIds,
-  onActivitySeen,
-}: {
-  workspace: WorkspaceData | null;
-  active: boolean;
-  socialEnabled: boolean;
-  onOpenProfile: () => void;
-  onOpenFriends: () => void;
-  onOpenUsernameProfile: (username: string) => void;
-  seenActivityIds: readonly string[] | null;
-  onActivitySeen: (activityIds: string[]) => void;
-}) {
-  const socialActive = active && socialEnabled;
-  const friendsData = useQuery(api.users.getFriendsData, socialActive ? {} : "skip");
-  const activity = useQuery(api.users.getFriendActivity, socialActive ? {} : "skip");
-  const settings = workspace?.settings;
-  const displayName = settings?.displayName?.trim() || "Journaler";
-  const username = settings?.username;
-  const profileReady = Boolean(workspace);
-  const friends = friendsData?.friends ?? [];
-  const requestCount = friendsData?.incomingRequests.length ?? 0;
-  const finishedCount = workspace?.library.length ?? 0;
-  const openFriend = (friend: { username?: string }) => {
-    if (friend.username) onOpenUsernameProfile(friend.username);
-    else onOpenFriends();
-  };
-
-  return (
-    <aside className="home-sidebar" aria-label="Profile and friends">
-      <section className="page-sheet home-sidebar-profile">
-        {profileReady ? (
-          <>
-            <div className="home-sidebar-profile-head">
-              <SidebarAvatar name={displayName} avatarUrl={settings?.avatarUrl} />
-              <div className="min-w-0">
-                <h2 className="home-sidebar-name truncate">{displayName}</h2>
-                {username && <p className="home-sidebar-handle truncate">@{username}</p>}
-              </div>
-            </div>
-            {settings?.bio && <p className="home-sidebar-bio">{settings.bio}</p>}
-            <div className="home-sidebar-stats">
-              <span>
-                <strong>{finishedCount}</strong> finished
-              </span>
-              <span>
-                <strong>{friendsData === undefined ? "…" : friends.length}</strong>{" "}
-                {friends.length === 1 ? "friend" : "friends"}
-              </span>
-            </div>
-            <button type="button" className="btn btn-ghost btn-sm home-sidebar-profile-btn" onClick={onOpenProfile}>
-              View profile →
-            </button>
-          </>
-        ) : (
-          <p className="home-sidebar-empty" role="status">Loading profile…</p>
-        )}
-      </section>
-
-      <section className="page-sheet home-sidebar-section">
-        <div className="home-sidebar-heading">
-          <h2>Friend activity</h2>
-        </div>
-        <FriendActivityFeed
-          activity={activity}
-          seenIds={seenActivityIds}
-          onSeen={onActivitySeen}
-          onOpenFriend={openFriend}
-          workspace={workspace}
-        />
-      </section>
-
-      <section className="page-sheet home-sidebar-section">
-        <div className="home-sidebar-heading">
-          <h2>Friends</h2>
-          <button type="button" className="home-sidebar-link" onClick={onOpenFriends}>
-            {requestCount > 0 ? `${requestCount} request${requestCount === 1 ? "" : "s"} · ` : ""}See all
-          </button>
-        </div>
-        {friendsData === undefined ? (
-          <p className="home-sidebar-empty" role="status">Loading friends…</p>
-        ) : friends.length === 0 ? (
-          <p className="home-sidebar-empty">
-            No friends yet.{" "}
-            <button type="button" className="home-sidebar-link" onClick={onOpenFriends}>
-              Find friends
-            </button>
-          </p>
-        ) : (
-          <div className="home-sidebar-friends">
-            {friends.slice(0, 5).map((friend) => (
-              <button
-                key={friend.userId}
-                type="button"
-                className="home-sidebar-friend"
-                onClick={() => openFriend(friend)}
-              >
-                <SidebarAvatar name={friend.displayName} avatarUrl={friend.avatarUrl} />
-                <span className="min-w-0 flex-1 text-left">
-                  <strong className="home-sidebar-friend-name">{friend.displayName}</strong>
-                  {friend.username && <span className="home-sidebar-handle">@{friend.username}</span>}
-                </span>
-              </button>
-            ))}
-            {friends.length > 5 && (
-              <button type="button" className="home-sidebar-link home-sidebar-more" onClick={onOpenFriends}>
-                +{friends.length - 5} more friend{friends.length - 5 === 1 ? "" : "s"}
-              </button>
-            )}
-          </div>
-        )}
-      </section>
-    </aside>
-  );
-}
-
 function SharedListPage({ listId, friendshipId, workspace, onToast }: {
   listId?: string;
   friendshipId?: string;
@@ -2145,6 +2050,10 @@ export default function App() {
 
   const {
     view,
+    layout,
+    zone,
+    zoneSort,
+    zoneScreen,
     statusFilter,
     typeFilter,
     tagFilter,
@@ -2180,11 +2089,22 @@ export default function App() {
   }, [isAuthenticated, socialImmediate, socialEnabled]);
 
   const writeHomeUrl = useCallback(
-    (state: HomeUiState, mode: "push" | "replace" = "push", hash?: string) => {
+    (
+      state: HomeUiState,
+      mode: "push" | "replace" = "push",
+      hash?: string,
+      historyState?: Record<string, unknown>
+    ) => {
       const url = serializeHomeState(state, hash);
       const current = `${window.location.pathname}${window.location.search}${window.location.hash}`;
-      if (url !== current) {
-        window.history[mode === "push" ? "pushState" : "replaceState"]({}, "", url);
+      if (mode === "replace") {
+        window.history.replaceState(
+          historyState ?? window.history.state ?? {},
+          "",
+          url
+        );
+      } else if (url !== current || historyState) {
+        window.history.pushState(historyState ?? {}, "", url);
       }
     },
     []
@@ -2193,7 +2113,8 @@ export default function App() {
   const updateHome = useCallback(
     (
       patch: Partial<HomeUiState> | ((prev: HomeUiState) => Partial<HomeUiState>),
-      mode: "push" | "replace" = "push"
+      mode: "push" | "replace" = "push",
+      historyState?: Record<string, unknown>
     ) => {
       const prev = homeRef.current;
       const partial = typeof patch === "function" ? patch(prev) : patch;
@@ -2205,7 +2126,7 @@ export default function App() {
         routeRef.current = nextRoute;
         setRoute(nextRoute);
       }
-      writeHomeUrl(next, mode);
+      writeHomeUrl(next, mode, undefined, historyState);
     },
     [writeHomeUrl]
   );
@@ -2390,7 +2311,11 @@ export default function App() {
       route.kind === "manualreview" ||
       (route.kind === "home" &&
       Boolean(
-        statusFilter !== "all" ||
+        layout !== "shelf" ||
+          zone !== null ||
+          zoneSort !== "recent" ||
+          zoneScreen !== "all" ||
+          statusFilter !== "all" ||
           typeFilter !== "all" ||
           tagFilter ||
           searchQuery ||
@@ -2411,7 +2336,7 @@ export default function App() {
     } else if (robots) {
       robots.remove();
     }
-  }, [route, statusFilter, typeFilter, tagFilter, searchQuery, sortOption, ratingTypeFilter, inspectingKey, view, wrappedYear, wrappedSlide]);
+  }, [route, layout, zone, zoneSort, zoneScreen, statusFilter, typeFilter, tagFilter, searchQuery, sortOption, ratingTypeFilter, inspectingKey, view, wrappedYear, wrappedSlide]);
 
   const [cachedWorkspace, setCachedWorkspaceState] = useState<WorkspaceData | null>(() =>
     getCachedWorkspace()
@@ -2560,7 +2485,6 @@ export default function App() {
     Boolean(myUsername) &&
     route.username.trim().toLowerCase() === myUsername!.trim().toLowerCase();
 
-  const isDesktopSidebar = useMediaQuery("(min-width: 1024px)");
   const showingFriends = route.kind === "home" && view === "friends";
   const showProfileNav = hasWorkspaceShell && (
     isViewingOwnUsernameRoute || (route.kind === "home" && view === "profile") || showingFriends
@@ -2603,7 +2527,24 @@ export default function App() {
           return;
         }
       }
-      const next = { ...homeRef.current, view: nextView };
+      const next =
+        nextView === "home"
+          ? {
+              ...homeRef.current,
+              view: "home" as const,
+              layout: "shelf" as const,
+              zone: null,
+              zoneSort: "recent" as const,
+              zoneScreen: "all" as const,
+              statusFilter: "all" as const,
+              typeFilter: "all" as const,
+              tagFilter: null,
+              searchQuery: "",
+              sortOption: "dateNewest" as const,
+              ratingTypeFilter: "all" as const,
+              inspectingKey: null,
+            }
+          : { ...homeRef.current, view: nextView };
       homeRef.current = next;
       setHomeState(next);
       if (routeRef.current.kind !== "home") {
@@ -2667,8 +2608,150 @@ export default function App() {
     [updateHome]
   );
   const handleInspectKeyChange = useCallback(
-    (next: InspectingKey | null) =>
-      updateHome({ inspectingKey: next }, next ? "push" : "replace"),
+    (next: InspectingKey | null) => {
+      const currentState =
+        (typeof window !== "undefined"
+          ? (window.history.state as
+              | { hhRoomOrigin?: boolean; hhItemFromHere?: boolean }
+              | null)
+          : null) ?? {};
+      if (next) {
+        updateHome(
+          { inspectingKey: next },
+          "push",
+          {
+            ...(currentState.hhRoomOrigin ? { hhRoomOrigin: true } : {}),
+            hhItemFromHere: true,
+          }
+        );
+        return;
+      }
+      if (currentState.hhItemFromHere) {
+        window.history.back();
+        return;
+      }
+      updateHome({ inspectingKey: null }, "replace");
+    },
+    [updateHome]
+  );
+  const handleLayoutChange = useCallback(
+    (nextLayout: HomeLayout) => {
+      updateHome(
+        (prev) => ({
+          layout: nextLayout,
+          inspectingKey: null,
+          ...(nextLayout === "shelf" && !prev.zone
+            ? {
+                statusFilter: "all" as const,
+                typeFilter: "all" as const,
+                tagFilter: null,
+                ratingTypeFilter: "all" as const,
+                sortOption: "dateNewest" as const,
+                searchQuery: "",
+              }
+            : {}),
+        }),
+        "replace"
+      );
+    },
+    [updateHome]
+  );
+  const handleOpenRoomZone = useCallback(
+    (nextZone: RoomZoneId) => {
+      updateHome(
+        {
+          view: "home",
+          layout: "shelf",
+          zone: nextZone,
+          zoneSort: "recent",
+          zoneScreen: "all",
+          statusFilter: "all",
+          typeFilter: "all",
+          tagFilter: null,
+          searchQuery: "",
+          sortOption: "dateNewest",
+          ratingTypeFilter: "all",
+          inspectingKey: null,
+        },
+        "push",
+        { hhRoomOrigin: true }
+      );
+    },
+    [updateHome]
+  );
+  const handleExitRoomZone = useCallback(() => {
+    const fromRoom =
+      typeof window !== "undefined" &&
+      Boolean((window.history.state as { hhRoomOrigin?: boolean } | null)?.hhRoomOrigin);
+    if (fromRoom) {
+      window.history.back();
+      return;
+    }
+    updateHome(
+      {
+        zone: null,
+        layout: "shelf",
+        zoneSort: "recent",
+        zoneScreen: "all",
+        statusFilter: "all",
+        typeFilter: "all",
+        tagFilter: null,
+        searchQuery: "",
+        inspectingKey: null,
+      },
+      "replace",
+      {}
+    );
+  }, [updateHome]);
+  const handleZoneSortChange = useCallback(
+    (nextSort: RoomZoneSort) => updateHome({ zoneSort: nextSort }, "replace"),
+    [updateHome]
+  );
+  const handleZoneScreenChange = useCallback(
+    (nextScreen: RoomScreenFilter) => updateHome({ zoneScreen: nextScreen }, "replace"),
+    [updateHome]
+  );
+  const handleOpenTagJournal = useCallback(
+    (tag: string) => {
+      updateHome(
+        {
+          view: "home",
+          layout: "journal",
+          zone: null,
+          tagFilter: tag,
+          searchQuery: "",
+          statusFilter: "all",
+          typeFilter: "all",
+          ratingTypeFilter: "all",
+          inspectingKey: null,
+        },
+        "push"
+      );
+    },
+    [updateHome]
+  );
+  const handleOpenCollection = useCallback(
+    (status: "wishlist" | "dnf") => {
+      setProfileBackView(null);
+      updateHome(
+        {
+          view: "home",
+          layout: "journal",
+          zone: null,
+          zoneSort: "recent",
+          zoneScreen: "all",
+          statusFilter: status,
+          typeFilter: "all",
+          tagFilter: null,
+          searchQuery: "",
+          sortOption: "dateNewest",
+          ratingTypeFilter: "all",
+          inspectingKey: null,
+        },
+        "push"
+      );
+      window.scrollTo({ top: 0, behavior: "instant" });
+    },
     [updateHome]
   );
 
@@ -2688,6 +2771,9 @@ export default function App() {
         readOnly={isReadOnly}
         friendNotification={friendNotification}
         onAddClick={handleOpenAdd}
+        wishlistCount={workspace?.wishlist.length ?? 0}
+        dnfCount={workspace?.dnf?.length ?? 0}
+        onOpenCollection={handleOpenCollection}
         onOpenImport={() => {
           setImportSourceHint(null);
           setShowImport(true);
@@ -2809,7 +2895,7 @@ export default function App() {
               profileBackView === "friends" && hasWorkspaceShell
                 ? "← Back to Friends"
                 : hasWorkspaceShell
-                ? "← Back to Journal"
+                ? "← Back to Room"
                 : "← Back to Home"
             }
             onBack={() => {
@@ -2835,10 +2921,20 @@ export default function App() {
           <>
             {hasWorkspaceShell && (
               view === "home" ? (
-                <div className="home-layout">
+                <div className={`home-layout ${zone ? "is-zone" : layout === "shelf" ? "is-room" : "is-journal-view"}`}>
                   <div className="home-main">
                     <Content
                       workspace={workspace}
+                      layout={layout}
+                      onLayoutChange={handleLayoutChange}
+                      zone={zone}
+                      zoneSort={zoneSort}
+                      zoneScreen={zoneScreen}
+                      onZoneSortChange={handleZoneSortChange}
+                      onZoneScreenChange={handleZoneScreenChange}
+                      onOpenZone={handleOpenRoomZone}
+                      onExitZone={handleExitRoomZone}
+                      onOpenTagJournal={handleOpenTagJournal}
                       statusFilter={statusFilter}
                       onStatusFilterChange={handleStatusFilterChange}
                       typeFilter={typeFilter}
@@ -2866,16 +2962,6 @@ export default function App() {
                       }}
                     />
                   </div>
-                  <HomeSidebar
-                    workspace={workspace}
-                    active={isDesktopSidebar}
-                    socialEnabled={socialActive}
-                    onOpenProfile={() => openHomeView("profile")}
-                    onOpenFriends={() => openHomeView("friends")}
-                    onOpenUsernameProfile={openFriendProfile}
-                    seenActivityIds={seenActivityIds}
-                    onActivitySeen={handleFriendActivitySeen}
-                  />
                 </div>
               ) : view === "settings" ? (
                 isReadOnly || !workspace ? (
@@ -3040,7 +3126,7 @@ export default function App() {
             onClick={() => openHomeView("home")}
           >
             {Icons.home}
-            <span>Journal</span>
+            <span>Room</span>
           </button>
           <button
             className={route.kind === "home" && view === "stats" ? "active" : ""}
@@ -3144,6 +3230,9 @@ function Header({
   readOnly,
   friendNotification,
   onAddClick,
+  wishlistCount,
+  dnfCount,
+  onOpenCollection,
   onOpenImport,
   onOpenExport,
   onSignOut,
@@ -3161,6 +3250,9 @@ function Header({
   readOnly: boolean;
   friendNotification: FriendNotificationState;
   onAddClick: () => void;
+  wishlistCount: number;
+  dnfCount: number;
+  onOpenCollection: (status: "wishlist" | "dnf") => void;
   onOpenImport: () => void;
   onOpenExport: () => void;
   onSignOut: () => void;
@@ -3225,7 +3317,7 @@ function Header({
         {isEffectivelyAuthenticated && (
           <nav className="header-primary-nav" aria-label="Primary navigation">
             {([
-              ["home", "Journal"],
+              ["home", "Room"],
               ["stats", "Stats"],
               ["lists", "Lists"],
               ["friends", "Friends"],
@@ -3342,28 +3434,57 @@ function Header({
             <div className="dropdown" ref={dropdownRef}>
               <button
                 type="button"
-                className="menu-btn"
-                aria-label={friendNotification.showDot ? `Menu (${friendNotification.label})` : "Menu"}
+                className="menu-btn collections-btn"
+                aria-label={friendNotification.showDot ? `Collections (${friendNotification.label})` : "Collections"}
                 aria-expanded={menuOpen}
+                aria-haspopup="menu"
                 onClick={() => setMenuOpen((o) => !o)}
               >
-                {menuOpen ? Icons.close : Icons.menu}
+                <span>Collections</span>
+                <span className="collections-caret" aria-hidden="true">{menuOpen ? "▴" : "▾"}</span>
                 {friendNotification.showDot && !menuOpen && (
                   <span className="notif-dot notif-dot-corner menu-btn-notif-dot" aria-hidden="true" />
                 )}
               </button>
 
               {menuOpen && (
-                <div className="dropdown-menu" role="menu">
+                <div className="dropdown-menu collections-menu" role="menu">
+                  <button
+                    type="button"
+                    className="dropdown-item collections-first"
+                    role="menuitem"
+                    onClick={() => { onOpenCollection("wishlist"); setMenuOpen(false); }}
+                  >
+                    <span className="dropdown-glyph collections-icon collections-icon-wishlist" aria-hidden="true">
+                      {Icons.heart}
+                    </span>
+                    <span>Wishlist</span>
+                    <span className="dropdown-item-count">{wishlistCount}</span>
+                  </button>
+                  <button
+                    type="button"
+                    className="dropdown-item collections-first"
+                    role="menuitem"
+                    onClick={() => { onOpenCollection("dnf"); setMenuOpen(false); }}
+                  >
+                    <span className="dropdown-glyph collections-icon collections-icon-dnf" aria-hidden="true">
+                      {Icons.thumbDown}
+                    </span>
+                    <span>Did not finish</span>
+                    <span className="dropdown-item-count">{dnfCount}</span>
+                  </button>
+                  <div className="dropdown-divider" />
                   <button
                     type="button"
                     className="dropdown-item dropdown-item-desktop-only"
+                    role="menuitem"
                     onClick={() => { onViewChange("home"); setMenuOpen(false); }}
                   >
                     {Icons.home}
-                    <span>Journal</span>
+                    <span>Room</span>
                   </button>
                   <button
+                    role="menuitem"
                     type="button"
                     className="dropdown-item dropdown-item-desktop-only"
                     onClick={() => { onViewChange("stats"); setMenuOpen(false); }}
@@ -3372,6 +3493,7 @@ function Header({
                     <span>Stats</span>
                   </button>
                   <button
+                    role="menuitem"
                     type="button"
                     className="dropdown-item"
                     onClick={() => { onViewChange("lists"); setMenuOpen(false); }}
@@ -3380,6 +3502,7 @@ function Header({
                     <span>Lists</span>
                   </button>
                   <button
+                    role="menuitem"
                     type="button"
                     className="dropdown-item dropdown-item-desktop-only"
                     onClick={() => { onViewChange("profile"); setMenuOpen(false); }}
@@ -3388,6 +3511,7 @@ function Header({
                     <span>Profile</span>
                   </button>
                   <button
+                    role="menuitem"
                     type="button"
                     className="dropdown-item dropdown-item-desktop-only"
                     onClick={() => { onViewChange("friends"); setMenuOpen(false); }}
@@ -3398,6 +3522,7 @@ function Header({
                   </button>
                   {!readOnly && (
                     <button
+                    role="menuitem"
                       type="button"
                       className="dropdown-item dropdown-item-desktop-only"
                       onClick={() => { onViewChange("settings"); setMenuOpen(false); }}
@@ -3410,6 +3535,7 @@ function Header({
                     <>
                       <div className="dropdown-divider" />
                       <button
+                    role="menuitem"
                         type="button"
                         className="dropdown-item"
                         onClick={() => { onOpenImport(); setMenuOpen(false); }}
@@ -3418,6 +3544,7 @@ function Header({
                         <span>Import</span>
                       </button>
                       <button
+                    role="menuitem"
                         type="button"
                         className="dropdown-item"
                         onClick={() => { onOpenExport(); setMenuOpen(false); }}
@@ -3431,6 +3558,7 @@ function Header({
                   )}
                   <div className="dropdown-divider" />
                   <button
+                    role="menuitem"
                     type="button"
                     className="dropdown-item"
                     onClick={() => { onThemeToggle(); setMenuOpen(false); }}
@@ -3441,6 +3569,7 @@ function Header({
                     <span>{theme === "light" ? "Dark mode" : "Light mode"}</span>
                   </button>
                   <button
+                    role="menuitem"
                     type="button"
                     className="dropdown-item"
                     onClick={() => { onNavigate("/about"); setMenuOpen(false); }}
@@ -3461,6 +3590,7 @@ function Header({
                   </a>
                   <div className="dropdown-divider" />
                   <button
+                    role="menuitem"
                     type="button"
                     className="dropdown-item"
                     onClick={() => {
@@ -3854,8 +3984,172 @@ function isHeadHeartSortOption(
 
 const JOURNAL_PAGE_SIZE = 48;
 
+function safeSvgId(raw: string): string {
+  return raw.replace(/[^a-zA-Z0-9_-]/g, "");
+}
+
+function prefersReducedMotion(): boolean {
+  return (
+    typeof window !== "undefined" &&
+    Boolean(window.matchMedia?.("(prefers-reduced-motion: reduce)").matches)
+  );
+}
+
+function visibleRect(rect: DOMRect): DOMRect {
+  const top = Math.max(0, rect.top);
+  const bottom = Math.min(window.innerHeight, rect.bottom);
+  const left = Math.max(0, rect.left);
+  const right = Math.min(window.innerWidth, rect.right);
+  return new DOMRect(left, top, Math.max(1, right - left), Math.max(1, bottom - top));
+}
+
+function viewportInset(rect: DOMRect): string {
+  const vw = window.innerWidth;
+  const vh = window.innerHeight;
+  const top = Math.max(0, Math.min(vh, rect.top));
+  const bottom = Math.max(0, Math.min(vh, vh - rect.bottom));
+  const left = Math.max(0, Math.min(vw, rect.left));
+  const right = Math.max(0, Math.min(vw, vw - rect.right));
+  return `inset(${top}px ${right}px ${bottom}px ${left}px round 16px)`;
+}
+
+/** Clipped, inert FLIP layer used when moving between the room and a collection. */
+function playRoomFlip({
+  clone,
+  sourceRect,
+  originRect,
+  destRect,
+  duration,
+  fadeEl,
+}: {
+  clone: HTMLElement;
+  sourceRect: DOMRect;
+  originRect: DOMRect;
+  destRect: DOMRect;
+  duration: number;
+  fadeEl?: HTMLElement | null;
+}): () => void {
+  if (typeof window === "undefined" || prefersReducedMotion()) return () => {};
+  let wrapperAnim: Animation | undefined;
+  let innerAnim: Animation | undefined;
+  let fadeAnim: Animation | undefined;
+  let overlay: HTMLDivElement | undefined;
+  let cancelled = false;
+  const cleanup = () => {
+    if (cancelled) return;
+    cancelled = true;
+    try {
+      wrapperAnim?.cancel();
+      innerAnim?.cancel();
+      fadeAnim?.cancel();
+    } catch {
+      /* ignore already-cancelled animations */
+    }
+    if (fadeEl) fadeEl.style.opacity = "";
+    overlay?.remove();
+    window.removeEventListener("resize", onResize);
+  };
+  const onResize = () => cleanup();
+  try {
+    overlay = document.createElement("div");
+    overlay.className = "room-flip-overlay";
+    overlay.setAttribute("aria-hidden", "true");
+    overlay.setAttribute("inert", "");
+    const startClip = viewportInset(originRect);
+    const endClip = viewportInset(destRect);
+    overlay.style.position = "fixed";
+    overlay.style.inset = "0";
+    overlay.style.zIndex = "420";
+    overlay.style.pointerEvents = "none";
+    overlay.style.overflow = "hidden";
+    overlay.style.clipPath = startClip;
+    const inner = clone;
+    inner.classList.add("room-flip-clone");
+    inner.style.position = "fixed";
+    inner.style.left = `${sourceRect.left}px`;
+    inner.style.top = `${sourceRect.top}px`;
+    inner.style.width = `${sourceRect.width}px`;
+    inner.style.height = `${sourceRect.height}px`;
+    inner.style.margin = "0";
+    inner.style.transformOrigin = "0 0";
+    inner.style.pointerEvents = "none";
+    overlay.appendChild(inner);
+    document.body.appendChild(overlay);
+
+    const scale = Math.max(
+      0.18,
+      Math.min(
+        2.4,
+        Math.min(
+          Math.abs(destRect.width) / Math.max(1, originRect.width),
+          Math.abs(destRect.height) / Math.max(1, originRect.height)
+        )
+      )
+    );
+    const ox = originRect.left - sourceRect.left + originRect.width / 2;
+    const oy = originRect.top - sourceRect.top + originRect.height / 2;
+    const tx = destRect.left + destRect.width / 2 - sourceRect.left - scale * ox;
+    const ty = destRect.top + destRect.height / 2 - sourceRect.top - scale * oy;
+    const easing = "cubic-bezier(.22,.8,.24,1)";
+    wrapperAnim = overlay.animate(
+      [{ clipPath: startClip }, { clipPath: endClip }],
+      { duration, easing, fill: "both" }
+    );
+    innerAnim = inner.animate(
+      [
+        { transform: "translate(0px, 0px) scale(1)" },
+        { transform: `translate(${tx}px, ${ty}px) scale(${scale})` },
+      ],
+      { duration, easing, fill: "both" }
+    );
+    if (fadeEl) {
+      fadeEl.style.opacity = "0";
+      fadeAnim = fadeEl.animate(
+        [{ opacity: 0 }, { opacity: 1 }],
+        {
+          duration: Math.max(120, duration * 0.34),
+          delay: duration * 0.66,
+          easing: "ease-out",
+          fill: "both",
+        }
+      );
+    }
+    window.addEventListener("resize", onResize);
+    const done = () => cleanup();
+    Promise.allSettled([wrapperAnim.finished, innerAnim.finished]).then(done, done);
+    return cleanup;
+  } catch {
+    cleanup();
+    return () => {};
+  }
+}
+
+const ZONE_META: Record<RoomZoneId, { title: string; emptyLine: string }> = {
+  books: { title: "Books", emptyLine: "No finished books yet." },
+  screen: { title: "Movies & TV", emptyLine: "No finished movies or shows yet." },
+  games: { title: "Video games", emptyLine: "No finished video games yet." },
+  boardgames: { title: "Board games", emptyLine: "No finished board games yet." },
+  currently: { title: "In progress", emptyLine: "Nothing in progress right now." },
+};
+
+const ZONE_ADD_TYPE: Partial<Record<RoomZoneId, MediaType>> = {
+  books: "book",
+  games: "videogame",
+  boardgames: "boardgame",
+};
+
 function Content({
   workspace,
+  layout,
+  onLayoutChange,
+  zone,
+  zoneSort,
+  zoneScreen,
+  onZoneSortChange,
+  onZoneScreenChange,
+  onOpenZone,
+  onExitZone,
+  onOpenTagJournal,
   statusFilter,
   onStatusFilterChange,
   typeFilter,
@@ -3880,6 +4174,16 @@ function Content({
   onOpenUsernameProfile,
 }: {
   workspace: WorkspaceData | null;
+  layout: HomeLayout;
+  onLayoutChange: (layout: HomeLayout) => void;
+  zone: RoomZoneId | null;
+  zoneSort: RoomZoneSort;
+  zoneScreen: RoomScreenFilter;
+  onZoneSortChange: (sort: RoomZoneSort) => void;
+  onZoneScreenChange: (screen: RoomScreenFilter) => void;
+  onOpenZone: (zone: RoomZoneId) => void;
+  onExitZone: () => void;
+  onOpenTagJournal: (tag: string) => void;
   statusFilter: StatusFilter;
   onStatusFilterChange: (f: StatusFilter) => void;
   typeFilter: MediaType | "all";
@@ -3907,6 +4211,15 @@ function Content({
   const [completingItem, setCompletingItem] = useState<CurrentlyItem | null>(null);
   const [droppingItem, setDroppingItem] = useState<CurrentlyItem | null>(null);
   const [reexperiencingItem, setReexperiencingItem] = useState<MediaEntry | null>(null);
+  const [filtersOpen, setFiltersOpen] = useState(false);
+  const [ratingStamp, setRatingStamp] = useState<{
+    head: number;
+    heart: number;
+    headRating: number;
+    heartRating: number;
+    nonce: number;
+  } | null>(null);
+  const filtersPanelId = useId();
 
   const promoteToCurrently = useMutation(api.currently.promoteToCurrently)
     .withOptimisticUpdate(optimisticPromoteToCurrently);
@@ -3932,27 +4245,6 @@ function Content({
   const handleCardComplete = useCallback((item: CurrentlyItem) => {
     setCompletingItem(item);
   }, []);
-  const handleCardTagClick = useCallback(
-    (tag: string) => {
-      onTagFilterChange(tagFilter === tag ? null : tag);
-      onInspectKeyChange(null);
-    },
-    [onTagFilterChange, onInspectKeyChange, tagFilter]
-  );
-
-  const counts = useMemo(() => {
-    let library = 0;
-    let currently = 0;
-    let wishlist = 0;
-    let dnf = 0;
-    if (workspace) {
-      for (const i of workspace.library) if (typeFilter === "all" || i.type === typeFilter) library++;
-      for (const i of workspace.currently) if (typeFilter === "all" || i.type === typeFilter) currently++;
-      for (const i of workspace.wishlist) if (typeFilter === "all" || i.type === typeFilter) wishlist++;
-      for (const i of workspace.dnf ?? []) if (typeFilter === "all" || i.type === typeFilter) dnf++;
-    }
-    return { all: library + currently + wishlist, library, currently, wishlist, dnf };
-  }, [workspace, typeFilter]);
 
   const allUnified = useMemo<UnifiedMedia[]>(() => {
     if (!workspace) return [];
@@ -3979,6 +4271,20 @@ function Content({
       })),
     ];
   }, [workspace]);
+
+  const counts = useMemo(() => {
+    let library = 0;
+    let currently = 0;
+    let wishlist = 0;
+    let dnf = 0;
+    if (workspace) {
+      for (const i of workspace.library) if (typeFilter === "all" || i.type === typeFilter) library++;
+      for (const i of workspace.currently) if (typeFilter === "all" || i.type === typeFilter) currently++;
+      for (const i of workspace.wishlist) if (typeFilter === "all" || i.type === typeFilter) wishlist++;
+      for (const i of workspace.dnf ?? []) if (typeFilter === "all" || i.type === typeFilter) dnf++;
+    }
+    return { all: library + currently + wishlist, library, currently, wishlist, dnf };
+  }, [workspace, typeFilter]);
 
   const availableTags = useMemo(() => {
     const countsMap = new Map<string, number>();
@@ -4050,17 +4356,99 @@ function Content({
       effectiveSortOption,
     ]
   );
-  const journalFilterKey = `${statusFilter}|${typeFilter}|${tagFilter ?? ""}|${effectiveRatingTypeFilter}|${searchQuery}|${effectiveSortOption}`;
+
+  const isSearching = searchQuery.trim().length > 0;
+  const searchResults = useMemo(
+    () =>
+      isSearching
+        ? filterAndSortJournalItems(allUnified, {
+            statusFilter: "all",
+            typeFilter: "all",
+            tagFilter: null,
+            ratingTypeFilter: "all",
+            searchQuery,
+            sortOption: "dateNewest",
+          })
+        : [],
+    [allUnified, isSearching, searchQuery]
+  );
+
+  const effectiveZoneSort: RoomZoneSort =
+    zone === "currently" && zoneSort === "rating" ? "recent" : zoneSort;
+  const zoneItems = useMemo(() => {
+    if (!zone) return [];
+    const membership = getRoomZoneItems(allUnified, zone, { screen: zoneScreen });
+    if (effectiveZoneSort === "alpha") return sortUnifiedItems(membership, "alphaAZ");
+    if (effectiveZoneSort === "rating") return sortUnifiedItems(membership, "rating");
+    return membership;
+  }, [allUnified, zone, zoneScreen, effectiveZoneSort]);
+
+  const viewLayout: HomeLayout =
+    layout === "shelf" &&
+    !zone &&
+    (statusFilter !== "all" ||
+      typeFilter !== "all" ||
+      tagFilter !== null ||
+      effectiveRatingTypeFilter !== "all" ||
+      effectiveSortOption !== "dateNewest")
+      ? "journal"
+      : layout;
+
+  const activeItems = isSearching
+    ? searchResults
+    : zone
+    ? zoneItems
+    : viewLayout === "journal"
+    ? filteredItems
+    : [];
+  const paginationKey = isSearching
+    ? `search|${searchQuery}|${layout}|${zone ?? ""}`
+    : zone
+    ? `zone|${zone}|${layout}|${effectiveZoneSort}|${zoneScreen}`
+    : `journal|${statusFilter}|${typeFilter}|${tagFilter ?? ""}|${effectiveRatingTypeFilter}|${searchQuery}|${effectiveSortOption}`;
   const [visibleJournalState, setVisibleJournalState] = useState({
-    key: journalFilterKey,
+    key: paginationKey,
     count: JOURNAL_PAGE_SIZE,
   });
   const visibleJournalCount =
-    visibleJournalState.key === journalFilterKey ? visibleJournalState.count : JOURNAL_PAGE_SIZE;
-  const visibleJournalItems =
-    filteredItems.length > visibleJournalCount
-      ? filteredItems.slice(0, visibleJournalCount)
-      : filteredItems;
+    visibleJournalState.key === paginationKey ? visibleJournalState.count : JOURNAL_PAGE_SIZE;
+  const visibleItems =
+    activeItems.length > visibleJournalCount
+      ? activeItems.slice(0, visibleJournalCount)
+      : activeItems;
+  const loadMore = () =>
+    setVisibleJournalState({
+      key: paginationKey,
+      count: visibleJournalCount + JOURNAL_PAGE_SIZE,
+    });
+
+  const handleRatingSaved = useCallback(
+    (result: {
+      ratingSystem: RatingSystem;
+      headRating?: number;
+      heartRating?: number;
+    }) => {
+      if (
+        result.ratingSystem === "head_heart" &&
+        result.headRating != null &&
+        result.heartRating != null
+      ) {
+        setRatingStamp({
+          head: Math.max(0, Math.min(5, Math.floor(result.headRating))),
+          heart: Math.max(0, Math.min(5, Math.floor(result.heartRating))),
+          headRating: result.headRating,
+          heartRating: result.heartRating,
+          nonce: Date.now(),
+        });
+      }
+    },
+    []
+  );
+  useEffect(() => {
+    if (!ratingStamp) return;
+    const timeout = window.setTimeout(() => setRatingStamp(null), 1900);
+    return () => window.clearTimeout(timeout);
+  }, [ratingStamp]);
 
   const wishlistPickCandidates = useMemo(
     () =>
@@ -4074,7 +4462,8 @@ function Content({
     [allUnified, typeFilter, tagFilter, effectiveRatingTypeFilter, searchQuery]
   );
   const lastWishlistPickRef = useRef<string | null>(null);
-  const showWishlistPick = statusFilter === "wishlist" && (workspace?.wishlist.length ?? 0) > 0;
+  const showWishlistPick =
+    statusFilter === "wishlist" && (workspace?.wishlist.length ?? 0) > 0;
   const handlePickForMe = useCallback(() => {
     const picked = pickWishlistItem(wishlistPickCandidates, {
       excludeId: lastWishlistPickRef.current,
@@ -4116,7 +4505,6 @@ function Content({
 
   const filtersRef = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => {
-    // Restore horizontal position without scrolling the journal itself.
     filtersRef.current?.querySelectorAll<HTMLElement>(".status-pill.active").forEach((pill) => {
       const row = pill.parentElement!;
       const bounds = row.getBoundingClientRect();
@@ -4124,147 +4512,312 @@ function Content({
       if (selected.left < bounds.left) row.scrollLeft += selected.left - bounds.left;
       if (selected.right > bounds.right) row.scrollLeft += selected.right - bounds.right;
     });
-  }, [statusFilter, typeFilter]);
+  }, [statusFilter, typeFilter, layout, zone]);
 
-  const defaultAddStatus: AppMode = statusFilter === "all" ? "library" : statusFilter;
+  // FLIP + room return scroll/focus restoration.
+  const zoneViewRef = useRef<HTMLDivElement | null>(null);
+  const pendingEnterFlipRef = useRef<{
+    clone: HTMLElement;
+    sceneRect: DOMRect;
+    originRect: DOMRect;
+    zone: RoomZoneId;
+  } | null>(null);
+  const pendingReturnFlipRef = useRef<{
+    clone: HTMLElement;
+    sourceRect: DOMRect;
+    originRect: DOMRect;
+    zone: RoomZoneId;
+  } | null>(null);
+  const roomScrollRef = useRef(0);
+  const pendingFocusZoneRef = useRef<RoomZoneId | null>(null);
+  const activeFlipCleanupRef = useRef<(() => void) | null>(null);
+  const prevZoneRef = useRef<RoomZoneId | null>(null);
+
+  useEffect(() => () => activeFlipCleanupRef.current?.(), []);
+
+  const handleOpenZoneFromRoom = useCallback(
+    (nextZone: RoomZoneId, sourceEl: HTMLButtonElement) => {
+      const livingRoom = sourceEl.closest(".living-room");
+      const scene = livingRoom?.querySelector<HTMLElement>(".living-room-scene");
+      const originRect = sourceEl.getBoundingClientRect();
+      roomScrollRef.current = window.scrollY;
+      pendingFocusZoneRef.current = nextZone;
+      activeFlipCleanupRef.current?.();
+      pendingEnterFlipRef.current =
+        livingRoom && scene && !prefersReducedMotion()
+          ? {
+              clone: livingRoom.cloneNode(true) as HTMLElement,
+              sceneRect: scene.getBoundingClientRect(),
+              originRect,
+              zone: nextZone,
+            }
+          : null;
+      onOpenZone(nextZone);
+    },
+    [onOpenZone]
+  );
+
+  const handleExitZone = useCallback(() => {
+    const view = zoneViewRef.current;
+    const currentZone = zone;
+    activeFlipCleanupRef.current?.();
+    pendingReturnFlipRef.current =
+      view && currentZone && !prefersReducedMotion()
+        ? {
+            clone: view.cloneNode(true) as HTMLElement,
+            sourceRect: view.getBoundingClientRect(),
+            originRect: view.getBoundingClientRect(),
+            zone: currentZone,
+          }
+        : null;
+    onExitZone();
+  }, [onExitZone, zone]);
+
+  useLayoutEffect(() => {
+    const prevZone = prevZoneRef.current;
+    prevZoneRef.current = zone ?? null;
+    if (zone) {
+      if (prevZone === zone) return;
+      window.scrollTo({ top: 0, behavior: "instant" });
+      const target = zoneViewRef.current;
+      const pending = pendingEnterFlipRef.current;
+      pendingEnterFlipRef.current = null;
+      if (target && pending && pending.zone === zone) {
+        activeFlipCleanupRef.current?.();
+        activeFlipCleanupRef.current = playRoomFlip({
+          clone: pending.clone,
+          sourceRect: pending.sceneRect,
+          originRect: pending.originRect,
+          destRect: visibleRect(target.getBoundingClientRect()),
+          duration: 420,
+          fadeEl: target,
+        });
+      }
+      window.requestAnimationFrame(() => {
+        const heading = target?.querySelector<HTMLElement>("#zone-collection-title");
+        heading?.focus({ preventScroll: true });
+      });
+    } else if (prevZone && layout === "shelf") {
+      const pending = pendingReturnFlipRef.current;
+      pendingReturnFlipRef.current = null;
+      window.scrollTo({ top: roomScrollRef.current, behavior: "instant" });
+      const targetButton = document.querySelector<HTMLElement>(
+        `.room-zone[data-zone="${CSS.escape(prevZone)}"]`
+      );
+      const destRect = targetButton?.getBoundingClientRect();
+      const roomScene = document.querySelector<HTMLElement>(".living-room-scene");
+      if (roomScene && pending && pending.zone === prevZone && destRect) {
+        activeFlipCleanupRef.current?.();
+        activeFlipCleanupRef.current = playRoomFlip({
+          clone: pending.clone,
+          sourceRect: pending.sourceRect,
+          originRect: visibleRect(pending.originRect),
+          destRect,
+          duration: 320,
+          fadeEl: roomScene,
+        });
+      }
+      const focusZone = pendingFocusZoneRef.current ?? prevZone;
+      pendingFocusZoneRef.current = null;
+      window.requestAnimationFrame(() => {
+        const btn = document.querySelector<HTMLElement>(
+          `.room-zone[data-zone="${CSS.escape(focusZone)}"]`
+        );
+        btn?.focus({ preventScroll: true });
+      });
+    }
+  }, [zone, layout]);
+
+  // Escape dismisses search first, then returns from a collection/journal to the room.
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key !== "Escape") return;
+      if (document.querySelector("dialog[open], .modal-overlay")) return;
+      if (document.querySelector(".dropdown-menu, .collections-btn[aria-expanded='true']")) return;
+      if (isSearching) {
+        event.preventDefault();
+        onSearchChange("");
+        return;
+      }
+      if (zone) {
+        event.preventDefault();
+        handleExitZone();
+        return;
+      }
+      if (layout === "journal") {
+        event.preventDefault();
+        onLayoutChange("shelf");
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [isSearching, zone, layout, onSearchChange, handleExitZone, onLayoutChange]);
+
+  const defaultAddStatus: AppMode =
+    zone === "currently" ? "currently" : statusFilter === "all" ? "library" : statusFilter;
+  const zoneLogLabel =
+    zone === "currently"
+      ? "Start something"
+      : zone === "books"
+      ? "Log a book"
+      : zone === "screen"
+      ? "Log a film or show"
+      : zone === "games"
+      ? "Log a game"
+      : zone === "boardgames"
+      ? "Log a board game"
+      : "Log";
+  const addInitialType: MediaType | undefined =
+    zone === "screen"
+      ? zoneScreen === "all"
+        ? undefined
+        : zoneScreen
+      : (zone && ZONE_ADD_TYPE[zone]) || (typeFilter === "all" ? undefined : typeFilter);
   const existingTags = useMemo(() => availableTags.map((t) => t.tag), [availableTags]);
+  const activeSecondaryFilterCount =
+    (typeFilter !== "all" ? 1 : 0) +
+    (tagFilter ? 1 : 0) +
+    (effectiveRatingTypeFilter !== "all" ? 1 : 0) +
+    (effectiveSortOption !== "dateNewest" ? 1 : 0);
+
+  const handleTagNavigate = useCallback(
+    (tag: string) => {
+      if (zone || isSearching) {
+        onOpenTagJournal(tag);
+      } else {
+        onTagFilterChange(tagFilter === tag ? null : tag);
+        onInspectKeyChange(null);
+      }
+    },
+    [zone, isSearching, onOpenTagJournal, onTagFilterChange, tagFilter, onInspectKeyChange]
+  );
+
+  const renderEmptyJournal = (variant: "legacy" | "search") => {
+    const emptyLine =
+      variant === "search"
+        ? `No matches for “${searchQuery.trim()}” in your collections.`
+        : tagFilter
+        ? `No entries tagged #${tagFilter} in this view.`
+        : typeFilter !== "all"
+        ? `No ${MEDIA_TYPE_MAP.get(typeFilter)?.label.toLowerCase()} entries in ${statusLabel(statusFilter)} yet.`
+        : statusFilter === "all"
+        ? "Your journal is empty."
+        : statusFilter === "library"
+        ? "Nothing finished yet."
+        : statusFilter === "currently"
+        ? "Nothing in progress."
+        : statusFilter === "dnf"
+        ? "No dropped titles."
+        : "Your wishlist is empty.";
+    return (
+      <div className="empty-state">
+        <p className="empty-line">{emptyLine}</p>
+        <p className="empty-sub">
+          {variant === "search"
+            ? "Try another title, creator, tag, or note."
+            : tagFilter
+            ? `No entries tagged #${tagFilter} here.`
+            : typeFilter !== "all"
+            ? "Try another media type or clear the filter."
+            : "Jot down something you watched, read, or played."}
+        </p>
+        <div className="flex items-center justify-center gap-2 flex-wrap">
+          {variant === "search" ? (
+            <button
+              type="button"
+              className="btn btn-ghost btn-sm"
+              onClick={() => onSearchChange("")}
+            >
+              Clear search
+            </button>
+          ) : (
+            <>
+              {tagFilter && (
+                <button
+                  type="button"
+                  className="btn btn-ghost btn-sm"
+                  onClick={() => onTagFilterChange(null)}
+                >
+                  Clear #{tagFilter}
+                </button>
+              )}
+              {statusFilter !== "all" && (
+                <button
+                  type="button"
+                  className="btn btn-ghost btn-sm"
+                  onClick={() => onStatusFilterChange("all")}
+                >
+                  All statuses
+                </button>
+              )}
+              {typeFilter !== "all" && (
+                <button
+                  type="button"
+                  className="btn btn-ghost btn-sm"
+                  onClick={() => onTypeFilterChange("all")}
+                >
+                  All media
+                </button>
+              )}
+              {effectiveRatingTypeFilter !== "all" && (
+                <button
+                  type="button"
+                  className="btn btn-ghost btn-sm"
+                  onClick={() => onRatingTypeFilterChange("all")}
+                >
+                  All ratings
+                </button>
+              )}
+              {!readOnly && !searchQuery.trim() && !tagFilter && typeFilter === "all" && statusFilter !== "dnf" && effectiveRatingTypeFilter === "all" && (
+                <button type="button" className="btn btn-primary btn-sm" onClick={onOpenAddModal}>
+                  {Icons.plus} Log something
+                </button>
+              )}
+            </>
+          )}
+        </div>
+      </div>
+    );
+  };
+
+  const renderCards = (items: UnifiedMedia[], journal: boolean, showStatusBadge: boolean) =>
+    items.map((item) => (
+      <MediaCard
+        key={`${item.status}-${item._id}`}
+        item={item}
+        showStatusBadge={showStatusBadge}
+        activeRatingSort={
+          journal && isHeadHeartSortOption(effectiveSortOption)
+            ? effectiveSortOption
+            : undefined
+        }
+        onInspect={handleCardInspect}
+        onComplete={item.status === "currently" ? handleCardComplete : undefined}
+        onTagClick={handleTagNavigate}
+        onStart={handleCardStart}
+        onResumeDnf={handleCardResumeDnf}
+        onToast={onToast}
+        readOnly={readOnly}
+      />
+    ));
+
+  const contentModeClass = isSearching
+    ? "is-search-view"
+    : zone
+    ? "is-zone-view"
+    : viewLayout === "shelf"
+    ? "is-room-view"
+    : "is-legacy-journal";
 
   return (
-    <div className="collection-content flex flex-col gap-3">
-      {/* Status filter pills + controls */}
-      <div className="journal-controls" ref={filtersRef}>
-        <div className="status-pills" role="group" aria-label="Filter by status" onKeyDown={handleTabListKeyDown}>
-          {(["all", "library", "currently", "wishlist", "dnf"] as StatusFilter[]).map((s) => (
-            <button
-              key={s}
-              type="button"
-              aria-pressed={statusFilter === s}
-              className={`status-pill status-pill-${s} ${statusFilter === s ? "active" : ""}`}
-              onFocus={(e) => e.currentTarget.scrollIntoView({ inline: "nearest", block: "nearest" })}
-              onClick={() => onStatusFilterChange(s)}
-            >
-              <span>{statusLabel(s)}</span>
-              <span className="pill-count">{counts[s]}</span>
-            </button>
-          ))}
-        </div>
-
-        <div className="status-pills media-pills" role="group" aria-label="Filter by media type" onKeyDown={handleTabListKeyDown}>
-          {[{ value: "all" as const, label: "All media" }, ...MEDIA_TYPES].map(({ value, label }) => (
-            <button
-              key={value}
-              type="button"
-              aria-pressed={typeFilter === value}
-              className={`status-pill type-${value} ${typeFilter === value ? "active" : ""}`}
-              onFocus={(e) => e.currentTarget.scrollIntoView({ inline: "nearest", block: "nearest" })}
-              onClick={() => onTypeFilterChange(value)}
-            >
-              {label}
-            </button>
-          ))}
-        </div>
-
-        <div className="control-selects">
-          {availableTags.length > 0 && (
-            <select
-              className="select select-compact"
-              aria-label="Filter by tag"
-              value={tagFilter ?? ""}
-              onChange={(e) => onTagFilterChange(e.target.value || null)}
-            >
-              <option value="">All tags</option>
-              {availableTags.map((t) => (
-                <option key={t.tag} value={t.tag}>
-                  #{t.tag} ({t.count})
-                </option>
-              ))}
-            </select>
-          )}
-
-          {showRatingTypeFilter && (
-            <select
-              className="select select-compact"
-              aria-label="Filter by rating type"
-              value={effectiveRatingTypeFilter}
-              onChange={(e) => onRatingTypeFilterChange(e.target.value as RatingTypeFilter)}
-            >
-              <option value="all">All ratings</option>
-              {availableRatingCategories.includes("head_heart") && (
-                <option value="head_heart">Head &amp; Heart</option>
-              )}
-              {availableRatingCategories.includes("stars_5") && (
-                <option value="stars_5">5-Star</option>
-              )}
-              {availableRatingCategories.includes("thumbs") && (
-                <option value="thumbs">Thumbs</option>
-              )}
-              {availableRatingCategories.includes("unrated") && (
-                <option value="unrated">Unrated</option>
-              )}
-            </select>
-          )}
-
-          <select
-            className="select select-compact"
-            aria-label="Sort entries"
-            value={effectiveSortOption}
-            onChange={(e) => onSortOptionChange(e.target.value as SortOption)}
-          >
-            <option value="dateNewest">Newest</option>
-            <option value="dateOldest">Oldest</option>
-            {showRatingSort && <option value="rating">Highest rated</option>}
-            {showRatingSort && <option value="ratingAscending">Lowest rated</option>}
-            {showRatingSort && canUseHeadHeartSorts && (
-              <option value="ratingHead">Highest Head</option>
-            )}
-            {showRatingSort && canUseHeadHeartSorts && (
-              <option value="ratingHeart">Highest Heart</option>
-            )}
-            {showRatingSort && canUseHeadHeartSorts && (
-              <option value="ratingDiff">Biggest difference</option>
-            )}
-            <option value="alphaAZ">A–Z</option>
-            <option value="alphaZA">Z–A</option>
-          </select>
-        </div>
-
-        {showWishlistPick && (
-          <button
-            type="button"
-            className="btn btn-primary btn-sm wishlist-pick-btn"
-            onClick={handlePickForMe}
-            disabled={wishlistPickCandidates.length === 0}
-            title={
-              wishlistPickCandidates.length === 0
-                ? "No wishlist items match these filters"
-                : `Pick from ${wishlistPickCandidates.length} filtered wishlist ${wishlistPickCandidates.length === 1 ? "item" : "items"}`
-            }
-          >
-            {Icons.dice}
-            <span>Pick for me</span>
-          </button>
-        )}
-
-        {tagFilter && (
-          <div className="w-full flex items-center gap-2 text-xs">
-            <span className="opacity-65">Filtered by tag:</span>
-            <button
-              type="button"
-              className="tag-chip is-active"
-              onClick={() => onTagFilterChange(null)}
-            >
-              <span>#{tagFilter}</span>
-              <span aria-hidden="true">×</span>
-            </button>
-          </div>
-        )}
-      </div>
-
+    <div className={`collection-content flex flex-col gap-3 living-room-content ${contentModeClass}`}>
       {/* Unified Add / Edit / Complete / Drop / Reexperience modals */}
       {!readOnly && showAddModal && (
         <MediaModal
           initialStatus={defaultAddStatus}
-          initialType={typeFilter === "all" ? undefined : typeFilter}
+          initialType={addInitialType}
+          preferInitialStatus={Boolean(zone) || statusFilter !== "all"}
+          preferInitialType={Boolean(addInitialType)}
           ratingSystem={ratingSystem}
           existingTags={existingTags}
           workspace={workspace}
@@ -4296,6 +4849,8 @@ function Content({
           key={inspectingItem._id}
           item={inspectingItem}
           readOnly={readOnly}
+          ratingSystem={ratingSystem}
+          onRatingSaved={handleRatingSaved}
           onClose={() => onInspectKeyChange(null)}
           onEdit={() => {
             const target = inspectingItem;
@@ -4330,8 +4885,7 @@ function Content({
               : undefined
           }
           onSelectTag={(tag) => {
-            onTagFilterChange(tag);
-            onInspectKeyChange(null);
+            handleTagNavigate(tag);
           }}
           onToast={onToast}
           onOpenUsernameProfile={onOpenUsernameProfile}
@@ -4364,133 +4918,1062 @@ function Content({
         />
       )}
 
-      {/* Journal list */}
       {!workspace ? (
         <LoadingSkeleton />
-      ) : filteredItems.length === 0 ? (
-        <div className="empty-state">
-          <p className="empty-line">
-            {searchQuery.trim() || tagFilter
-              ? "No matches in this view."
-              : typeFilter !== "all"
-              ? `No ${MEDIA_TYPE_MAP.get(typeFilter)?.label.toLowerCase()} entries in ${statusLabel(statusFilter)} yet.`
-              : statusFilter === "all"
-              ? "Your journal is empty."
-              : statusFilter === "library"
-              ? "Nothing finished yet."
-              : statusFilter === "currently"
-              ? "Nothing in progress."
-              : statusFilter === "dnf"
-              ? "No dropped titles."
-              : "Your wishlist is empty."}
-          </p>
-          <p className="empty-sub">
-            {tagFilter
-              ? `No entries tagged #${tagFilter} here.`
-              : searchQuery.trim()
-              ? statusFilter !== "all"
-                ? "Try searching across All statuses."
-                : "Try a different title or clear the filter."
-              : statusFilter === "dnf"
-              ? "Dropped books, shows, or games live here quietly with your progress and notes intact."
-              : typeFilter !== "all"
-              ? "Try another media type or clear the filter."
-              : "Jot down something you watched, read, or played."}
-          </p>
-          <div className="flex items-center justify-center gap-2 flex-wrap">
-            {tagFilter && (
-              <button
-                type="button"
-                className="btn btn-ghost btn-sm"
-                onClick={() => onTagFilterChange(null)}
-              >
-                Clear #{tagFilter}
-              </button>
-            )}
-            {searchQuery.trim() && statusFilter !== "all" && (
-              <button
-                type="button"
-                className="btn btn-ghost btn-sm"
-                onClick={() => onStatusFilterChange("all")}
-              >
-                Search All
-              </button>
-            )}
-            {searchQuery.trim() && (
-              <button
-                type="button"
-                className="btn btn-ghost btn-sm"
-                onClick={() => onSearchChange("")}
-              >
-                Clear search
-              </button>
-            )}
-            {typeFilter !== "all" && (
-              <button
-                type="button"
-                className="btn btn-ghost btn-sm"
-                onClick={() => onTypeFilterChange("all")}
-              >
-                All media
-              </button>
-            )}
-            {effectiveRatingTypeFilter !== "all" && (
-              <button
-                type="button"
-                className="btn btn-ghost btn-sm"
-                onClick={() => onRatingTypeFilterChange("all")}
-              >
-                All ratings
-              </button>
-            )}
-            {!readOnly && !searchQuery.trim() && !tagFilter && typeFilter === "all" && effectiveRatingTypeFilter === "all" && statusFilter !== "dnf" && (
-              <button type="button" className="btn btn-primary btn-sm" onClick={onOpenAddModal}>
-                {Icons.plus} Log something
-              </button>
-            )}
-          </div>
-        </div>
-      ) : (
-        <div className="journal-page">
-          {visibleJournalItems.map((item) => (
-            <MediaCard
-              key={`${item.status}-${item._id}`}
-              item={item}
-              showStatusBadge={statusFilter === "all"}
-              activeRatingSort={
-                isHeadHeartSortOption(effectiveSortOption) ? effectiveSortOption : undefined
-              }
-              onInspect={handleCardInspect}
-              onComplete={item.status === "currently" ? handleCardComplete : undefined}
-              onTagClick={handleCardTagClick}
-              onStart={handleCardStart}
-              onResumeDnf={handleCardResumeDnf}
-              onToast={onToast}
-              readOnly={readOnly}
-            />
-          ))}
-          {filteredItems.length > visibleJournalItems.length && (
-            <div className="load-more-row">
-              <button
-                type="button"
-                className="btn btn-ghost btn-sm"
-                onClick={() =>
-                  setVisibleJournalState({
-                    key: journalFilterKey,
-                    count: visibleJournalCount + JOURNAL_PAGE_SIZE,
-                  })
-                }
-              >
-                Show {Math.min(JOURNAL_PAGE_SIZE, filteredItems.length - visibleJournalItems.length)} more
-                <span className="opacity-60">
-                  {" "}({visibleJournalItems.length} of {filteredItems.length})
+      ) : isSearching ? (
+        <section className="room-search-results" aria-label="Search results">
+          <header className="room-search-head">
+            <div>
+              <p className="room-eyebrow">Searching every collection</p>
+              <h1 className="room-collection-title">
+                Notes for “{searchQuery.trim()}”
+                <span className="room-collection-count">
+                  {searchResults.length} {searchResults.length === 1 ? "entry" : "entries"}
                 </span>
+              </h1>
+            </div>
+            <button type="button" className="btn btn-ghost btn-sm" onClick={() => onSearchChange("")}>
+              Clear search
+            </button>
+          </header>
+          {searchResults.length === 0 ? (
+            renderEmptyJournal("search")
+          ) : (
+            <>
+              <div className="journal-page room-search-list">
+                {renderCards(visibleItems, false, true)}
+              </div>
+              {activeItems.length > visibleItems.length && (
+                <div className="load-more-row">
+                  <button type="button" className="btn btn-ghost btn-sm" onClick={loadMore}>
+                    Show {Math.min(JOURNAL_PAGE_SIZE, activeItems.length - visibleItems.length)} more
+                    <span className="opacity-60">
+                      {" "}({visibleItems.length} of {activeItems.length})
+                    </span>
+                  </button>
+                </div>
+              )}
+            </>
+          )}
+        </section>
+      ) : zone ? (
+        <section
+          className="zone-collection"
+          ref={zoneViewRef}
+          data-zone={zone}
+          aria-labelledby="zone-collection-title"
+        >
+          <header className="zone-collection-header">
+            <button
+              type="button"
+              className="zone-back-btn"
+              onClick={handleExitZone}
+            >
+              ← Back to room
+            </button>
+            <div className="zone-collection-heading">
+              <h1
+                id="zone-collection-title"
+                className="zone-collection-title"
+                tabIndex={-1}
+              >
+                {ZONE_META[zone].title}
+                <span className="zone-collection-count">
+                  {zoneItems.length} {zoneItems.length === 1 ? "piece" : "pieces"}
+                </span>
+              </h1>
+              {ratingStamp && (
+                <span className="zone-collection-stamp" aria-hidden="true">
+                  <TasteStamp key={ratingStamp.nonce} stamp={ratingStamp} />
+                </span>
+              )}
+            </div>
+            <div className="zone-collection-tools">
+              <div className="zone-tab-group" role="group" aria-label="Sort collection">
+                <button
+                  type="button"
+                  className={`zone-tab ${effectiveZoneSort === "recent" ? "active" : ""}`}
+                  aria-pressed={effectiveZoneSort === "recent"}
+                  onClick={() => onZoneSortChange("recent")}
+                >
+                  Recent
+                </button>
+                {zone !== "currently" && (
+                  <button
+                    type="button"
+                    className={`zone-tab ${effectiveZoneSort === "rating" ? "active" : ""}`}
+                    aria-pressed={effectiveZoneSort === "rating"}
+                    onClick={() => onZoneSortChange("rating")}
+                  >
+                    Rating
+                  </button>
+                )}
+                <button
+                  type="button"
+                  className={`zone-tab ${effectiveZoneSort === "alpha" ? "active" : ""}`}
+                  aria-pressed={effectiveZoneSort === "alpha"}
+                  onClick={() => onZoneSortChange("alpha")}
+                >
+                  A–Z
+                </button>
+              </div>
+              {zone === "screen" && (
+                <div className="zone-tab-group" role="group" aria-label="Filter screen collection">
+                  {([
+                    ["all", "All"],
+                    ["movie", "Movies"],
+                    ["tvshow", "TV"],
+                  ] as const).map(([value, label]) => (
+                    <button
+                      key={value}
+                      type="button"
+                      className={`zone-tab ${zoneScreen === value ? "active" : ""}`}
+                      aria-pressed={zoneScreen === value}
+                      onClick={() => onZoneScreenChange(value)}
+                    >
+                      {label}
+                    </button>
+                  ))}
+                </div>
+              )}
+              <div className="zone-layout-toggle" role="group" aria-label="Collection layout">
+                <button
+                  type="button"
+                  className={`zone-tab ${layout === "shelf" ? "active" : ""}`}
+                  aria-pressed={layout === "shelf"}
+                  onClick={() => onLayoutChange("shelf")}
+                >
+                  {Icons.shelf}
+                  <span>Shelf</span>
+                </button>
+                <button
+                  type="button"
+                  className={`zone-tab ${layout === "journal" ? "active" : ""}`}
+                  aria-pressed={layout === "journal"}
+                  onClick={() => onLayoutChange("journal")}
+                >
+                  {Icons.journal}
+                  <span>Journal</span>
+                </button>
+              </div>
+              {!readOnly && (
+                <button type="button" className="btn btn-primary btn-sm zone-log-btn" onClick={onOpenAddModal}>
+                  {Icons.plus}
+                  <span>{zoneLogLabel}</span>
+                </button>
+              )}
+            </div>
+          </header>
+          {zoneItems.length === 0 ? (
+            <div className="empty-state zone-empty-state">
+              <p className="empty-line">{ZONE_META[zone].emptyLine}</p>
+              <p className="empty-sub">
+                {zone === "currently"
+                  ? "Start something from your wishlist or log an in-progress title."
+                  : "Log something finished and it will settle onto this furniture."}
+              </p>
+              {!readOnly && (
+                <button type="button" className="btn btn-primary btn-sm" onClick={onOpenAddModal}>
+                  {Icons.plus} {zoneLogLabel}
+                </button>
+              )}
+            </div>
+          ) : layout === "journal" ? (
+            <>
+              <div className="journal-page zone-journal-page">
+                {renderCards(visibleItems, false, zone === "currently")}
+              </div>
+              {activeItems.length > visibleItems.length && (
+                <div className="load-more-row">
+                  <button type="button" className="btn btn-ghost btn-sm" onClick={loadMore}>
+                    Load more
+                    <span className="opacity-60">
+                      {" "}({visibleItems.length} of {activeItems.length})
+                    </span>
+                  </button>
+                </div>
+              )}
+            </>
+          ) : (
+            <>
+              <div className="zone-shelf-grid">
+                {visibleItems.map((item) => (
+                  <div className="zone-shelf-slot" key={`${item.status}-${item._id}`}>
+                    <ShelfCase
+                      item={item}
+                      onOpen={(picked) => handleCardInspect(picked._id, picked.status)}
+                    />
+                  </div>
+                ))}
+              </div>
+              {activeItems.length > visibleItems.length && (
+                <div className="load-more-row">
+                  <button type="button" className="btn btn-ghost btn-sm" onClick={loadMore}>
+                    Load more
+                    <span className="opacity-60">
+                      {" "}({visibleItems.length} of {activeItems.length})
+                    </span>
+                  </button>
+                </div>
+              )}
+            </>
+          )}
+        </section>
+      ) : viewLayout === "shelf" ? (
+        <LivingRoom allUnified={allUnified} onOpenZone={handleOpenZoneFromRoom} />
+      ) : (
+        <>
+          {/* Legacy filtered Journal view */}
+          <div className="journal-controls is-journal" ref={filtersRef}>
+            <div className="journal-controls-top">
+              <button
+                type="button"
+                className="btn btn-ghost btn-sm journal-back-room"
+                onClick={() => onLayoutChange("shelf")}
+              >
+                ← Back to room
+              </button>
+              <div
+                className="status-pills status-pills-primary"
+                role="group"
+                aria-label="Filter by status"
+                onKeyDown={handleTabListKeyDown}
+              >
+                {(["all", "library", "currently", "wishlist", "dnf"] as StatusFilter[]).map((s) => (
+                  <button
+                    key={s}
+                    type="button"
+                    aria-pressed={statusFilter === s}
+                    className={`status-pill status-pill-${s} ${statusFilter === s ? "active" : ""}`}
+                    onFocus={(e) => e.currentTarget.scrollIntoView({ inline: "nearest", block: "nearest" })}
+                    onClick={() => onStatusFilterChange(s)}
+                  >
+                    <span>{statusLabel(s)}</span>
+                    <span className="pill-count">{counts[s]}</span>
+                  </button>
+                ))}
+              </div>
+              <button
+                type="button"
+                className="journal-filters-toggle"
+                aria-expanded={filtersOpen}
+                aria-controls={filtersPanelId}
+                onClick={() => setFiltersOpen((open) => !open)}
+              >
+                <span>Filters</span>
+                {activeSecondaryFilterCount > 0 && (
+                  <span className="journal-filters-count" aria-label={`${activeSecondaryFilterCount} active`}>
+                    {activeSecondaryFilterCount}
+                  </span>
+                )}
+                <span className="journal-filters-caret" aria-hidden="true">▾</span>
               </button>
             </div>
+
+            <div
+              id={filtersPanelId}
+              className={`journal-secondary-controls ${filtersOpen ? "is-open" : ""}`}
+            >
+              <div
+                className="status-pills media-pills"
+                role="group"
+                aria-label="Filter by media type"
+                onKeyDown={handleTabListKeyDown}
+              >
+                {[{ value: "all" as const, label: "All media" }, ...MEDIA_TYPES].map(({ value, label }) => (
+                  <button
+                    key={value}
+                    type="button"
+                    aria-pressed={typeFilter === value}
+                    className={`status-pill type-${value} ${typeFilter === value ? "active" : ""}`}
+                    onFocus={(e) => e.currentTarget.scrollIntoView({ inline: "nearest", block: "nearest" })}
+                    onClick={() => onTypeFilterChange(value)}
+                  >
+                    {label}
+                  </button>
+                ))}
+              </div>
+
+              <div className="control-selects">
+                {availableTags.length > 0 && (
+                  <select
+                    className="select select-compact"
+                    aria-label="Filter by tag"
+                    value={tagFilter ?? ""}
+                    onChange={(e) => onTagFilterChange(e.target.value || null)}
+                  >
+                    <option value="">All tags</option>
+                    {availableTags.map((t) => (
+                      <option key={t.tag} value={t.tag}>
+                        #{t.tag} ({t.count})
+                      </option>
+                    ))}
+                  </select>
+                )}
+
+                {showRatingTypeFilter && (
+                  <select
+                    className="select select-compact"
+                    aria-label="Filter by rating type"
+                    value={effectiveRatingTypeFilter}
+                    onChange={(e) => onRatingTypeFilterChange(e.target.value as RatingTypeFilter)}
+                  >
+                    <option value="all">All ratings</option>
+                    {availableRatingCategories.includes("head_heart") && (
+                      <option value="head_heart">Head &amp; Heart</option>
+                    )}
+                    {availableRatingCategories.includes("stars_5") && (
+                      <option value="stars_5">5-Star</option>
+                    )}
+                    {availableRatingCategories.includes("thumbs") && (
+                      <option value="thumbs">Thumbs</option>
+                    )}
+                    {availableRatingCategories.includes("unrated") && (
+                      <option value="unrated">Unrated</option>
+                    )}
+                  </select>
+                )}
+
+                <select
+                  className="select select-compact"
+                  aria-label="Sort entries"
+                  value={effectiveSortOption}
+                  onChange={(e) => onSortOptionChange(e.target.value as SortOption)}
+                >
+                  <option value="dateNewest">Newest</option>
+                  <option value="dateOldest">Oldest</option>
+                  {showRatingSort && <option value="rating">Highest rated</option>}
+                  {showRatingSort && <option value="ratingAscending">Lowest rated</option>}
+                  {showRatingSort && canUseHeadHeartSorts && (
+                    <option value="ratingHead">Highest Head</option>
+                  )}
+                  {showRatingSort && canUseHeadHeartSorts && (
+                    <option value="ratingHeart">Highest Heart</option>
+                  )}
+                  {showRatingSort && canUseHeadHeartSorts && (
+                    <option value="ratingDiff">Biggest difference</option>
+                  )}
+                  <option value="alphaAZ">A–Z</option>
+                  <option value="alphaZA">Z–A</option>
+                </select>
+              </div>
+            </div>
+
+            {showWishlistPick && (
+              <div className="wishlist-pick-row">
+                <button
+                  type="button"
+                  className="btn btn-primary btn-sm wishlist-pick-btn"
+                  onClick={handlePickForMe}
+                  disabled={wishlistPickCandidates.length === 0}
+                  title={
+                    wishlistPickCandidates.length === 0
+                      ? "No wishlist items match these filters"
+                      : `Pick from ${wishlistPickCandidates.length} filtered wishlist ${wishlistPickCandidates.length === 1 ? "item" : "items"}`
+                  }
+                >
+                  {Icons.dice}
+                  <span>Pick for me</span>
+                </button>
+              </div>
+            )}
+
+            {tagFilter && (
+              <div className="active-tag-row">
+                <span className="opacity-65">Filtered by tag:</span>
+                <button
+                  type="button"
+                  className="tag-chip is-active"
+                  onClick={() => onTagFilterChange(null)}
+                >
+                  <span>#{tagFilter}</span>
+                  <span aria-hidden="true">×</span>
+                </button>
+              </div>
+            )}
+          </div>
+
+          <div className="journal-collection-heading">
+            <h1 className="room-collection-title">
+              {statusFilter === "all" ? "All entries" : statusLabel(statusFilter)}
+              <span className="room-collection-count">
+                {filteredItems.length} {filteredItems.length === 1 ? "entry" : "entries"}
+              </span>
+            </h1>
+            {ratingStamp && (
+              <span className="zone-collection-stamp" aria-hidden="true">
+                <TasteStamp key={ratingStamp.nonce} stamp={ratingStamp} />
+              </span>
+            )}
+          </div>
+
+          {filteredItems.length === 0 ? (
+            renderEmptyJournal("legacy")
+          ) : (
+            <>
+              <div className="journal-page">
+                {renderCards(visibleItems, true, statusFilter === "all")}
+              </div>
+              {activeItems.length > visibleItems.length && (
+                <div className="load-more-row">
+                  <button type="button" className="btn btn-ghost btn-sm" onClick={loadMore}>
+                    Show {Math.min(JOURNAL_PAGE_SIZE, activeItems.length - visibleItems.length)} more
+                    <span className="opacity-60">
+                      {" "}({visibleItems.length} of {activeItems.length})
+                    </span>
+                  </button>
+                </div>
+              )}
+            </>
           )}
-        </div>
+        </>
       )}
     </div>
+  );
+}
+
+function ShelfRatingChip({
+  entry,
+}: {
+  entry: Pick<MediaEntry, "headRating" | "heartRating" | "rating" | "ratingSystem">;
+}) {
+  if (isHeadHeartEntry(entry)) {
+    return (
+      <span className="shelf-rating-chip shelf-rating-chip-dial" aria-hidden="true">
+        <HeadHeartDial head={entry.headRating} heart={entry.heartRating} size={20} />
+      </span>
+    );
+  }
+  const normalizedScore = getNormalizedScore(entry);
+  if (normalizedScore === null) return null;
+  const effectiveSystem =
+    entry.ratingSystem ??
+    (entry.headRating != null && entry.heartRating != null ? "head_heart" : undefined);
+
+  if (
+    (effectiveSystem === "stars_5" || (effectiveSystem as string) === "score_10") &&
+    entry.rating != null
+  ) {
+    const starVal =
+      (effectiveSystem as string) === "score_10"
+        ? Math.max(0.5, Math.min(5, Math.round(entry.rating) / 2))
+        : entry.rating;
+    const starText = Number.isInteger(starVal) ? String(starVal) : starVal.toFixed(1);
+    return (
+      <span className="shelf-rating-chip shelf-rating-chip-stars" aria-hidden="true">
+        <span className="shelf-rating-star">★</span>
+        {starText}
+      </span>
+    );
+  }
+  if (effectiveSystem === "thumbs" && entry.rating != null) {
+    const liked = entry.rating === 1;
+    return (
+      <span
+        className={`shelf-rating-chip shelf-rating-chip-thumb ${liked ? "thumb-up" : "thumb-down"}`}
+        aria-hidden="true"
+      >
+        {liked ? Icons.thumbUp : Icons.thumbDown}
+      </span>
+    );
+  }
+  return (
+    <span className="shelf-rating-chip shelf-rating-chip-score" aria-hidden="true">
+      {normalizedScore.toFixed(1)}
+    </span>
+  );
+}
+
+const ShelfCover = memo(function ShelfCover({
+  item,
+  showBadges = true,
+}: {
+  item: UnifiedMedia;
+  showBadges?: boolean;
+}) {
+  const [failedPoster, setFailedPoster] = useState<string>();
+  const typeInfo = MEDIA_TYPE_MAP.get(item.type);
+  const hasPoster = Boolean(item.posterUrl && failedPoster !== item.posterUrl);
+  const entry = item.status === "library" ? item : null;
+  const currently = item.status === "currently" ? item : null;
+  const dnf = item.status === "dnf" ? item : null;
+  const progressInfo = getProgressDisplay(currently ?? dnf);
+  const progressPct = Math.max(
+    0,
+    Math.min(100, Number.isFinite(progressInfo.progressPct) ? progressInfo.progressPct : 0)
+  );
+  const hasNotes = Boolean(item.notes && item.notes.trim());
+  const placeholderMeta = [item.creator, item.releaseYear].filter(Boolean).join(" · ");
+
+  return (
+    <>
+      <span className="shelf-case-frame">
+        {hasPoster ? (
+          <img
+            src={item.posterUrl}
+            alt=""
+            className="shelf-case-img"
+            loading="lazy"
+            decoding="async"
+            width={300}
+            height={450}
+            referrerPolicy="no-referrer"
+            draggable={false}
+            onError={() => setFailedPoster(item.posterUrl)}
+          />
+        ) : (
+          <span className="shelf-case-placeholder" aria-hidden="true">
+            <span className="shelf-case-placeholder-icon">{typeInfo?.icon}</span>
+            <span className="shelf-case-placeholder-inner">
+              <span className="shelf-case-placeholder-title">{item.title}</span>
+              {placeholderMeta && (
+                <span className="shelf-case-placeholder-meta">{placeholderMeta}</span>
+              )}
+            </span>
+          </span>
+        )}
+        <span className="shelf-case-shape" aria-hidden="true" />
+        {currently && progressInfo.hasProgress && (
+          <span className="shelf-case-progress" aria-hidden="true">
+            <span
+              className="shelf-case-progress-fill"
+              style={{ width: `${progressPct}%` }}
+            />
+          </span>
+        )}
+        {showBadges && entry && <ShelfRatingChip entry={entry} />}
+        {showBadges && hasNotes && <span className="shelf-case-note-dot" aria-hidden="true" />}
+      </span>
+      {item.type === "book" && <span className="shelf-case-edge" aria-hidden="true" />}
+    </>
+  );
+});
+
+const ShelfCase = memo(function ShelfCase({
+  item,
+  onOpen,
+  showBadges = true,
+  className = "",
+}: {
+  item: UnifiedMedia;
+  onOpen: (item: UnifiedMedia) => void;
+  showBadges?: boolean;
+  className?: string;
+}) {
+  const typeInfo = MEDIA_TYPE_MAP.get(item.type);
+  const entry = item.status === "library" ? item : null;
+  const hasNotes = Boolean(item.notes && item.notes.trim());
+  const ratingLabel = entry ? getOriginalRatingLabel(entry) : "";
+  const ariaLabel = [
+    item.title,
+    typeInfo?.label ?? item.type,
+    item.releaseYear ? String(item.releaseYear) : null,
+    statusLabel(item.status),
+    ratingLabel && ratingLabel !== "Unrated" ? ratingLabel : null,
+    hasNotes ? "has notes" : null,
+  ]
+    .filter(Boolean)
+    .join(", ");
+
+  const classes = [
+    "shelf-case",
+    `shelf-case-${item.type}`,
+    `type-${item.type}`,
+    `is-${item.status}`,
+    item.status === "wishlist" ? "is-wishlist" : "",
+    item.status === "dnf" ? "is-dnf" : "",
+    className,
+  ]
+    .filter(Boolean)
+    .join(" ");
+
+  return (
+    <button
+      type="button"
+      className={classes}
+      aria-label={ariaLabel}
+      title={item.title}
+      onClick={() => onOpen(item)}
+    >
+      <ShelfCover item={item} showBadges={showBadges} />
+    </button>
+  );
+});
+
+
+const SPINE_PALETTE = [
+  "#D98B7E",
+  "#7E9BB5",
+  "#B58DB6",
+  "#D6B56F",
+  "#82A98C",
+  "#C97E59",
+  "#8C8BB5",
+  "#B07A8E",
+];
+
+function spineColor(id: string): string {
+  let hash = 0;
+  for (let i = 0; i < id.length; i++) hash = (hash * 31 + id.charCodeAt(i)) >>> 0;
+  return SPINE_PALETTE[hash % SPINE_PALETTE.length];
+}
+
+function RoomSvgDefs({ uid }: { uid: string }) {
+  return (
+    <svg className="room-svg-defs" width="0" height="0" aria-hidden="true" focusable="false">
+      <defs>
+        <pattern id={`${uid}-floor-grain`} width="180" height="42" patternUnits="userSpaceOnUse">
+          <path d="M2 8 L78 7 M96 10 L170 9" stroke="#81533F" strokeWidth="1.3" opacity="0.3" strokeLinecap="round" />
+          <path d="M18 25 L112 24 M132 27 L176 26" stroke="#81533F" strokeWidth="1" opacity="0.24" strokeLinecap="round" />
+          <path d="M6 37 C 32 33, 58 40, 84 36" fill="none" stroke="#81533F" strokeWidth="1.1" opacity="0.22" strokeLinecap="round" />
+        </pattern>
+        <pattern id={`${uid}-wall-hatch`} width="34" height="34" patternUnits="userSpaceOnUse" patternTransform="rotate(-7)">
+          <path d="M2 30 L26 4" stroke="#291D30" strokeWidth="0.8" opacity="0.09" strokeLinecap="round" />
+          <path d="M14 33 L32 15" stroke="#291D30" strokeWidth="0.6" opacity="0.06" strokeLinecap="round" />
+        </pattern>
+        <symbol id={`${uid}-book`} viewBox="0 0 18 54">
+          <rect x="2" y="1.5" width="14" height="51" rx="2.2" fill="#B67C56" stroke="#291D30" strokeWidth="2" />
+          <path d="M4.5 10 H13.5 M4.5 44 H13.5" stroke="#291D30" strokeWidth="1.2" opacity="0.7" strokeLinecap="round" />
+          <rect x="6.2" y="19" width="5.6" height="16" rx="1" fill="#F7E6C9" stroke="#291D30" strokeWidth="1.1" opacity="0.8" />
+        </symbol>
+        <symbol id={`${uid}-leaf`} viewBox="0 0 28 18">
+          <path d="M2 9 C 8 2, 20 1, 26 8 C 20 16, 9 17, 2 9 Z" fill="#78956A" stroke="#291D30" strokeWidth="1.7" strokeLinejoin="round" />
+          <path d="M5 9 C 11 8, 17 8, 23 9" fill="none" stroke="#291D30" strokeWidth="1.1" opacity="0.65" strokeLinecap="round" />
+        </symbol>
+        <symbol id={`${uid}-case-edge`} viewBox="0 0 10 60">
+          <rect x="1.5" y="1" width="7" height="58" rx="1.5" fill="#F7E6C9" stroke="#291D30" strokeWidth="1.6" />
+          <path d="M3 6 V54 M5.5 5 V55 M7.5 8 V52" stroke="#81533F" strokeWidth="0.7" opacity="0.5" />
+        </symbol>
+        <symbol id={`${uid}-handle`} viewBox="0 0 14 14">
+          <circle cx="7" cy="7" r="4.6" fill="#FFD699" stroke="#291D30" strokeWidth="1.8" />
+          <path d="M4.6 7.1 L9.3 6.8" stroke="#291D30" strokeWidth="1.2" strokeLinecap="round" />
+        </symbol>
+        <symbol id={`${uid}-grain`} viewBox="0 0 120 18">
+          <path d="M3 6 C 24 2, 42 10, 64 5 C 83 1, 101 9, 117 5" fill="none" stroke="#291D30" strokeWidth="1.2" opacity="0.25" strokeLinecap="round" />
+          <path d="M12 13 C 34 10, 52 16, 78 12 C 92 10, 104 14, 112 12" fill="none" stroke="#291D30" strokeWidth="1" opacity="0.2" strokeLinecap="round" />
+        </symbol>
+        <symbol id={`${uid}-hatch`} viewBox="0 0 24 12">
+          <path d="M2 10 L8 2 M9 10 L15 2 M16 10 L22 2" stroke="#291D30" strokeWidth="1.2" opacity="0.32" strokeLinecap="round" />
+        </symbol>
+      </defs>
+    </svg>
+  );
+}
+
+function RoomBackdrop({ variant, uid }: { variant: "desktop" | "mobile"; uid: string }) {
+  if (variant === "mobile") {
+    return (
+      <svg
+        className="room-backdrop room-backdrop-mobile"
+        viewBox="0 0 390 680"
+        preserveAspectRatio="xMidYMid slice"
+        aria-hidden="true"
+        focusable="false"
+      >
+        <defs>
+          <radialGradient id={`${uid}-m-lamp`} cx="50%" cy="50%" r="50%">
+            <stop offset="0%" stopColor="#FFD699" stopOpacity="0.75" />
+            <stop offset="60%" stopColor="#FFD699" stopOpacity="0.22" />
+            <stop offset="100%" stopColor="#FFD699" stopOpacity="0" />
+          </radialGradient>
+          <linearGradient id={`${uid}-m-window`} x1="0" y1="0" x2="0" y2="1">
+            <stop offset="0%" stopColor="#FFF7DE" />
+            <stop offset="100%" stopColor="#FFD699" />
+          </linearGradient>
+        </defs>
+        <rect x="0" y="0" width="390" height="680" fill="#E8D6BE" />
+        <rect x="0" y="0" width="390" height="442" fill="#E4D1B8" />
+        <rect x="0" y="0" width="390" height="442" fill={`url(#${uid}-wall-hatch)`} opacity="0.7" />
+        {/* softly lit window */}
+        <rect x="154" y="14" width="64" height="42" rx="3" fill="#B67C56" stroke="#291D30" strokeWidth="2.2" />
+        <rect x="160" y="20" width="52" height="30" rx="1.5" fill={`url(#${uid}-m-window)`} stroke="#291D30" strokeWidth="1.4" />
+        <path d="M186 20 V50 M160 35 H212" stroke="#81533F" strokeWidth="1.7" />
+        <path d="M162 18 L160 8 M210 18 L214 8 M148 28 C 146 14, 154 8, 166 6" fill="none" stroke="#291D30" strokeWidth="1.5" strokeLinecap="round" opacity="0.7" />
+        {/* framed artwork */}
+        <rect x="304" y="16" width="72" height="52" rx="2" fill="#81533F" stroke="#291D30" strokeWidth="2.2" />
+        <rect x="310" y="22" width="60" height="40" rx="1" fill="#F7E6C9" stroke="#291D30" strokeWidth="1.3" />
+        <path d="M334 50 C 326 45, 322 40, 331 34 C 336 31, 341 33, 341 37 C 341 33, 346 31, 351 34 C 360 40, 356 45, 348 50 C 346 52, 344 51, 341 49 C 338 51, 336 52, 334 50 Z" fill="#F8A4C9" stroke="#291D30" strokeWidth="1.4" strokeLinejoin="round" />
+        <circle cx="326" cy="34" r="5" fill="#9EC8FA" stroke="#291D30" strokeWidth="1.3" />
+        <path d="M315 57 C 330 55, 348 59, 365 56" fill="none" stroke="#291D30" strokeWidth="1" opacity="0.5" strokeLinecap="round" />
+        {/* tiny pleated lamp */}
+        <circle cx="14" cy="250" r="70" fill={`url(#${uid}-m-lamp)`} className="room-lamp-glow" />
+        <path d="M14 268 V424" stroke="#291D30" strokeWidth="4" strokeLinecap="round" />
+        <ellipse cx="14" cy="427" rx="18" ry="5" fill="#81533F" stroke="#291D30" strokeWidth="1.8" />
+        <path d="M-12 178 L40 178 L31 232 L-3 232 Z" fill="#FFD699" stroke="#291D30" strokeWidth="2.2" strokeLinejoin="round" />
+        <path d="M-3 182 L-1 230 M6 182 L7 230 M15 182 L15 230 M24 182 L23 230 M32 182 L30 228" stroke="#291D30" strokeWidth="1" opacity="0.48" />
+        {/* skirting + floor */}
+        <rect x="0" y="424" width="390" height="16" fill="#D9C4A8" stroke="#291D30" strokeWidth="1.8" />
+        <rect x="0" y="440" width="390" height="240" fill="#C99A72" />
+        <rect x="0" y="440" width="390" height="240" fill={`url(#${uid}-floor-grain)`} opacity="0.85" />
+        <path d="M0 440 H390" stroke="#291D30" strokeWidth="2.2" />
+        <path d="M58 442 L12 678 M130 442 L104 678 M198 442 L198 678 M262 442 L292 678 M330 442 L378 678" stroke="#291D30" strokeWidth="1.1" opacity="0.18" />
+        {/* rug */}
+        <path d="M40 548 L352 548 L378 662 L10 662 Z" fill="#D9A2A0" stroke="#291D30" strokeWidth="2.4" strokeLinejoin="round" />
+        <path d="M58 562 L336 562 L356 648 L30 648 Z" fill="none" stroke="#F7E6C9" strokeWidth="2" strokeDasharray="7 6" opacity="0.75" />
+        <path d="M98 606 L194 576 L292 606 L196 638 Z" fill="none" stroke="#81533F" strokeWidth="1.7" opacity="0.45" />
+        <path d="M8 664 L8 672 M22 664 L22 672 M338 664 L338 672 M356 664 L356 672 M372 664 L372 672" stroke="#291D30" strokeWidth="1.4" opacity="0.55" />
+      </svg>
+    );
+  }
+  return (
+    <svg
+      className="room-backdrop room-backdrop-desktop"
+      viewBox="0 0 1440 840"
+      preserveAspectRatio="xMidYMid slice"
+      aria-hidden="true"
+      focusable="false"
+    >
+      <defs>
+        <radialGradient id={`${uid}-lamp-glow`} cx="50%" cy="50%" r="50%">
+          <stop offset="0%" stopColor="#FFD699" stopOpacity="0.82" />
+          <stop offset="55%" stopColor="#FFD699" stopOpacity="0.25" />
+          <stop offset="100%" stopColor="#FFD699" stopOpacity="0" />
+        </radialGradient>
+        <linearGradient id={`${uid}-window-glow`} x1="0" y1="0" x2="0" y2="1">
+          <stop offset="0%" stopColor="#FFF9E8" />
+          <stop offset="100%" stopColor="#FFD699" />
+        </linearGradient>
+        <linearGradient id={`${uid}-wall-wash`} x1="0" y1="0" x2="0" y2="1">
+          <stop offset="0%" stopColor="#F3E5CF" />
+          <stop offset="100%" stopColor="#E3CEB4" />
+        </linearGradient>
+      </defs>
+      {/* wall + floor */}
+      <rect x="0" y="0" width="1440" height="840" fill="#E8D6BE" />
+      <rect x="0" y="0" width="1440" height="596" fill={`url(#${uid}-wall-wash)`} />
+      <rect x="0" y="0" width="1440" height="596" fill={`url(#${uid}-wall-hatch)`} opacity="0.75" />
+      {/* softly lit window */}
+      <rect x="498" y="24" width="246" height="128" rx="5" fill="#B67C56" stroke="#291D30" strokeWidth="2.6" />
+      <rect x="510" y="36" width="222" height="100" rx="2" fill={`url(#${uid}-window-glow)`} stroke="#291D30" strokeWidth="1.8" />
+      <path d="M621 36 V136 M510 86 H732" stroke="#81533F" strokeWidth="2.2" />
+      <path d="M512 33 C 508 12, 532 8, 550 4 M728 33 C 732 12, 708 8, 690 4 M492 56 C 486 30, 502 14, 530 10 M750 56 C 756 30, 740 14, 712 10" fill="none" stroke="#291D30" strokeWidth="1.9" strokeLinecap="round" opacity="0.72" />
+      {/* framed Head & Heart artwork */}
+      <rect x="822" y="30" width="186" height="118" rx="3" fill="#81533F" stroke="#291D30" strokeWidth="2.6" />
+      <rect x="834" y="42" width="162" height="94" rx="1.5" fill="#F7E6C9" stroke="#291D30" strokeWidth="1.6" />
+      <path d="M894 108 C 872 95, 862 78, 884 65 C 900 56, 914 62, 914 74 C 914 62, 928 56, 944 65 C 966 78, 956 95, 934 108 C 928 112, 920 110, 914 105 C 908 110, 900 112, 894 108 Z" fill="#F8A4C9" stroke="#291D30" strokeWidth="2.2" strokeLinejoin="round" />
+      <circle cx="870" cy="72" r="13" fill="#9EC8FA" stroke="#291D30" strokeWidth="2" />
+      <path d="M870 59 V85 M857 72 H883" stroke="#291D30" strokeWidth="1.2" opacity="0.45" />
+      <path d="M848 119 C 880 115, 922 122, 960 118" fill="none" stroke="#291D30" strokeWidth="1.4" opacity="0.48" strokeLinecap="round" />
+      {/* skirting board */}
+      <rect x="0" y="558" width="1440" height="36" fill="#D9C4A8" stroke="#291D30" strokeWidth="2.2" />
+      <path d="M0 568 H1440" stroke="#291D30" strokeWidth="1" opacity="0.28" />
+      <path d="M0 592 H1440" stroke="#291D30" strokeWidth="2.4" />
+      {/* floor */}
+      <rect x="0" y="594" width="1440" height="246" fill="#C99A72" />
+      <rect x="0" y="594" width="1440" height="246" fill={`url(#${uid}-floor-grain)`} opacity="0.95" />
+      <path d="M720 420 L40 838 M720 420 L285 838 M720 420 L520 838 M720 420 L900 838 M720 420 L1160 838 M720 420 L1402 838" stroke="#291D30" strokeWidth="1.2" opacity="0.14" />
+      <path d="M0 684 C 420 678, 980 688, 1440 680 M0 764 C 500 758, 970 770, 1440 762" fill="none" stroke="#81533F" strokeWidth="1.1" opacity="0.18" />
+      {/* patterned rug */}
+      <path d="M282 618 L1158 618 L1326 828 L114 828 Z" fill="#D9A2A0" stroke="#291D30" strokeWidth="2.6" strokeLinejoin="round" />
+      <path d="M322 636 L1122 636 L1258 806 L178 806 Z" fill="none" stroke="#F7E6C9" strokeWidth="2.4" strokeDasharray="10 8" opacity="0.8" />
+      <path d="M520 726 L720 660 L920 726 L720 790 Z" fill="none" stroke="#81533F" strokeWidth="2" opacity="0.42" />
+      <path d="M620 726 L720 692 L820 726 L720 760 Z" fill="none" stroke="#81533F" strokeWidth="1.6" opacity="0.32" />
+      <path d="M300 690 L342 674 L384 690 L342 706 Z M1050 690 L1092 674 L1134 690 L1092 706 Z" fill="none" stroke="#F7E6C9" strokeWidth="1.8" opacity="0.65" />
+      <path d="M114 830 L108 840 M136 830 L132 840 M158 830 L156 840 M1244 830 L1246 840 M1266 830 L1270 840 M1288 830 L1294 840 M1310 830 L1318 840" stroke="#291D30" strokeWidth="1.6" opacity="0.55" strokeLinecap="round" />
+      {/* pleated floor lamp */}
+      <circle cx="38" cy="234" r="112" fill={`url(#${uid}-lamp-glow)`} className="room-lamp-glow" />
+      <path d="M38 258 C 42 350, 34 470, 38 588" fill="none" stroke="#291D30" strokeWidth="5.5" strokeLinecap="round" />
+      <path d="M38 262 C 43 352, 33 470, 38 584" fill="none" stroke="#B67C56" strokeWidth="2.6" strokeLinecap="round" />
+      <ellipse cx="38" cy="592" rx="34" ry="9" fill="#81533F" stroke="#291D30" strokeWidth="2.2" />
+      <path d="M10 150 L68 150 L56 232 L22 232 Z" fill="#FFD699" stroke="#291D30" strokeWidth="2.5" strokeLinejoin="round" />
+      <path d="M20 154 L25 230 M30 154 L32 230 M42 154 L42 230 M53 154 L50 230 M61 154 L57 228" stroke="#291D30" strokeWidth="1.1" opacity="0.48" />
+      <path d="M14 144 C 30 140, 50 141, 66 144" fill="none" stroke="#291D30" strokeWidth="2" strokeLinecap="round" />
+      {/* loose hatching / wall warmth */}
+      <path d="M430 502 C 438 490, 450 488, 460 494 M980 470 C 992 456, 1006 456, 1018 464 M382 70 C 392 58, 406 57, 416 64" fill="none" stroke="#291D30" strokeWidth="1.1" opacity="0.16" strokeLinecap="round" />
+    </svg>
+  );
+}
+
+function RoomZone({
+  zone,
+  label,
+  count,
+  items,
+  uid,
+  onOpen,
+}: {
+  zone: RoomZoneId;
+  label: string;
+  count: number;
+  items: UnifiedMedia[];
+  uid: string;
+  onOpen: (zone: RoomZoneId, el: HTMLButtonElement) => void;
+}) {
+  const isNarrowZone = zone === "books" || zone === "screen" || zone === "games";
+  return (
+    <button
+      type="button"
+      className={`room-zone room-zone-${zone}`}
+      data-zone={zone}
+      aria-label={`${label}, ${count} ${count === 1 ? "item" : "items"}. Open collection.`}
+      onClick={(event) => onOpen(zone, event.currentTarget)}
+    >
+      <span className="room-zone-art" aria-hidden="true">
+        {zone === "books" && (
+          <svg viewBox="0 0 320 570" preserveAspectRatio="none" aria-hidden="true" focusable="false">
+            <ellipse cx="160" cy="556" rx="138" ry="16" fill="#291D30" opacity="0.16" />
+            <rect x="26" y="16" width="268" height="534" rx="7" fill="#B67C56" stroke="#291D30" strokeWidth="4.2" />
+            <rect x="13" y="4" width="294" height="28" rx="6" fill="#81533F" stroke="#291D30" strokeWidth="4" />
+            <rect x="42" y="38" width="236" height="128" rx="2" fill="#E7D3B7" stroke="#291D30" strokeWidth="2.2" />
+            <rect x="42" y="188" width="236" height="148" rx="2" fill="#E2CCA9" stroke="#291D30" strokeWidth="2.2" />
+            <rect x="42" y="362" width="236" height="154" rx="2" fill="#E7D3B7" stroke="#291D30" strokeWidth="2.2" />
+            <rect x="34" y="166" width="252" height="17" rx="2.5" fill="#81533F" stroke="#291D30" strokeWidth="2.8" />
+            <rect x="34" y="336" width="252" height="17" rx="2.5" fill="#81533F" stroke="#291D30" strokeWidth="2.8" />
+            <rect x="34" y="516" width="252" height="18" rx="2.5" fill="#81533F" stroke="#291D30" strokeWidth="2.8" />
+            <rect x="34" y="548" width="34" height="22" rx="2" fill="#81533F" stroke="#291D30" strokeWidth="2.2" />
+            <rect x="250" y="548" width="34" height="22" rx="2" fill="#81533F" stroke="#291D30" strokeWidth="2.2" />
+            {/* decorative spines behind the live cover previews */}
+            <use href={`#${uid}-book`} x="54" y="52" width="18" height="52" />
+            <use href={`#${uid}-book`} x="78" y="56" width="17" height="48" />
+            <use href={`#${uid}-book`} x="100" y="50" width="19" height="54" />
+            <use href={`#${uid}-book`} x="220" y="52" width="18" height="52" />
+            <use href={`#${uid}-book`} x="242" y="54" width="16" height="50" />
+            <use href={`#${uid}-book`} x="58" y="202" width="19" height="62" />
+            <use href={`#${uid}-book`} x="232" y="203" width="18" height="61" />
+            <use href={`#${uid}-book`} x="56" y="380" width="20" height="67" />
+            <use href={`#${uid}-book`} x="84" y="386" width="17" height="61" />
+            <use href={`#${uid}-book`} x="226" y="382" width="18" height="65" />
+            {/* leaning book */}
+            <g transform="rotate(-10 286 420)">
+              <use href={`#${uid}-book`} x="272" y="380" width="18" height="66" />
+            </g>
+            {/* trailing plant */}
+            <path d="M226 46 C 250 24, 282 36, 296 68 C 306 94, 296 126, 282 150" fill="none" stroke="#4F6B4A" strokeWidth="3.4" strokeLinecap="round" />
+            <path d="M252 44 C 264 62, 264 84, 250 104 C 240 122, 244 144, 258 160" fill="none" stroke="#4F6B4A" strokeWidth="2.8" strokeLinecap="round" />
+            <use href={`#${uid}-leaf`} x="252" y="52" width="24" height="16" transform="rotate(24 264 60)" />
+            <use href={`#${uid}-leaf`} x="274" y="78" width="25" height="16" transform="rotate(48 286 86)" />
+            <use href={`#${uid}-leaf`} x="252" y="108" width="23" height="15" transform="rotate(-20 264 116)" />
+            <use href={`#${uid}-leaf`} x="234" y="132" width="22" height="15" transform="rotate(15 245 140)" />
+            <use href={`#${uid}-leaf`} x="262" y="152" width="24" height="16" transform="rotate(34 274 160)" />
+            <path d="M204 42 L232 42 L227 64 L209 64 Z" fill="#C97E59" stroke="#291D30" strokeWidth="2.4" strokeLinejoin="round" />
+            <use href={`#${uid}-handle`} x="44" y="170" width="14" height="14" />
+            <use href={`#${uid}-handle`} x="262" y="170" width="14" height="14" />
+            <use href={`#${uid}-grain`} x="80" y="500" width="120" height="18" />
+            <use href={`#${uid}-hatch`} x="270" y="520" width="24" height="12" />
+            <path d="M56 292 C 80 286, 104 290, 122 286 M80 320 C 110 314, 142 319, 170 313" fill="none" stroke="#291D30" strokeWidth="1.1" opacity="0.24" strokeLinecap="round" />
+          </svg>
+        )}
+        {zone === "screen" && (
+          <svg viewBox="0 0 590 380" preserveAspectRatio="none" aria-hidden="true" focusable="false">
+            <ellipse cx="296" cy="352" rx="238" ry="18" fill="#291D30" opacity="0.17" />
+            {/* console */}
+            <rect x="42" y="252" width="506" height="86" rx="10" fill="#B67C56" stroke="#291D30" strokeWidth="4" />
+            <rect x="30" y="244" width="530" height="18" rx="6" fill="#81533F" stroke="#291D30" strokeWidth="3.4" />
+            <path d="M72 274 V326 M518 274 V326" stroke="#81533F" strokeWidth="3" strokeLinecap="round" opacity="0.5" />
+            <use href={`#${uid}-case-edge`} x="76" y="268" width="10" height="54" />
+            <use href={`#${uid}-case-edge`} x="90" y="272" width="10" height="50" />
+            <use href={`#${uid}-case-edge`} x="104" y="266" width="10" height="56" />
+            <rect x="458" y="266" width="56" height="44" rx="4" fill="#F7E6C9" stroke="#291D30" strokeWidth="2.2" />
+            <path d="M470 278 H502 M470 288 H494 M470 298 H500" stroke="#81533F" strokeWidth="1.6" strokeLinecap="round" opacity="0.65" />
+            <use href={`#${uid}-handle`} x="162" y="284" width="14" height="14" />
+            <use href={`#${uid}-handle`} x="418" y="284" width="14" height="14" />
+            <use href={`#${uid}-grain`} x="220" y="292" width="120" height="18" />
+            <path d="M44 338 L28 350 M546 338 L562 350" stroke="#291D30" strokeWidth="4" strokeLinecap="round" />
+            {/* rounded TV */}
+            <rect x="92" y="6" width="406" height="240" rx="31" fill="#81533F" stroke="#291D30" strokeWidth="4.4" />
+            <rect x="104" y="18" width="382" height="216" rx="24" fill="#291D30" opacity="0.85" />
+            <rect x="116" y="30" width="358" height="192" rx="18" fill="#F6D9A7" stroke="#291D30" strokeWidth="2.4" />
+            <path d="M132 46 C 198 36, 292 38, 362 46 C 340 56, 188 56, 132 46 Z" fill="#FFD699" opacity="0.65" />
+            <path d="M154 74 L282 54 L320 198 L196 212 Z" fill="#FFF3D8" opacity="0.26" />
+            <path d="M384 56 C 454 82, 462 180, 392 218" fill="none" stroke="#81533F" strokeWidth="2" opacity="0.24" strokeLinecap="round" />
+            <path d="M432 78 L442 92 M446 104 L452 122" stroke="#291D30" strokeWidth="1.6" opacity="0.35" strokeLinecap="round" />
+            <circle cx="470" cy="132" r="3" fill="#FFD699" opacity="0.8" />
+            <rect x="262" y="242" width="66" height="16" rx="4" fill="#81533F" stroke="#291D30" strokeWidth="2.4" />
+            <path d="M130 50 C 150 36, 178 32, 202 34 M430 214 C 460 200, 476 178, 480 154" fill="none" stroke="#291D30" strokeWidth="1.2" opacity="0.28" strokeLinecap="round" />
+          </svg>
+        )}
+        {zone === "games" && (
+          <svg viewBox="0 0 310 245" preserveAspectRatio="none" aria-hidden="true" focusable="false">
+            <ellipse cx="156" cy="226" rx="132" ry="12" fill="#291D30" opacity="0.16" />
+            {/* low shelf */}
+            <rect x="18" y="170" width="274" height="20" rx="4" fill="#81533F" stroke="#291D30" strokeWidth="3" />
+            <rect x="34" y="190" width="16" height="36" rx="3" fill="#B67C56" stroke="#291D30" strokeWidth="2.4" />
+            <rect x="260" y="190" width="16" height="36" rx="3" fill="#B67C56" stroke="#291D30" strokeWidth="2.4" />
+            <rect x="72" y="148" width="166" height="22" rx="3" fill="#B67C56" stroke="#291D30" strokeWidth="2.4" />
+            {/* console */}
+            <rect x="28" y="52" width="112" height="98" rx="12" fill="#F7E6C9" stroke="#291D30" strokeWidth="3.4" />
+            <rect x="40" y="66" width="88" height="50" rx="7" fill="#81533F" stroke="#291D30" strokeWidth="2.4" />
+            <path d="M50 78 H116 M50 88 H100 M50 98 H112" stroke="#F7E6C9" strokeWidth="1.8" opacity="0.55" strokeLinecap="round" />
+            <circle cx="46" cy="130" r="4.5" fill="#FFD699" stroke="#291D30" strokeWidth="1.6" />
+            <path d="M64 130 H100" stroke="#291D30" strokeWidth="1.6" opacity="0.5" strokeLinecap="round" />
+            <path d="M184 170 C 192 144, 176 132, 154 138 C 140 142, 140 158, 152 160" fill="none" stroke="#291D30" strokeWidth="2.2" strokeLinecap="round" />
+            {/* wired controller */}
+            <rect x="150" y="140" width="86" height="36" rx="16" fill="#B58DB6" stroke="#291D30" strokeWidth="2.8" />
+            <circle cx="170" cy="158" r="7" fill="#F7E6C9" stroke="#291D30" strokeWidth="1.8" />
+            <path d="M170 152 V164 M164 158 H176" stroke="#291D30" strokeWidth="1.4" />
+            <circle cx="216" cy="152" r="4" fill="#F7E6C9" stroke="#291D30" strokeWidth="1.4" />
+            <circle cx="224" cy="164" r="4" fill="#F7E6C9" stroke="#291D30" strokeWidth="1.4" />
+            {/* upright cases + small shelf */}
+            <use href={`#${uid}-case-edge`} x="240" y="96" width="10" height="54" />
+            <use href={`#${uid}-case-edge`} x="254" y="102" width="10" height="48" />
+            <use href={`#${uid}-case-edge`} x="268" y="92" width="10" height="58" />
+            <g transform="rotate(8 288 150)">
+              <use href={`#${uid}-case-edge`} x="282" y="92" width="10" height="58" />
+            </g>
+            <use href={`#${uid}-grain`} x="36" y="206" width="110" height="18" />
+            <use href={`#${uid}-hatch`} x="232" y="198" width="24" height="12" />
+            <path d="M214 74 C 224 64, 236 66, 244 74 M128 118 C 138 112, 150 114, 156 122" fill="none" stroke="#291D30" strokeWidth="1.1" opacity="0.22" strokeLinecap="round" />
+          </svg>
+        )}
+        {zone === "boardgames" && (
+          <svg viewBox="0 0 310 215" preserveAspectRatio="none" aria-hidden="true" focusable="false">
+            <ellipse cx="156" cy="190" rx="132" ry="16" fill="#291D30" opacity="0.16" />
+            {/* stacked boxes */}
+            <rect x="20" y="130" width="270" height="48" rx="4" fill="#B67C56" stroke="#291D30" strokeWidth="3.2" />
+            <path d="M20 146 H290 M132 130 V178" stroke="#291D30" strokeWidth="1.5" opacity="0.35" />
+            <rect x="58" y="94" width="196" height="40" rx="4" fill="#F7E6C9" stroke="#291D30" strokeWidth="3" />
+            <path d="M58 106 H254 M140 94 V134" stroke="#291D30" strokeWidth="1.3" opacity="0.32" />
+            <use href={`#${uid}-grain`} x="168" y="142" width="110" height="18" />
+            <use href={`#${uid}-hatch`} x="32" y="146" width="24" height="12" />
+            {/* loose dice */}
+            <g transform="rotate(-10 42 184)">
+              <rect x="32" y="176" width="18" height="18" rx="4" fill="#F7E6C9" stroke="#291D30" strokeWidth="2" />
+              <circle cx="37" cy="181" r="1.5" fill="#291D30" />
+              <circle cx="42" cy="185" r="1.5" fill="#291D30" />
+              <circle cx="47" cy="189" r="1.5" fill="#291D30" />
+            </g>
+            <g transform="rotate(12 270 186)">
+              <rect x="261" y="177" width="17" height="17" rx="4" fill="#D6B56F" stroke="#291D30" strokeWidth="2" />
+              <circle cx="266" cy="182" r="1.4" fill="#291D30" />
+              <circle cx="273" cy="189" r="1.4" fill="#291D30" />
+            </g>
+            {/* wooden playing piece */}
+            <path d="M238 66 C 228 66, 224 74, 228 80 C 220 86, 218 96, 224 106 L 240 106 C 246 96, 244 86, 236 80 C 240 74, 236 66, 226 66 Z" fill="#81533F" stroke="#291D30" strokeWidth="2.2" strokeLinejoin="round" transform="translate(24 -34) scale(0.95)" />
+            <path d="M112 60 C 120 50, 134 50, 142 58 M22 70 C 30 62, 40 62, 48 68" fill="none" stroke="#291D30" strokeWidth="1.1" opacity="0.22" strokeLinecap="round" />
+          </svg>
+        )}
+        {zone === "currently" && (
+          <svg viewBox="0 0 640 240" preserveAspectRatio="none" aria-hidden="true" focusable="false">
+            <ellipse cx="320" cy="212" rx="270" ry="20" fill="#291D30" opacity="0.16" />
+            {/* low oval coffee table */}
+            <ellipse cx="320" cy="176" rx="274" ry="42" fill="#81533F" stroke="#291D30" strokeWidth="4" />
+            <ellipse cx="320" cy="158" rx="274" ry="44" fill="#B67C56" stroke="#291D30" strokeWidth="4.2" />
+            <path d="M82 158 C 156 120, 484 120, 558 158" fill="none" stroke="#291D30" strokeWidth="1.4" opacity="0.2" />
+            <path d="M86 168 C 190 204, 450 204, 554 168" fill="none" stroke="#81533F" strokeWidth="2" opacity="0.35" />
+            <path d="M122 210 L110 232 M518 210 L530 232" stroke="#291D30" strokeWidth="4.2" strokeLinecap="round" />
+            <use href={`#${uid}-grain`} x="220" y="188" width="180" height="18" />
+            <use href={`#${uid}-hatch`} x="388" y="182" width="24" height="12" />
+            {/* mug + steam + bookmarks */}
+            <path d="M52 122 C 46 114, 56 108, 50 100 M66 120 C 60 112, 70 104, 64 96" fill="none" stroke="#291D30" strokeWidth="1.6" opacity="0.35" strokeLinecap="round" />
+            <path d="M40 126 H78 L74 154 H44 Z" fill="#F7E6C9" stroke="#291D30" strokeWidth="2.6" strokeLinejoin="round" />
+            <path d="M78 132 C 92 130, 92 148, 76 146" fill="none" stroke="#291D30" strokeWidth="2.4" strokeLinecap="round" />
+            <path d="M584 128 L602 150 L594 156 L580 134 Z" fill="#D98B7E" stroke="#291D30" strokeWidth="2" />
+            <path d="M18 162 L28 184 L20 190 L12 168 Z" fill="#7E9BB5" stroke="#291D30" strokeWidth="2" />
+            <path d="M604 176 C 616 166, 626 174, 620 186 C 612 194, 600 186, 604 176 Z" fill="#82A98C" stroke="#291D30" strokeWidth="2" />
+          </svg>
+        )}
+      </span>
+      <span className="room-zone-covers" aria-hidden="true">
+        {items.map((item, index) => {
+          const narrow = isNarrowZone && index % 4 === 3 && items.length > 4;
+          if (narrow) {
+            return (
+              <span
+                key={`${item.status}-${item._id}`}
+                className={`room-spine room-object room-object-${index}`}
+                style={{ "--spine-color": spineColor(item._id) } as React.CSSProperties}
+              />
+            );
+          }
+          const progress =
+            zone === "currently" && item.status === "currently"
+              ? getProgressDisplay(item)
+              : null;
+          return (
+            <span
+              key={`${item.status}-${item._id}`}
+              className={`room-cover shelf-case-${item.type} room-object room-object-${index}`}
+            >
+              <ShelfCover item={item} showBadges={false} />
+              {progress && (
+                <span className="room-progress-marker">
+                  {progress.hasProgress ? progress.progressLabel : "in progress"}
+                </span>
+              )}
+            </span>
+          );
+        })}
+      </span>
+      <span className="room-zone-label">
+        <span className="room-zone-label-title">{label}</span>
+        <span className="room-zone-count">{count}</span>
+      </span>
+    </button>
+  );
+}
+
+function LivingRoom({
+  allUnified,
+  onOpenZone,
+}: {
+  allUnified: UnifiedMedia[];
+  onOpenZone: (zone: RoomZoneId, sourceEl: HTMLButtonElement) => void;
+}) {
+  const uid = safeSvgId(useId());
+  const isMobile = useMediaQuery("(max-width: 767px)");
+  const previews = useMemo(() => {
+    const result = {} as Record<RoomZoneId, UnifiedMedia[]>;
+    for (const zone of ROOM_ZONE_IDS) {
+      result[zone] = getRoomPreviewItems(allUnified, zone, { isMobile });
+    }
+    return result;
+  }, [allUnified, isMobile]);
+  const counts = useMemo(() => {
+    const result = {} as Record<RoomZoneId, number>;
+    for (const zone of ROOM_ZONE_IDS) {
+      result[zone] = getRoomZoneItems(allUnified, zone).length;
+    }
+    return result;
+  }, [allUnified]);
+
+  return (
+    <section
+      className={`living-room ${isMobile ? "is-mobile" : "is-desktop"}`}
+      aria-label="Your living room collection"
+    >
+      <RoomSvgDefs uid={uid} />
+      <div className="living-room-scene">
+        <RoomBackdrop variant={isMobile ? "mobile" : "desktop"} uid={uid} />
+        {ROOM_ZONE_IDS.map((zone) => (
+          <RoomZone
+            key={zone}
+            zone={zone}
+            label={ZONE_META[zone].title}
+            count={counts[zone]}
+            items={previews[zone]}
+            uid={uid}
+            onOpen={onOpenZone}
+          />
+        ))}
+        {!isMobile && (
+          <div className="room-dust" aria-hidden="true">
+            {Array.from({ length: 6 }, (_, index) => (
+              <span key={index} />
+            ))}
+          </div>
+        )}
+      </div>
+    </section>
+  );
+}
+
+interface RatingStampState {
+  head: number;
+  heart: number;
+  headRating: number;
+  heartRating: number;
+  nonce: number;
+}
+
+function TasteStamp({
+  stamp,
+}: {
+  stamp: Pick<RatingStampState, "headRating" | "heartRating">;
+}) {
+  return (
+    <span className="taste-cell-stamp" aria-hidden="true">
+      <HeadHeartDial head={stamp.headRating} heart={stamp.heartRating} size={26} />
+    </span>
   );
 }
 
@@ -4961,6 +6444,8 @@ function PublicReviewPage({ reviewId }: { reviewId: string }) {
 function MediaDetailModal({
   item,
   readOnly,
+  ratingSystem = "head_heart",
+  onRatingSaved,
   onClose,
   onEdit,
   onComplete,
@@ -4972,6 +6457,13 @@ function MediaDetailModal({
 }: {
   item: UnifiedMedia;
   readOnly?: boolean;
+  ratingSystem?: RatingSystem;
+  onRatingSaved?: (result: {
+    ratingSystem: RatingSystem;
+    headRating?: number;
+    heartRating?: number;
+    rating?: number;
+  }) => void;
   onClose: () => void;
   onEdit: () => void;
   onComplete?: () => void;
@@ -4981,6 +6473,8 @@ function MediaDetailModal({
   onToast?: (message: string) => void;
   onOpenUsernameProfile?: (username: string) => void;
 }) {
+  const updateEntry = useMutation(api.mediaEntries.updateMediaEntry)
+    .withOptimisticUpdate(optimisticUpdateMediaEntry);
   const deleteEntry = useMutation(api.mediaEntries.deleteMediaEntry)
     .withOptimisticUpdate((store, args) => optimisticDeleteFromWorkspace(store, "library", args.id));
   const deleteWishlistItem = useMutation(api.wishlist.deleteWishlistItem)
@@ -5040,6 +6534,13 @@ function MediaDetailModal({
 
   const requestClose = useCallback(() => {
     if (closing) return;
+    const reduceMotion =
+      typeof window !== "undefined" &&
+      window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
+    if (reduceMotion) {
+      onClose();
+      return;
+    }
     setClosing(true);
     closeTimerRef.current = setTimeout(() => {
       onClose();
@@ -5056,6 +6557,77 @@ function MediaDetailModal({
   const wishlist = item.status === "wishlist" ? item : null;
   const currently = item.status === "currently" ? item : null;
   const dnf = item.status === "dnf" ? item : null;
+  const ratingBaselineRef = useRef<RatingDraftState>(
+    getInitialRatingDraft(entry, ratingSystem)
+  );
+  const [ratingEditorOpen, setRatingEditorOpen] = useState(false);
+  const [ratingDraft, setRatingDraft] = useState<RatingDraftState>(() =>
+    getInitialRatingDraft(entry, ratingSystem)
+  );
+  const [ratingCleared, setRatingCleared] = useState(false);
+  const [ratingSaving, setRatingSaving] = useState(false);
+  const [ratingError, setRatingError] = useState<string | null>(null);
+  const openRatingEditor = () => {
+    if (!entry) return;
+    const baseline = getInitialRatingDraft(entry, ratingSystem);
+    ratingBaselineRef.current = baseline;
+    setRatingDraft(baseline);
+    setRatingCleared(false);
+    setRatingError(null);
+    setRatingEditorOpen(true);
+  };
+  const closeRatingEditor = () => {
+    setRatingEditorOpen(false);
+    setRatingError(null);
+    setRatingCleared(false);
+    setRatingDraft(ratingBaselineRef.current);
+  };
+  const handleDraftSystemChange = (nextSystem: RatingSystem) => {
+    setRatingError(null);
+    setRatingCleared(nextSystem === "none");
+    setRatingDraft((prev) => {
+      if (nextSystem === prev.system) return prev;
+      if (nextSystem === "none") {
+        return { ...prev, system: "none", hasRating: false };
+      }
+      const baseline = ratingBaselineRef.current;
+      if (nextSystem === baseline.system && baseline.hasRating) {
+        return { ...baseline };
+      }
+      return {
+        ...prev,
+        system: nextSystem,
+        hasRating: false,
+        simpleRating: nextSystem === "thumbs" ? 1 : nextSystem === "stars_5" ? 4 : prev.simpleRating,
+      };
+    });
+  };
+  const canSaveRating = ratingDraft.hasRating || ratingCleared;
+  const handleSaveRating = async () => {
+    if (!entry || ratingSaving || !canSaveRating) return;
+    setRatingSaving(true);
+    setRatingError(null);
+    const draft = ratingDraft;
+    const payload = buildRatingPayload(draft);
+    try {
+      await updateEntry({ id: entry._id, ...payload });
+      onRatingSaved?.({
+        ratingSystem:
+          draft.hasRating && draft.system !== "none" ? draft.system : "none",
+        headRating: payload.headRating,
+        heartRating: payload.heartRating,
+        rating: payload.rating,
+      });
+      onToast?.(payload.clearRating ? "Rating cleared." : "Rating saved.");
+      onClose();
+    } catch (error) {
+      console.error("Failed to save rating:", error);
+      setRatingError("Couldn't save that rating. Your draft is still here — try again.");
+      onToast?.("Could not save rating.");
+    } finally {
+      setRatingSaving(false);
+    }
+  };
   const typeInfo = MEDIA_TYPES.find((t) => t.value === item.type);
   const normalizedScore = entry ? getNormalizedScore(entry) : null;
   const viewerRef = entry
@@ -5352,20 +6924,97 @@ function MediaDetailModal({
           {(entry
             ? !readOnly || normalizedScore !== null || isHeadHeartEntry(entry)
             : !readOnly) && (
-            <div className="detail-scorecard">
+            <div className={`detail-scorecard ${ratingEditorOpen ? "is-rating" : ""}`}>
               <div className="detail-scorecard-main">
                 {entry && <RatingBadge entry={entry} size={44} />}
-                {!readOnly && (
-                  <button
-                    ref={friendRatingsTriggerRef}
-                    type="button"
-                    className="friend-ratings-link"
-                    onClick={() => setShowFriendRatings(true)}
-                  >
-                    Friends who rated this →
-                  </button>
-                )}
+                <div className="detail-scorecard-actions">
+                  {entry && !readOnly && (
+                    <button
+                      type="button"
+                      className="btn btn-ghost btn-sm detail-rate-toggle"
+                      aria-expanded={ratingEditorOpen}
+                      onClick={() =>
+                        ratingEditorOpen ? closeRatingEditor() : openRatingEditor()
+                      }
+                    >
+                      {ratingEditorOpen
+                        ? "Close rating"
+                        : normalizedScore !== null || isHeadHeartEntry(entry)
+                        ? "Change rating"
+                        : "Rate"}
+                    </button>
+                  )}
+                  {!readOnly && (
+                    <button
+                      ref={friendRatingsTriggerRef}
+                      type="button"
+                      className="friend-ratings-link"
+                      onClick={() => setShowFriendRatings(true)}
+                    >
+                      Friends who rated this →
+                    </button>
+                  )}
+                </div>
               </div>
+              {entry && !readOnly && ratingEditorOpen && (
+                <div className="detail-rating-editor">
+                  <FlexibleRatingPicker
+                    system={ratingDraft.system}
+                    hasRating={ratingDraft.hasRating}
+                    headRating={ratingDraft.headRating}
+                    heartRating={ratingDraft.heartRating}
+                    simpleRating={ratingDraft.simpleRating}
+                    onChangeSystem={handleDraftSystemChange}
+                    onChangeHeadHeart={(head, heart) => {
+                      setRatingError(null);
+                      setRatingCleared(false);
+                      setRatingDraft((prev) => ({
+                        ...prev,
+                        headRating: head,
+                        heartRating: heart,
+                        hasRating: true,
+                      }));
+                    }}
+                    onChangeSimple={(value) => {
+                      setRatingError(null);
+                      setRatingCleared(false);
+                      setRatingDraft((prev) => ({
+                        ...prev,
+                        simpleRating: value,
+                        hasRating: true,
+                      }));
+                    }}
+                    onClear={() => {
+                      setRatingError(null);
+                      setRatingCleared(true);
+                      setRatingDraft((prev) => ({ ...prev, hasRating: false }));
+                    }}
+                  />
+                  {ratingError && (
+                    <p className="detail-rating-error" role="alert">
+                      {ratingError}
+                    </p>
+                  )}
+                  <div className="detail-rating-actions">
+                    <button
+                      type="button"
+                      className="btn btn-ghost btn-sm"
+                      onClick={closeRatingEditor}
+                      disabled={ratingSaving}
+                    >
+                      Cancel
+                    </button>
+                    <button
+                      type="button"
+                      className="btn btn-primary btn-sm"
+                      onClick={() => void handleSaveRating()}
+                      disabled={ratingSaving || !canSaveRating}
+                    >
+                      {ratingSaving ? "Saving…" : "Save rating"}
+                    </button>
+                  </div>
+                </div>
+              )}
             </div>
           )}
 
@@ -6177,6 +7826,8 @@ function MediaModal({
   existing,
   initialStatus = "library",
   initialType,
+  preferInitialStatus = false,
+  preferInitialType = false,
   ratingSystem,
   existingTags = [],
   workspace,
@@ -6189,6 +7840,8 @@ function MediaModal({
   existing?: UnifiedMedia;
   initialStatus?: AppMode;
   initialType?: MediaType;
+  preferInitialStatus?: boolean;
+  preferInitialType?: boolean;
   ratingSystem: RatingSystem;
   existingTags?: string[];
   workspace?: WorkspaceData | null;
@@ -6237,6 +7890,7 @@ function MediaModal({
   const [status, setStatus] = useState<AppMode>(() => {
     if (existing) return existing.status;
     if (initialPick) return initialStatus;
+    if (preferInitialStatus) return initialStatus;
     try {
       const remembered = localStorage.getItem("headandheart_last_status") as AppMode | null;
       if (remembered && ["library", "currently", "wishlist", "dnf"].includes(remembered)) return remembered;
@@ -6251,6 +7905,7 @@ function MediaModal({
   const [type, setType] = useState<MediaType>(() => {
     if (existing) return existing.type;
     if (initialPick) return initialPick.type;
+    if (preferInitialType && initialType) return initialType;
     try {
       const remembered = localStorage.getItem("headandheart_last_media_type") as MediaType | null;
       if (remembered && MEDIA_TYPES.some((m) => m.value === remembered)) return remembered;
@@ -6388,33 +8043,14 @@ function MediaModal({
 
   const dialogRef = useModalDialog(onClose);
 
-  const buildRatingPayload = () => {
-    if (!hasRating || activeRatingSystem === "none") {
-      return {
-        headRating: undefined,
-        heartRating: undefined,
-        rating: undefined,
-        ratingSystem: undefined,
-        clearRating: true,
-      };
-    }
-    if (activeRatingSystem === "head_heart") {
-      return {
-        headRating,
-        heartRating,
-        rating: undefined,
-        ratingSystem: "head_heart" as const,
-        clearRating: false,
-      };
-    }
-    return {
-      headRating: undefined,
-      heartRating: undefined,
-      rating: simpleRating,
-      ratingSystem: activeRatingSystem,
-      clearRating: false,
-    };
-  };
+  const ratingPayload = () =>
+    buildRatingPayload({
+      system: activeRatingSystem,
+      hasRating,
+      headRating,
+      heartRating,
+      simpleRating,
+    });
 
   type SavedTarget = { status: AppMode; id: string };
 
@@ -6498,7 +8134,7 @@ function MediaModal({
     try {
       if (isEditing && existing) {
         if (existing.status !== status) {
-          const r = buildRatingPayload();
+          const r = ratingPayload();
           const movedId = await moveItemStatus({
             fromStatus: existing.status,
             toStatus: status,
@@ -6531,7 +8167,7 @@ function MediaModal({
           attachCatalogInBackground({ status, id: movedId }, backgroundCatalog, fillCreatorFromCatalog, fillReleaseYearFromCatalog);
           onSuccess?.(`Moved to ${statusLabel(status)}.`);
         } else if (existing.status === "library") {
-          const r = buildRatingPayload();
+          const r = ratingPayload();
           await updateEntry({
             id: existing._id,
             catalogId: catalogId ?? null,
@@ -6619,7 +8255,7 @@ function MediaModal({
         existingMatch.status !== "library" &&
         existingMatch.status !== status
       ) {
-        const r = status === "library" ? buildRatingPayload() : null;
+        const r = status === "library" ? ratingPayload() : null;
         const mergedTags = mergeTags(existingMatch.tags, finalTags);
         const mergedNotes = resolveMovedNotes(existingMatch.notes, trimmedNotes);
         const mergedReleaseYear = parsedReleaseYear ?? existingMatch.releaseYear;
@@ -6708,7 +8344,7 @@ function MediaModal({
         onSuccess?.(`Moved from ${statusLabel(existingMatch.status)} to ${statusLabel(status)}.`);
       } else {
         if (status === "library") {
-          const r = buildRatingPayload();
+          const r = ratingPayload();
           const createdId = await addEntry({
             catalogId,
             title: trimmedTitle,
@@ -8234,9 +9870,6 @@ function HeadHeartRerateModal({
                   <strong>{getOriginalRatingLabel(current)}</strong>
                 </div>
               </div>
-              <span className="rerate-original-note">
-                For reference — saving replaces it with your new Head &amp; Heart rating.
-              </span>
             </div>
 
             {current.notes && (
@@ -8247,13 +9880,8 @@ function HeadHeartRerateModal({
             )}
 
             <div className="rating-picker-box rerate-picker">
-              <div className="flex items-center justify-between gap-2 flex-wrap mb-2">
-                <span className="text-xs opacity-70">New Head &amp; Heart rating</span>
-                {headRating !== null && heartRating !== null && (
-                  <span className="text-xs opacity-70" aria-live="polite">
-                    Head {headRating} · Heart {heartRating}
-                  </span>
-                )}
+              <div className="rerate-picker-label">
+                New Head &amp; Heart rating
               </div>
               <RatingGrid
                 headRating={headRating}
@@ -8265,14 +9893,7 @@ function HeadHeartRerateModal({
               />
             </div>
 
-            <p className="rerate-preserve-note">
-              Your date, notes, tags, favourite, cover, creator, title links and list memberships stay untouched.
-            </p>
-
             <div className="rerate-footer">
-              <button type="button" className="btn btn-ghost btn-sm" onClick={onClose}>
-                Close
-              </button>
               <div className="rerate-footer-actions">
                 <button
                   type="button"
@@ -8308,20 +9929,33 @@ function RatingGrid({
   heartRating: number | null;
   onSelect: (head: number, heart: number) => void;
 }) {
+  const [preview, setPreview] = useState<{ head: number; heart: number } | null>(null);
+  const selected =
+    headRating !== null && heartRating !== null
+      ? { head: headRating, heart: heartRating }
+      : null;
+  const shown = preview ?? selected;
   const cells = [];
   for (let row = 0; row < 6; row++) {
     for (let col = 0; col < 6; col++) {
       const heart = col;
       const head = 5 - row;
-      const isSelected = headRating !== null && heartRating !== null && head === headRating && heart === heartRating;
+      const isSelected = Boolean(selected && selected.head === head && selected.heart === heart);
+      const isPreviewed = Boolean(preview && preview.head === head && preview.heart === heart);
       const index = row * 6 + col;
-      const isTabStop = isSelected || (headRating === null && heartRating === null && index === 0);
+      const isTabStop = isSelected || (selected === null && index === 0);
       cells.push(
         <button
           key={`${head}-${heart}`}
           type="button"
-          className={`rating-cell ${isSelected ? "selected" : ""}`}
+          className={`rating-cell ${isSelected ? "selected" : ""} ${isPreviewed ? "previewed" : ""}`}
           onClick={() => onSelect(head, heart)}
+          onMouseEnter={() => setPreview({ head, heart })}
+          onFocus={() => setPreview({ head, heart })}
+          onBlur={(event) => {
+            const grid = event.currentTarget.closest(".rating-grid");
+            if (!grid?.contains(event.relatedTarget as Node | null)) setPreview(null);
+          }}
           title={`Head ${head}, Heart ${heart}`}
           aria-label={`Head ${head}, Heart ${heart}`}
           aria-pressed={isSelected}
@@ -8351,12 +9985,26 @@ function RatingGrid({
       <div className="rating-grid-container">
         <div className="rating-axis left">Head</div>
         <div className="rating-axis bottom">Heart</div>
-        <div className="rating-grid">{cells}</div>
+        <div className="rating-grid" onMouseLeave={() => setPreview(null)}>
+          {cells}
+        </div>
       </div>
       <div className="rating-display">
-        {headRating !== null && heartRating !== null
-          ? <HeadHeartDial head={headRating} heart={heartRating} size={64} />
-          : "Tap a square to rate, or leave blank"}
+        {shown ? (
+          <>
+            <HeadHeartDial head={shown.head} heart={shown.heart} size={64} />
+            <span className="rating-display-caption">
+              {preview ? "Preview" : "Selected"} · Head {shown.head} · Heart {shown.heart}
+            </span>
+          </>
+        ) : (
+          "Tap a square to rate, or leave blank"
+        )}
+        <span className="sr-only" aria-live="polite">
+          {shown
+            ? `${preview ? "Preview" : "Selected"}: Head ${shown.head}, Heart ${shown.heart}`
+            : ""}
+        </span>
       </div>
     </div>
   );

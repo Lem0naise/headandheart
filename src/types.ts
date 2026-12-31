@@ -34,6 +34,7 @@ export const COLOR_THEMES: { id: ColorThemeId; label: string; swatch: string }[]
 ];
 
 export type ProfileShowcaseMode = "all" | "each" | MediaType;
+export type ProfileFavorites = Partial<Record<ProfileShowcaseMode, Id<"mediaEntries">[]>>;
 
 export const PROFILE_SHOWCASE_OPTIONS: {
   value: ProfileShowcaseMode;
@@ -134,6 +135,7 @@ export interface UserSettings {
   bio?: string;
   avatarUrl?: string;
   profileShowcase?: ProfileShowcaseMode;
+  profileFavorites?: ProfileFavorites;
   profileVisibility?: ProfileVisibility;
   statsVisibility?: StatsVisibility;
   yearlyGoals?: YearlyGoal[];
@@ -526,6 +528,220 @@ export function isHeadHeartEntry<T extends RatingFields>(
   return e.headRating != null && e.heartRating != null;
 }
 
+export interface TasteCoordinate {
+  head: number;
+  heart: number;
+}
+
+export interface TasteGridCell {
+  /** Head axis coordinate, 0–5 (higher is more craft / thought). */
+  head: number;
+  /** Heart axis coordinate, 0–5 (higher is more enjoyment / love). */
+  heart: number;
+  count: number;
+  /** Most recently finished entry in this cell. */
+  latest: HeadHeartEntry | null;
+  /** All entries in this cell, newest finish first. */
+  entries: HeadHeartEntry[];
+}
+
+export interface TasteGrid {
+  /** Six rows from Head 5 (top) down to Head 0 (bottom). */
+  rows: TasteGridCell[][];
+  /** Total Head & Heart entries placed on the grid. */
+  ratedCount: number;
+  occupiedCells: number;
+  maxCount: number;
+}
+
+/**
+ * Returns the 6×6 grid coordinate for a Head & Heart entry.
+ * Stars, thumbs, unrated entries, and stale mismatched systems return null —
+ * we never infer a second axis for a single-axis rating.
+ */
+export function getHeadHeartCell(entry: RatingFields): TasteCoordinate | null {
+  if (!isHeadHeartEntry(entry)) return null;
+  if (entry.ratingSystem && entry.ratingSystem !== "head_heart") return null;
+  const head = Math.floor(entry.headRating);
+  const heart = Math.floor(entry.heartRating);
+  if (head < 0 || head > 5 || heart < 0 || heart > 5) return null;
+  return { head, heart };
+}
+
+/**
+ * Buckets Head & Heart entries into the shared 6×6 taste grid.
+ * Rows run top (Head 5) to bottom (Head 0); columns run left (Heart 0) to
+ * right (Heart 5). Entries inside each cell are sorted newest finish first.
+ */
+export function buildTasteGrid(entries: readonly MediaEntry[]): TasteGrid {
+  const rows: TasteGridCell[][] = Array.from({ length: 6 }, (_, row) =>
+    Array.from({ length: 6 }, (_, col) => ({
+      head: 5 - row,
+      heart: col,
+      count: 0,
+      latest: null as HeadHeartEntry | null,
+      entries: [] as HeadHeartEntry[],
+    }))
+  );
+
+  let ratedCount = 0;
+  for (const entry of entries) {
+    const coord = getHeadHeartCell(entry);
+    if (!coord) continue;
+    const cell = rows[5 - coord.head][coord.heart];
+    cell.entries.push(entry as HeadHeartEntry);
+    ratedCount++;
+  }
+
+  let occupiedCells = 0;
+  let maxCount = 0;
+  for (const row of rows) {
+    for (const cell of row) {
+      if (cell.entries.length === 0) continue;
+      cell.entries.sort(
+        (a, b) =>
+          b.dateWatched - a.dateWatched ||
+          a.title.localeCompare(b.title) ||
+          a._id.localeCompare(b._id)
+      );
+      cell.count = cell.entries.length;
+      cell.latest = cell.entries[0];
+      occupiedCells++;
+      if (cell.count > maxCount) maxCount = cell.count;
+    }
+  }
+
+  return { rows, ratedCount, occupiedCells, maxCount };
+}
+
+/** Filters a unified collection to entries filed at one Head & Heart coordinate. */
+export function filterUnifiedByTasteCell(
+  items: readonly UnifiedMedia[],
+  head: number,
+  heart: number
+): UnifiedMedia[] {
+  return items.filter((item) => {
+    if (item.status !== "library") return false;
+    const coord = getHeadHeartCell(item);
+    return coord !== null && coord.head === head && coord.heart === heart;
+  });
+}
+
+/** Deterministic handwritten caption for a taste-map cell. */
+export function describeTasteCell(head: number, heart: number, count: number): string {
+  const prefix = `Head ${head} · Heart ${heart}`;
+  if (count <= 0) return `${prefix} — nothing filed here yet.`;
+  const noun = count === 1 ? "thing" : "things";
+  let clause: string;
+  if (head >= 3 && heart >= 3) {
+    clause = "you loved with your whole heart.";
+  } else if (head >= 3 && heart <= 2) {
+    clause = "you admired more than you enjoyed.";
+  } else if (head <= 2 && heart >= 3) {
+    clause = "you adored despite yourself.";
+  } else {
+    clause = "that never quite won you over.";
+  }
+  return `${prefix} — ${count} ${noun} ${clause}`;
+}
+
+export interface RatingDraftState {
+  system: RatingSystem;
+  hasRating: boolean;
+  headRating: number;
+  heartRating: number;
+  simpleRating: number;
+}
+
+export interface EntryRatingPayload {
+  headRating: number | undefined;
+  heartRating: number | undefined;
+  rating: number | undefined;
+  ratingSystem: Exclude<RatingSystem, "none"> | undefined;
+  clearRating: boolean;
+}
+
+export function normalizeEditableRatingSystem(
+  system: string | undefined,
+  fallback: RatingSystem = "head_heart"
+): RatingSystem {
+  const raw = system ?? fallback;
+  if (raw === "score_10") return "stars_5";
+  if (raw === "head_heart" || raw === "stars_5" || raw === "thumbs" || raw === "none") {
+    return raw;
+  }
+  return fallback;
+}
+
+/** Initial draft state for editing an entry's rating in a picker. */
+export function getInitialRatingDraft(
+  entry: RatingFields | null | undefined,
+  defaultSystem: RatingSystem
+): RatingDraftState {
+  const fallback = normalizeEditableRatingSystem(defaultSystem, "head_heart");
+  const rawSystem =
+    entry?.ratingSystem ??
+    (entry && entry.headRating != null && entry.heartRating != null
+      ? "head_heart"
+      : fallback);
+  const system = normalizeEditableRatingSystem(rawSystem, fallback);
+  const hasHeadHeart = entry?.headRating != null && entry?.heartRating != null;
+  const hasSimple = entry?.rating != null;
+  const hasRating =
+    system === "none"
+      ? false
+      : system === "head_heart"
+      ? hasHeadHeart
+      : hasSimple;
+  const rawSimple = entry?.rating;
+  const simpleRating =
+    system === "thumbs"
+      ? rawSimple === 0
+        ? 0
+        : 1
+      : rawSimple != null
+      ? (entry?.ratingSystem as string) === "score_10"
+        ? Math.max(0.5, Math.min(5, Math.round(rawSimple) / 2))
+        : Math.max(0.5, Math.min(5, rawSimple))
+      : 4;
+  return {
+    system,
+    hasRating,
+    headRating: entry?.headRating ?? 3,
+    heartRating: entry?.heartRating ?? 3,
+    simpleRating,
+  };
+}
+
+/** Builds the exact rating mutation payload used by MediaModal and inline rating. */
+export function buildRatingPayload(draft: RatingDraftState): EntryRatingPayload {
+  if (!draft.hasRating || draft.system === "none") {
+    return {
+      headRating: undefined,
+      heartRating: undefined,
+      rating: undefined,
+      ratingSystem: undefined,
+      clearRating: true,
+    };
+  }
+  if (draft.system === "head_heart") {
+    return {
+      headRating: draft.headRating,
+      heartRating: draft.heartRating,
+      rating: undefined,
+      ratingSystem: "head_heart",
+      clearRating: false,
+    };
+  }
+  return {
+    headRating: undefined,
+    heartRating: undefined,
+    rating: draft.simpleRating,
+    ratingSystem: draft.system,
+    clearRating: false,
+  };
+}
+
 const RATING_TYPE_ORDER: readonly Exclude<RatingTypeFilter, "all">[] = [
   "head_heart",
   "stars_5",
@@ -810,6 +1026,124 @@ export function sortUnifiedItems(
       break;
   }
   return sorted;
+}
+
+export type RoomZoneId = "books" | "screen" | "games" | "boardgames" | "currently";
+
+export const ROOM_ZONE_IDS: readonly RoomZoneId[] = [
+  "books",
+  "screen",
+  "games",
+  "boardgames",
+  "currently",
+];
+
+export type RoomScreenFilter = "all" | "movie" | "tvshow";
+
+function roomZonePool(
+  items: readonly UnifiedMedia[],
+  zone: RoomZoneId,
+  screen: RoomScreenFilter = "all"
+): UnifiedMedia[] {
+  switch (zone) {
+    case "books":
+      return items.filter((item) => item.status === "library" && item.type === "book");
+    case "screen":
+      return items.filter(
+        (item) =>
+          item.status === "library" &&
+          (item.type === "movie" || item.type === "tvshow") &&
+          (screen === "all" || item.type === screen)
+      );
+    case "games":
+      return items.filter((item) => item.status === "library" && item.type === "videogame");
+    case "boardgames":
+      return items.filter((item) => item.status === "library" && item.type === "boardgame");
+    case "currently":
+      return items.filter((item) => item.status === "currently");
+  }
+}
+
+/** Full collection membership for one piece of living-room furniture. */
+export function getRoomZoneItems(
+  items: readonly UnifiedMedia[],
+  zone: RoomZoneId,
+  options: { screen?: RoomScreenFilter } = {}
+): UnifiedMedia[] {
+  return sortUnifiedItems(
+    roomZonePool(items, zone, options.screen ?? "all"),
+    "dateNewest"
+  );
+}
+
+function selectPreviewWithReserve(
+  pool: readonly UnifiedMedia[],
+  limit: number,
+  reserve: number
+): UnifiedMedia[] {
+  if (pool.length <= limit) return sortUnifiedItems(pool, "dateNewest");
+  const recent = sortUnifiedItems(pool, "dateNewest");
+  const recentSlots = Math.max(0, limit - reserve);
+  const selected: UnifiedMedia[] = recent.slice(0, recentSlots);
+  const seen = new Set(selected.map((item) => item._id));
+  const library = pool.filter((item) => item.status === "library");
+  const rated = sortUnifiedItems(library, "rating");
+  for (const item of rated) {
+    if (selected.length >= limit) break;
+    if (seen.has(item._id)) continue;
+    selected.push(item);
+    seen.add(item._id);
+  }
+  for (const item of recent) {
+    if (selected.length >= limit) break;
+    if (seen.has(item._id)) continue;
+    selected.push(item);
+    seen.add(item._id);
+  }
+  return selected;
+}
+
+/**
+ * Preview objects placed on a furniture piece. Newest activity leads, with two
+ * slots reserved for the highest-rated remaining library entries. Mobile rooms
+ * show at most four objects per zone.
+ */
+export function getRoomPreviewItems(
+  items: readonly UnifiedMedia[],
+  zone: RoomZoneId,
+  options: { isMobile?: boolean; screen?: RoomScreenFilter } = {}
+): UnifiedMedia[] {
+  const pool = getRoomZoneItems(items, zone, { screen: options.screen });
+  if (pool.length === 0) return [];
+  const desktopLimits: Record<RoomZoneId, number> = {
+    books: 8,
+    screen: 8,
+    games: 6,
+    boardgames: 5,
+    currently: 6,
+  };
+  const limit = options.isMobile ? 4 : desktopLimits[zone];
+
+  if (zone === "screen") {
+    const half = Math.max(1, Math.floor(limit / 2));
+    const movies = selectPreviewWithReserve(
+      pool.filter((item) => item.type === "movie"),
+      half,
+      Math.min(1, half)
+    );
+    const shows = selectPreviewWithReserve(
+      pool.filter((item) => item.type === "tvshow"),
+      half,
+      Math.min(1, half)
+    );
+    const combined = sortUnifiedItems([...movies, ...shows], "dateNewest");
+    if (combined.length >= limit) return combined.slice(0, limit);
+    const seen = new Set(combined.map((item) => item._id));
+    const extra = sortUnifiedItems(pool, "dateNewest").filter((item) => !seen.has(item._id));
+    return [...combined, ...extra].slice(0, limit);
+  }
+
+  return selectPreviewWithReserve(pool, limit, Math.min(2, limit));
 }
 
 /** Filters the unified journal list and returns it sorted by `sortOption`. */

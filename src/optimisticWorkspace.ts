@@ -31,14 +31,31 @@ function patchCollectionItem<T extends { _id: string }>(
   return items.map((item) => {
     if (item._id !== id) return item;
     const next: Record<string, unknown> = { ...item };
+    const ratingSystemArg = args.ratingSystem as string | undefined;
+    const clearRatingArg = args.clearRating === true || ratingSystemArg === "none";
+    const ratingModeHandled = clearRatingArg || ratingSystemArg !== undefined;
+    if (clearRatingArg) {
+      delete next.headRating;
+      delete next.heartRating;
+      delete next.rating;
+      delete next.ratingSystem;
+    } else if (ratingSystemArg === "head_heart") {
+      next.ratingSystem = "head_heart";
+      next.headRating = args.headRating;
+      next.heartRating = args.heartRating;
+      delete next.rating;
+    } else if (ratingSystemArg !== undefined) {
+      next.ratingSystem = ratingSystemArg;
+      next.rating = args.rating;
+      delete next.headRating;
+      delete next.heartRating;
+    }
     for (const [key, value] of Object.entries(args)) {
       if (value === undefined) continue;
-      if (key === "clearRating" && value === true) {
-        delete next.headRating;
-        delete next.heartRating;
-        delete next.rating;
-        delete next.ratingSystem;
-      } else if (key === "clearRating" || key === "id" || key === "notesSpoiler" || key === "isFavorite") {
+      if (ratingModeHandled && (key === "headRating" || key === "heartRating" || key === "rating" || key === "ratingSystem")) {
+        continue;
+      }
+      if (key === "clearRating" || key === "id" || key === "notesSpoiler" || key === "isFavorite") {
         if (key === "notesSpoiler") next.notesSpoiler = value ? true : undefined;
         else if (key === "isFavorite") {
           next.isFavorite = value ? true : undefined;

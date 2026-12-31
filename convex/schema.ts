@@ -53,6 +53,16 @@ const profileShowcaseValidator = v.union(
     v.literal("boardgame")
 );
 
+const profileFavoritesValidator = v.object({
+    all: v.optional(v.array(v.id("mediaEntries"))),
+    each: v.optional(v.array(v.id("mediaEntries"))),
+    movie: v.optional(v.array(v.id("mediaEntries"))),
+    book: v.optional(v.array(v.id("mediaEntries"))),
+    tvshow: v.optional(v.array(v.id("mediaEntries"))),
+    videogame: v.optional(v.array(v.id("mediaEntries"))),
+    boardgame: v.optional(v.array(v.id("mediaEntries"))),
+});
+
 const relogValidator = v.object({
     id: v.string(),
     date: v.number(),
@@ -115,6 +125,7 @@ export default defineSchema({
         bio: v.optional(v.string()),
         avatarStorageId: v.optional(v.id("_storage")),
         profileShowcase: v.optional(profileShowcaseValidator),
+        profileFavorites: v.optional(profileFavoritesValidator),
         profileVisibility: v.optional(
             v.object({
                 showTopMovies: v.boolean(),

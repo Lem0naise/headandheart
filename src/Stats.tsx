@@ -8,6 +8,7 @@ import { HeadHeartDial } from "./HeadHeartDial";
 import type { Id } from "../convex/_generated/dataModel";
 import {
     DEFAULT_STATS_VISIBILITY,
+    buildTasteGrid,
     computeJournalStats,
     computeYearLongestWeekStreak,
     countEntriesByMediaType,
@@ -1460,48 +1461,43 @@ export function MediaTypeFilterBar({
 }
 
 export function TasteGalaxy({ entries }: { entries: HeadHeartEntry[] }) {
-    const grid = Array(6).fill(0).map(() => Array(6).fill(0));
-    let maxCount = 0;
-
-    entries.forEach((e) => {
-        const row = 5 - Math.floor(e.headRating);
-        const col = Math.floor(e.heartRating);
-        if (row >= 0 && row < 6 && col >= 0 && col < 6) {
-            grid[row][col]++;
-            maxCount = Math.max(maxCount, grid[row][col]);
-        }
-    });
+    const grid = useMemo(() => buildTasteGrid(entries), [entries]);
 
     return (
         <div className="relative inline-block">
             <div className="grid grid-cols-6 gap-1 w-[240px] h-[240px]">
-                {grid.map((row, rIndex) =>
-                    row.map((count, cIndex) => {
-                        const intensity = maxCount > 0 ? count / maxCount : 0;
-                        const avgRating = ((5 - rIndex) + cIndex) / 2;
-                        const hue = 20 + (avgRating / 5) * 110;
+                {grid.rows.map((row) =>
+                    row.map((cell) => {
+                        const count = cell.count;
+                        const intensity = grid.maxCount > 0 ? count / grid.maxCount : 0;
+                        const accent =
+                            cell.heart >= 3
+                                ? "var(--hh-heart)"
+                                : cell.heart <= 2
+                                ? "var(--hh-head)"
+                                : `color-mix(in srgb, var(--hh-head) 50%, var(--hh-heart))`;
                         const cellStyle =
                             count === 0
                                 ? { backgroundColor: "var(--tape)", color: "transparent" }
                                 : {
-                                      backgroundColor: `hsl(${hue}, ${34 + intensity * 22}%, ${76 - intensity * 22}%)`,
-                                      color: "#3a2b3a",
+                                      backgroundColor: `color-mix(in srgb, ${accent} ${24 + intensity * 64}%, var(--paper-surface))`,
+                                      color: intensity >= 0.45 ? "var(--desk)" : "var(--app-text)",
                                   };
                         return (
                             <button
-                                key={`${rIndex}-${cIndex}`}
+                                key={`${cell.head}-${cell.heart}`}
                                 type="button"
                                 className="rounded-sm flex items-center justify-center text-xs font-bold relative group"
                                 style={cellStyle}
-                                title={`Head ${5 - rIndex}, Heart ${cIndex}: ${count} ${count === 1 ? "entry" : "entries"}`}
-                                aria-label={`Head ${5 - rIndex}, Heart ${cIndex}: ${count} ${count === 1 ? "entry" : "entries"}`}
+                                title={`Head ${cell.head}, Heart ${cell.heart}: ${count} ${count === 1 ? "entry" : "entries"}`}
+                                aria-label={`Head ${cell.head}, Heart ${cell.heart}: ${count} ${count === 1 ? "entry" : "entries"}`}
                             >
                                 {count > 0 && count}
                                 <span
                                     className="absolute bottom-full mb-1 left-1/2 -translate-x-1/2 hidden group-hover:block group-focus:block text-xs p-1 rounded whitespace-nowrap z-10 pointer-events-none"
                                     style={{ background: "var(--paper-surface)", color: "var(--app-text)", border: "1px solid var(--app-border)" }}
                                 >
-                                    Head {5 - rIndex}, Heart {cIndex} · {count} {count === 1 ? "entry" : "entries"}
+                                    Head {cell.head}, Heart {cell.heart} · {count} {count === 1 ? "entry" : "entries"}
                                 </span>
                             </button>
                         );
