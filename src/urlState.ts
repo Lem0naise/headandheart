@@ -1,10 +1,13 @@
-import type {
-  AppMode,
-  MediaType,
-  RatingTypeFilter,
-  RoutePath,
-  SortOption,
-  StatusFilter,
+import {
+  ROOM_ZONE_IDS,
+  type AppMode,
+  type MediaType,
+  type RatingTypeFilter,
+  type RoomScreenFilter,
+  type RoomZoneId,
+  type RoutePath,
+  type SortOption,
+  type StatusFilter,
 } from "./types";
 
 export type AppView = "home" | "stats" | "wrapped" | "lists" | "profile" | "friends" | "settings";
@@ -27,10 +30,14 @@ export interface InspectingKey {
 }
 
 export type HomeLayout = "shelf" | "journal";
+export type RoomZoneSort = "recent" | "rating" | "alpha";
 
 export interface HomeUiState {
   view: AppView;
   layout: HomeLayout;
+  zone: RoomZoneId | null;
+  zoneSort: RoomZoneSort;
+  zoneScreen: RoomScreenFilter;
   statusFilter: StatusFilter;
   typeFilter: MediaType | "all";
   tagFilter: string | null;
@@ -46,6 +53,9 @@ export interface HomeUiState {
 export const DEFAULT_HOME_UI_STATE: HomeUiState = {
   view: "home",
   layout: "shelf",
+  zone: null,
+  zoneSort: "recent",
+  zoneScreen: "all",
   statusFilter: "all",
   typeFilter: "all",
   tagFilter: null,
@@ -143,6 +153,20 @@ export function parseHomeState(search: string): HomeUiState {
   const layoutRaw = params.get("layout");
   const layout: HomeLayout = layoutRaw === "journal" ? "journal" : "shelf";
 
+  const zoneRaw = params.get("zone");
+  const zone: RoomZoneId | null =
+    zoneRaw && (ROOM_ZONE_IDS as readonly string[]).includes(zoneRaw)
+      ? (zoneRaw as RoomZoneId)
+      : null;
+
+  const zoneSortRaw = params.get("zoneSort");
+  const zoneSort: RoomZoneSort =
+    zoneSortRaw === "rating" || zoneSortRaw === "alpha" ? zoneSortRaw : "recent";
+
+  const zoneScreenRaw = params.get("screen");
+  const zoneScreen: RoomScreenFilter =
+    zoneScreenRaw === "movie" || zoneScreenRaw === "tvshow" ? zoneScreenRaw : "all";
+
   const statusRaw = params.get("status");
   const statusFilter =
     statusRaw && STATUS_FILTERS.includes(statusRaw as StatusFilter)
@@ -210,6 +234,9 @@ export function parseHomeState(search: string): HomeUiState {
   return {
     view,
     layout,
+    zone,
+    zoneSort,
+    zoneScreen,
     statusFilter,
     typeFilter,
     tagFilter,
@@ -227,6 +254,9 @@ export function isDefaultHomeState(state: HomeUiState): boolean {
   return (
     state.view === DEFAULT_HOME_UI_STATE.view &&
     state.layout === DEFAULT_HOME_UI_STATE.layout &&
+    state.zone === DEFAULT_HOME_UI_STATE.zone &&
+    state.zoneSort === DEFAULT_HOME_UI_STATE.zoneSort &&
+    state.zoneScreen === DEFAULT_HOME_UI_STATE.zoneScreen &&
     state.statusFilter === DEFAULT_HOME_UI_STATE.statusFilter &&
     state.typeFilter === DEFAULT_HOME_UI_STATE.typeFilter &&
     state.tagFilter === null &&
@@ -243,6 +273,9 @@ export function isDefaultHomeState(state: HomeUiState): boolean {
 /** Serializes UI state into a clean, shareable home URL, omitting defaults. */
 export function serializeHomeState(state: HomeUiState, hash?: string): string {
   const params = new URLSearchParams();
+  if (state.zone) params.set("zone", state.zone);
+  if (state.zoneSort !== "recent") params.set("zoneSort", state.zoneSort);
+  if (state.zoneScreen !== "all") params.set("screen", state.zoneScreen);
   if (state.layout === "journal") params.set("layout", "journal");
   if (state.statusFilter !== "all") params.set("status", state.statusFilter);
   if (state.typeFilter !== "all") params.set("type", state.typeFilter);

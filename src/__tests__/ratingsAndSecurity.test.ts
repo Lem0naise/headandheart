@@ -58,6 +58,8 @@ import {
   getInitialRatingDraft,
   getNormalizedScore,
   getOriginalRatingLabel,
+  getRoomPreviewItems,
+  getRoomZoneItems,
   getWishlistPickCandidates,
   isHeadHeartConversionCandidate,
   isHeadHeartEntry,
@@ -70,6 +72,7 @@ import {
   type CurrentlyItem,
   type DnfItem,
   type MediaEntry,
+  type MediaType,
   type RatingSystem,
   type UnifiedMedia,
   type WishlistItem,
@@ -1253,6 +1256,156 @@ describe("URL state syncing (src/urlState)", () => {
     assert.equal(serializeCompareUrl("friend", 0), "/compare/friend");
     assert.equal(serializeCompareUrl("friend", 2), "/compare/friend?slide=2");
     assert.deepEqual(parseRoutePath("/unknown"), { kind: "home" });
+  });
+});
+
+describe("Living Room zone helpers and URL state", () => {
+  const lib = (
+    id: string,
+    type: MediaType,
+    dateWatched: number,
+    rating?: number
+  ): UnifiedMedia =>
+    ({
+      _id: id as Id<"mediaEntries">,
+      title: `Library ${id}`,
+      type,
+      dateWatched,
+      activityDate: dateWatched,
+      status: "library",
+      ...(rating !== undefined
+        ? { rating, ratingSystem: "stars_5" as const }
+        : {}),
+    } as UnifiedMedia);
+  const currently = (id: string, type: MediaType, dateStarted: number): UnifiedMedia =>
+    ({
+      _id: id as Id<"currentlyItems">,
+      title: `Current ${id}`,
+      type,
+      dateStarted,
+      activityDate: dateStarted,
+      status: "currently",
+      progress: 25,
+    } as UnifiedMedia);
+  const wishlist = (id: string, type: MediaType, dateAdded: number): UnifiedMedia =>
+    ({
+      _id: id as Id<"wishlistItems">,
+      title: `Wish ${id}`,
+      type,
+      dateAdded,
+      activityDate: dateAdded,
+      status: "wishlist",
+    } as UnifiedMedia);
+  const dnf = (id: string, type: MediaType, dateDropped: number): UnifiedMedia =>
+    ({
+      _id: id as Id<"dnfItems">,
+      title: `Dnf ${id}`,
+      type,
+      dateDropped,
+      activityDate: dateDropped,
+      status: "dnf",
+    } as UnifiedMedia);
+
+  const mixed = [
+    lib("b1", "book", 100),
+    lib("b2", "book", 200),
+    lib("m1", "movie", 300),
+    lib("m2", "movie", 250),
+    lib("t1", "tvshow", 280),
+    lib("g1", "videogame", 400),
+    lib("bg1", "boardgame", 500),
+    wishlist("w1", "book", 600),
+    currently("c1", "book", 700),
+    dnf("d1", "movie", 800),
+  ];
+
+  it("derives zone membership from explicit status/type and excludes wishlist/DNF", () => {
+    assert.deepEqual(getRoomZoneItems(mixed, "books").map((i) => i._id), ["b2", "b1"]);
+    assert.deepEqual(getRoomZoneItems(mixed, "screen").map((i) => i._id), ["m1", "t1", "m2"]);
+    assert.deepEqual(
+      getRoomZoneItems(mixed, "screen", { screen: "movie" }).map((i) => i._id),
+      ["m1", "m2"]
+    );
+    assert.deepEqual(
+      getRoomZoneItems(mixed, "screen", { screen: "tvshow" }).map((i) => i._id),
+      ["t1"]
+    );
+    assert.deepEqual(getRoomZoneItems(mixed, "games").map((i) => i._id), ["g1"]);
+    assert.deepEqual(getRoomZoneItems(mixed, "boardgames").map((i) => i._id), ["bg1"]);
+    assert.deepEqual(getRoomZoneItems(mixed, "currently").map((i) => i._id), ["c1"]);
+    assert.deepEqual(getRoomZoneItems([], "books"), []);
+    assert.deepEqual(getRoomPreviewItems([], "screen"), []);
+  });
+
+  it("limits previews per zone and on mobile, newest first with top-rated reserves", () => {
+    const books: UnifiedMedia[] = Array.from({ length: 12 }, (_, i) =>
+      lib(`book-${i}`, "book", 1000 - i * 10, i === 11 ? 5 : undefined)
+    );
+    const desktopBooks = getRoomPreviewItems(books, "books", { isMobile: false });
+    assert.equal(desktopBooks.length, 8);
+    assert.equal(new Set(desktopBooks.map((i) => i._id)).size, 8);
+    assert.equal(desktopBooks[0]._id, "book-0");
+    assert.ok(desktopBooks.some((i) => i._id === "book-11"));
+
+    const mobileBooks = getRoomPreviewItems(books, "books", { isMobile: true });
+    assert.equal(mobileBooks.length, 4);
+    assert.equal(new Set(mobileBooks.map((i) => i._id)).size, 4);
+
+    const games = Array.from({ length: 9 }, (_, i) =>
+      lib(`game-${i}`, "videogame", 900 - i)
+    );
+    assert.equal(getRoomPreviewItems(games, "games").length, 6);
+    const boards = Array.from({ length: 9 }, (_, i) =>
+      lib(`board-${i}`, "boardgame", 900 - i)
+    );
+    assert.equal(getRoomPreviewItems(boards, "boardgames").length, 5);
+    const active = Array.from({ length: 9 }, (_, i) =>
+      currently(`cur-${i}`, "movie", 900 - i)
+    );
+    assert.equal(getRoomPreviewItems(active, "currently").length, 6);
+    assert.equal(getRoomPreviewItems(active, "currently", { isMobile: true }).length, 4);
+  });
+
+  it("splits Movies & TV previews four each on desktop and two each on mobile", () => {
+    const items = [
+      ...Array.from({ length: 6 }, (_, i) => lib(`movie-${i}`, "movie", 500 - i)),
+      ...Array.from({ length: 6 }, (_, i) => lib(`tv-${i}`, "tvshow", 490 - i)),
+    ];
+    const preview = getRoomPreviewItems(items, "screen");
+    assert.equal(preview.length, 8);
+    assert.equal(preview.filter((i) => i.type === "movie").length, 4);
+    assert.equal(preview.filter((i) => i.type === "tvshow").length, 4);
+    const mobile = getRoomPreviewItems(items, "screen", { isMobile: true });
+    assert.equal(mobile.length, 4);
+    assert.equal(mobile.filter((i) => i.type === "movie").length, 2);
+    assert.equal(mobile.filter((i) => i.type === "tvshow").length, 2);
+  });
+
+  it("parses, validates and round-trips room zone URLs", () => {
+    const defaults = parseHomeState("");
+    assert.equal(defaults.zone, null);
+    assert.equal(serializeHomeState(defaults), "/");
+    assert.equal(serializeHomeState(defaults).includes("zone"), false);
+
+    const zone = parseHomeState("?zone=books&layout=journal");
+    assert.equal(zone.zone, "books");
+    assert.equal(zone.layout, "journal");
+    assert.equal(isDefaultHomeState(zone), false);
+    assert.equal(serializeHomeState(zone), "/?zone=books&layout=journal");
+    assert.deepEqual(parseHomeState(serializeHomeState(zone).slice(1)), zone);
+
+    const screen = parseHomeState("?zone=screen&zoneSort=rating&screen=tvshow&layout=journal");
+    assert.equal(screen.zone, "screen");
+    assert.equal(screen.zoneSort, "rating");
+    assert.equal(screen.zoneScreen, "tvshow");
+    assert.equal(parseHomeState(serializeHomeState(screen).slice(1)).zoneScreen, "tvshow");
+    assert.equal(parseHomeState(serializeHomeState(screen).slice(1)).zoneSort, "rating");
+
+    const invalid = parseHomeState("?zone=attic&zoneSort=chaos&screen=radio");
+    assert.equal(invalid.zone, null);
+    assert.equal(invalid.zoneSort, "recent");
+    assert.equal(invalid.zoneScreen, "all");
+    assert.equal(serializeHomeState(invalid), "/");
   });
 });
 

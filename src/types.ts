@@ -1028,6 +1028,124 @@ export function sortUnifiedItems(
   return sorted;
 }
 
+export type RoomZoneId = "books" | "screen" | "games" | "boardgames" | "currently";
+
+export const ROOM_ZONE_IDS: readonly RoomZoneId[] = [
+  "books",
+  "screen",
+  "games",
+  "boardgames",
+  "currently",
+];
+
+export type RoomScreenFilter = "all" | "movie" | "tvshow";
+
+function roomZonePool(
+  items: readonly UnifiedMedia[],
+  zone: RoomZoneId,
+  screen: RoomScreenFilter = "all"
+): UnifiedMedia[] {
+  switch (zone) {
+    case "books":
+      return items.filter((item) => item.status === "library" && item.type === "book");
+    case "screen":
+      return items.filter(
+        (item) =>
+          item.status === "library" &&
+          (item.type === "movie" || item.type === "tvshow") &&
+          (screen === "all" || item.type === screen)
+      );
+    case "games":
+      return items.filter((item) => item.status === "library" && item.type === "videogame");
+    case "boardgames":
+      return items.filter((item) => item.status === "library" && item.type === "boardgame");
+    case "currently":
+      return items.filter((item) => item.status === "currently");
+  }
+}
+
+/** Full collection membership for one piece of living-room furniture. */
+export function getRoomZoneItems(
+  items: readonly UnifiedMedia[],
+  zone: RoomZoneId,
+  options: { screen?: RoomScreenFilter } = {}
+): UnifiedMedia[] {
+  return sortUnifiedItems(
+    roomZonePool(items, zone, options.screen ?? "all"),
+    "dateNewest"
+  );
+}
+
+function selectPreviewWithReserve(
+  pool: readonly UnifiedMedia[],
+  limit: number,
+  reserve: number
+): UnifiedMedia[] {
+  if (pool.length <= limit) return sortUnifiedItems(pool, "dateNewest");
+  const recent = sortUnifiedItems(pool, "dateNewest");
+  const recentSlots = Math.max(0, limit - reserve);
+  const selected: UnifiedMedia[] = recent.slice(0, recentSlots);
+  const seen = new Set(selected.map((item) => item._id));
+  const library = pool.filter((item) => item.status === "library");
+  const rated = sortUnifiedItems(library, "rating");
+  for (const item of rated) {
+    if (selected.length >= limit) break;
+    if (seen.has(item._id)) continue;
+    selected.push(item);
+    seen.add(item._id);
+  }
+  for (const item of recent) {
+    if (selected.length >= limit) break;
+    if (seen.has(item._id)) continue;
+    selected.push(item);
+    seen.add(item._id);
+  }
+  return selected;
+}
+
+/**
+ * Preview objects placed on a furniture piece. Newest activity leads, with two
+ * slots reserved for the highest-rated remaining library entries. Mobile rooms
+ * show at most four objects per zone.
+ */
+export function getRoomPreviewItems(
+  items: readonly UnifiedMedia[],
+  zone: RoomZoneId,
+  options: { isMobile?: boolean; screen?: RoomScreenFilter } = {}
+): UnifiedMedia[] {
+  const pool = getRoomZoneItems(items, zone, { screen: options.screen });
+  if (pool.length === 0) return [];
+  const desktopLimits: Record<RoomZoneId, number> = {
+    books: 8,
+    screen: 8,
+    games: 6,
+    boardgames: 5,
+    currently: 6,
+  };
+  const limit = options.isMobile ? 4 : desktopLimits[zone];
+
+  if (zone === "screen") {
+    const half = Math.max(1, Math.floor(limit / 2));
+    const movies = selectPreviewWithReserve(
+      pool.filter((item) => item.type === "movie"),
+      half,
+      Math.min(1, half)
+    );
+    const shows = selectPreviewWithReserve(
+      pool.filter((item) => item.type === "tvshow"),
+      half,
+      Math.min(1, half)
+    );
+    const combined = sortUnifiedItems([...movies, ...shows], "dateNewest");
+    if (combined.length >= limit) return combined.slice(0, limit);
+    const seen = new Set(combined.map((item) => item._id));
+    const extra = sortUnifiedItems(pool, "dateNewest").filter((item) => !seen.has(item._id));
+    return [...combined, ...extra].slice(0, limit);
+  }
+
+  return selectPreviewWithReserve(pool, limit, Math.min(2, limit));
+}
+
 /** Filters the unified journal list and returns it sorted by `sortOption`. */
 export function filterAndSortJournalItems(
   items: readonly UnifiedMedia[],
